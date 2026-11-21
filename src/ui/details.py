@@ -3,7 +3,7 @@ import threading
 from PySide6.QtCore import Qt, QRectF, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath
 from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QVBoxLayout, QHBoxLayout,
-                              QGridLayout, QLabel, QPushButton, QComboBox, QSizePolicy)
+                              QGridLayout, QLabel, QPushButton, QComboBox, QSizePolicy, QAbstractButton)
 from ..anime.details import load_details
 from .poster import draw_filled_pixmap
 
@@ -28,6 +28,7 @@ class ImageReveal:
 
 def artwork_placeholder(painter, rect, light=False, caption=""):
     painter.save();painter.setRenderHint(QPainter.Antialiasing)
+    painter.setClipRect(rect,Qt.IntersectClip)
     gradient=QLinearGradient(rect.topLeft(),rect.bottomRight())
     gradient.setColorAt(0,QColor("#e7e7e7" if light else "#222222"))
     gradient.setColorAt(1,QColor("#f4f4f4" if light else "#101010"))
@@ -53,6 +54,31 @@ def watched_badge(painter, rect):
     painter.setBrush(Qt.NoBrush);painter.drawPath(path);painter.restore()
 
 
+class EpisodeToggle(QAbstractButton):
+    """Keyboard-accessible artwork control with a font-independent check."""
+    def __init__(self, art, watched, callback, number):
+        super().__init__(art)
+        self.setFixedSize(32,32);self.setCheckable(True);self.setChecked(watched)
+        self.setFocusPolicy(Qt.StrongFocus);self.setCursor(Qt.PointingHandCursor)
+        label=f"Mark episode {number} "+("unwatched" if watched else "watched")
+        self.setAccessibleName(label)
+        self.setToolTip(label+("\nAniList progress moves back to episode "+str(number-1) if watched else
+                              "\nMarks this episode and earlier episodes watched on AniList."))
+        self.clicked.connect(lambda _:callback())
+
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        rect=QRectF(self.rect().adjusted(1,1,-1,-1))
+        if self.isChecked():watched_badge(p,rect)
+        else:
+            p.setBrush(QColor(12,12,12,210));p.setPen(QPen(QColor("#dddddd"),1))
+            p.drawRoundedRect(rect,9,9)
+            p.drawLine(10,16,22,16);p.drawLine(16,10,16,22)
+        if self.hasFocus() or self.underMouse():
+            p.setBrush(Qt.NoBrush);p.setPen(QPen(QColor(self.window().cfg.data.accent),2));p.drawRoundedRect(rect,9,9)
+        if not self.isEnabled():p.fillRect(self.rect(),QColor(0,0,0,100))
+
+
 class Artwork(QWidget):
     """Transparent fitted logos, or cropped artwork, using the shared decoded cache."""
     def __init__(self, fit=False):
@@ -64,6 +90,10 @@ class Artwork(QWidget):
         self.fit = fit
         self.reveal=ImageReveal(self)
         self.setObjectName("surfaceContent")
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"episode_toggle"):self.episode_toggle.move(self.width()-42,10)
 
     def pixmap(self):
         window = self.window()
@@ -90,7 +120,7 @@ class Artwork(QWidget):
                 else:
                     p.setPen(QColor("#888888"))
                     p.drawText(self.rect(), Qt.AlignCenter, "Artwork unavailable")
-                if self.watched:watched_badge(p,QRectF(self.width()-42,10,32,32))
+                if self.watched and not hasattr(self,"episode_toggle"):watched_badge(p,QRectF(self.width()-42,10,32,32))
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -104,7 +134,7 @@ class Artwork(QWidget):
         if cinema and self.using_fallback:
             p.setOpacity(1);p.fillRect(QRectF(0,self.height()-24,self.width(),24),QColor(0,0,0,150))
             p.setPen(Qt.white);p.drawText(QRectF(4,self.height()-24,self.width()-8,24),Qt.AlignCenter,"Series artwork")
-        if self.watched:watched_badge(p,QRectF(self.width()-42,10,32,32))
+        if self.watched and not hasattr(self,"episode_toggle"):watched_badge(p,QRectF(self.width()-42,10,32,32))
 
 
 class Hero(QFrame):
@@ -193,12 +223,20 @@ class DetailsPage(QScrollArea):
         self.related_layout = QGridLayout(self.related_host); self.body.addWidget(self.related_host)
         self.body.addStretch()
         self.result_ready.connect(self.receive)
+        self.edit_feedback=QFrame();self.edit_feedback.setObjectName("card")
+        feedback=QHBoxLayout(self.edit_feedback);feedback.setContentsMargins(12,10,12,10)
+        self.edit_message=text();feedback.addWidget(self.edit_message,1)
+        self.undo_button=QPushButton("Undo");feedback.addWidget(self.undo_button)
+        self.undo_button.clicked.connect(self.undo_episode)
+        self.body.insertWidget(1,self.edit_feedback);self.edit_feedback.hide()
+        self._episode_undo=None
 
     def open(self, entry, remember=True):
         if remember and self.entry:
             self.history.append(dict(self.entry))
             self.history = self.history[-20:]
         self.entry = dict(entry)
+        self.edit_feedback.hide();self._episode_undo=None
         self.generation += 1
         generation = self.generation
         self.expanded = False
@@ -291,6 +329,7 @@ class DetailsPage(QScrollArea):
             card = QFrame(); card.setObjectName("card")
             layout = QVBoxLayout(card); layout.setSpacing(8)
             art = Artwork(); art.setFixedHeight(130)
+            self.add_episode_toggle(art,number)
             title = text(f"Episode {number}", "cardHeading")
             description = text("Description unavailable.")
             description.setMaximumHeight(58)
@@ -301,6 +340,59 @@ class DetailsPage(QScrollArea):
             self.cards.append((number, art, title, description, card))
             self.episodes_layout.addWidget(card, i//self.columns(), i%self.columns())
         self.refresh_artwork()
+
+    def episode_state(self):
+        from .playback import playback_state
+        from ..core.media_identity import media_id
+        w=self.window()
+        return playback_state(self.entry,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False),
+                              w._library_modern.entries,w.controller.watchlog.progress_edit(media_id(self.entry)))
+
+    def add_episode_toggle(self,art,number,state=None):
+        from ..core.media_identity import media_id
+        state=state or self.episode_state()
+        row=state["episodes"].get(number,{})
+        watched=bool(row.get("watched") or (number<=state["progress"] and row.get("fraction") is None))
+        art.watched=watched
+        art.episode_toggle=EpisodeToggle(art,watched,lambda:self.change_episode(number,not watched),number)
+        art.episode_toggle.move(art.width()-42,10)
+        art.episode_toggle.setEnabled(media_id(self.entry) not in self.window()._library_modern.pending_edits)
+        art.episode_toggle.show()
+
+    def change_episode(self,number,watched):
+        self.window().controller.change_episode_progress(dict(self.entry),number,watched)
+
+    def undo_episode(self):
+        if not self._episode_undo:return
+        account,entry,edit,restore=self._episode_undo
+        if account!=self.window().controller.active_anilist_account:
+            self.edit_feedback.hide();self._episode_undo=None;return
+        self.window().controller.change_episode_progress(entry,edit["episode"],edit["watched"],restore)
+
+    def episode_changed(self,payload):
+        from ..core.media_identity import media_id
+        if not payload.get("episode_edit") or payload.get("media_id")!=media_id(self.entry):return
+        self.edit_feedback.show()
+        loading=bool(payload.get("loading"))
+        for _,art,_,_,_ in self.cards:
+            if hasattr(art,"episode_toggle"):art.episode_toggle.setEnabled(not loading)
+        self.undo_button.setEnabled(not loading)
+        if loading:
+            self.edit_message.setText("Saving episode progress to AniList…")
+            self.undo_button.setVisible(bool(self._episode_undo));return
+        if payload.get("error"):
+            self.edit_message.setText(payload["error"])
+            self.undo_button.setVisible(bool(self._episode_undo));return
+        result=payload["result"]
+        self.entry.update(progress=result.get("progress",0),status=result.get("status",""))
+        page=self.ranges.currentIndex();scroll=self.verticalScrollBar().value()
+        self.render()
+        self.ranges.setCurrentIndex(page)
+        self.verticalScrollBar().setValue(scroll)
+        restore=payload.get("undo")
+        self._episode_undo=(payload["account"],dict(self.entry),payload["episode_edit"],restore) if restore else None
+        self.undo_button.setVisible(bool(restore))
+        self.edit_message.setText(f"Saved to AniList · {result.get('progress',0)} episodes watched." if restore else "Episode change undone.")
 
     def watch_episode(self, number):
         entry = dict(self.entry, episode=number)

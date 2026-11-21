@@ -501,6 +501,49 @@ class AniListClient:
         )
         return True
 
+    def change_episode_progress(self, media_id, episode, watched, account, restore=None):
+        """Explicit cumulative edit; unlike automatic detection this may regress progress."""
+        viewer = self.fetch_viewer()
+        if (viewer.get("name") or "").casefold() != account.casefold():
+            raise AniListError(f"Connect the AniList account {account} in Settings to edit this library.")
+        data = self._query("""query ($id: Int) {
+            Media(id: $id, type: ANIME) { episodes mediaListEntry { id progress status } }
+        }""", {"id": int(media_id)})
+        media = data.get("Media")
+        if not media:
+            raise AniListError("Anime not found on AniList")
+        current = media.get("mediaListEntry") or {}
+        previous = {"progress": int(current.get("progress") or 0), "status": current.get("status"),
+                    "exists": bool(current)}
+        total = media.get("episodes")
+        if restore:
+            expected = restore["expected"]
+            if previous["progress"] != expected["progress"] or previous["status"] != expected["status"]:
+                raise AniListError("Progress changed since this action. Refresh details before editing again.")
+            target = restore["previous"]
+            if not target["exists"]:
+                deleted = self._query("mutation ($id: Int) { DeleteMediaListEntry(id: $id) { deleted } }",
+                                      {"id": current["id"]})
+                if not (deleted.get("DeleteMediaListEntry") or {}).get("deleted"):
+                    raise AniListError("AniList did not confirm Undo")
+                return {"removed": True, "progress": 0, "status": "REMOVE", "previous": previous}
+            progress, status = target["progress"], target["status"]
+        else:
+            episode = int(episode)
+            if episode < 1 or (total and episode > int(total)):
+                raise AniListError("Episode is outside this anime's episode range")
+            progress = max(previous["progress"], episode) if watched else min(previous["progress"], episode-1)
+            status = "COMPLETED" if total and progress >= total else "CURRENT"
+        data = self._query("""mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) {
+            SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) {
+                id progress status updatedAt
+            }
+        }""", {"mediaId": int(media_id), "progress": progress, "status": status})
+        result = data.get("SaveMediaListEntry") or {}
+        if result.get("progress") != progress or result.get("status") != status:
+            raise AniListError("AniList did not confirm the episode change")
+        return dict(result, previous=previous)
+
     def change_list_status(self, media_id, status, account):
         """Edit only the selected account's list status; preserve its progress."""
         allowed = {"CURRENT", "REPEATING", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REMOVE"}

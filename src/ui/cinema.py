@@ -159,7 +159,8 @@ class Overview(Page):
         from .playback import playback_state, resume_entry
         history=w.controller.watchlog.history(w.controller.recent.items(),copy_result=False)
         library=w._library_modern.entries
-        entries=[resume_entry(e,playback_state(e,history,library)) for e in w._continue_frame.entries]
+        from ..core.media_identity import media_id
+        entries=[resume_entry(e,playback_state(e,history,library,w.controller.watchlog.progress_edit(media_id(e)))) for e in w._continue_frame.entries]
         if entries != [c.entry for c in self.cards]:
             clear(self.grid); self.cards = []
             for entry in entries:

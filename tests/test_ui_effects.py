@@ -280,6 +280,59 @@ def test_discovery_modes_restore_filters_and_invalidate_personal_results(make_wi
     assert panel.discovery_buttons["trending"].isChecked()
 
 
+def test_episode_artwork_control_and_undo_follow_confirmed_progress(make_window,monkeypatch):
+    app,window=make_window(ui_layout="cinema",smooth_animations=False)
+    entry={"anilist_id":42,"title":"Example","episodes":12,"progress":3,"status":"CURRENT"}
+    window.show();window._on_library_loaded({"username":"","sections":{"Watching":[entry]}})
+    window._open_anime(entry);app.processEvents()
+    page=window._details
+    calls=[]
+    monkeypatch.setattr(window.controller,"change_episode_progress",lambda *args:calls.append(args))
+    page.cards[3][1].episode_toggle.click()
+    assert calls[-1][1:]==(4,True)
+    payload={"account":"","media_id":42,"entry":entry,"status":"EPISODE",
+             "episode_edit":{"episode":4,"watched":True}}
+    window._on_library_changed(dict(payload,loading=True))
+    assert not page.cards[3][1].episode_toggle.isEnabled()
+    undo={"previous":{"progress":3,"status":"CURRENT","exists":True},"expected":{"progress":4,"status":"CURRENT"},"local":None}
+    window._on_library_changed(dict(payload,result={"progress":4,"status":"CURRENT"},undo=undo))
+    assert page.cards[3][1].watched and page.undo_button.isVisible()
+    page.undo_button.click()
+    assert calls[-1][3]==undo
+    window._on_library_changed(dict(payload,episode_edit=dict(payload["episode_edit"],restore=undo),
+                                   result={"progress":3,"status":"CURRENT"}))
+    assert not page.cards[3][1].watched and page.undo_button.isHidden()
+
+
+def test_browse_scroll_pagination_keeps_retry_only(make_window,monkeypatch):
+    app,window=make_window(ui_layout="cinema",smooth_animations=False)
+    window.show();window._navigate(window._browse_tab_index);app.processEvents()
+    panel=window._browse;submitted=[]
+    monkeypatch.setattr(panel.task,"submit",lambda token,work:submitted.append(token))
+    panel.reload()
+    panel.receive(panel.generation,1,{"entries":[{"anilist_id":i+1,"title":str(i)} for i in range(40)],"hasNextPage":True})
+    app.processEvents()
+    assert panel.retry.isHidden()
+    panel.grid.verticalScrollBar().setValue(panel.grid.verticalScrollBar().maximum())
+    assert submitted[-1][1]==2 and panel.loading
+    panel.receive(panel.generation,2,{"error":"Offline"})
+    assert panel.retry.isVisible()
+    panel.retry.click()
+    assert submitted[-1][1]==2 and panel.retry.isHidden()
+
+
+def test_v2_v3_sidebar_geometry_and_margins_match(make_window):
+    app,window=make_window(ui_layout="modern",smooth_animations=False)
+    window.resize(1200,900);window.show();app.processEvents()
+    before=(window._sidebar.geometry(),window._brand.geometry(),
+            window._body_layout.contentsMargins(),window._nav_buttons[0].geometry())
+    window.layout_combo.setCurrentIndex(2);app.processEvents()
+    after=(window._sidebar.geometry(),window._brand.geometry(),
+           window._body_layout.contentsMargins(),window._nav_buttons[0].geometry())
+    assert before==after
+    assert window._brand.parentWidget() is window._sidebar
+
+
 def test_overview_logo_fallback_and_account_flyout(make_window, monkeypatch, tmp_path):
     from PySide6.QtGui import QPixmap, QColor
     app, window = make_window(overview_title_logo=True, anilist_accounts=["Alice", "Bob"],

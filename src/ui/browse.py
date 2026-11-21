@@ -76,7 +76,7 @@ class BrowsePanel(QWidget):
         self.grid.itemClicked.connect(lambda item: self.window()._open_anime(item.data(Qt.UserRole)))
         self.grid.itemActivated.connect(lambda item: self.window()._open_anime(item.data(Qt.UserRole)))
         self.grid.status_requested.connect(lambda entry, pos: self.window()._library_modern.show_status_menu(entry, pos))
-        self.more = QPushButton("Load more"); self.more.hide(); self.more.clicked.connect(self.load_more); layout.addWidget(self.more)
+        self.retry = QPushButton("Retry"); self.retry.hide(); self.retry.clicked.connect(self.load_more); layout.addWidget(self.retry)
         self.grid.verticalScrollBar().valueChanged.connect(self.near_bottom)
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(400); self.timer.timeout.connect(self.reload)
         self.search.textChanged.connect(self.schedule); self.sort.currentIndexChanged.connect(self.schedule)
@@ -89,8 +89,8 @@ class BrowsePanel(QWidget):
         self.heading.hide()  # The shared illustrated header now supplies the page title.
         self.discovery.setVisible(cinema)
         for key,button in self.discovery_buttons.items():button.setChecked(key==self.discovery_mode)
-        self.search.setMinimumHeight(42 if cinema else 0)
-        self.search.setMaximumWidth(340 if cinema else 16777215)
+        self.search.setMinimumHeight(0)
+        self.search.setMaximumWidth(16777215)
         for control in self.controls.values():
             control.setObjectName("cinemaFilter" if cinema else "")
         self.grid.reflow()
@@ -132,7 +132,7 @@ class BrowsePanel(QWidget):
         key=self.library_key()
         if self.discovery_mode=="personal" and key!=self._library_key:
             self._library_key=key;self.generation+=1;self.started=False
-            self.entries=[];self.grid.clear();self.has_next=False;self.more.hide()
+            self.entries=[];self.grid.clear();self.has_next=False;self.retry.hide()
             if self.isVisible():self.reload()
 
     def schedule(self, *_):
@@ -141,7 +141,7 @@ class BrowsePanel(QWidget):
         self.discovery_mode="search"
         for button in self.discovery_buttons.values():button.setChecked(False)
         self.loading = True
-        self.more.setEnabled(False)
+        self.retry.hide()
         self.timer.start()
 
     def reset(self):
@@ -157,7 +157,8 @@ class BrowsePanel(QWidget):
         self.request(1)
 
     def request(self, page):
-        self.loading = True; self.more.setEnabled(False); self.message.setText("Searching AniList…")
+        self.loading = True; self.retry.hide(); self.message.setText("Loading more anime…" if page>1 else "Searching AniList…")
+        self.grid.loading=True;self.grid.viewport().update()
         generation = self.generation; filters = self.filters()
         if self.discovery_mode=="personal":
             library=[dict(e) for e in self.window()._library_modern.entries]
@@ -167,10 +168,11 @@ class BrowsePanel(QWidget):
 
     def receive(self, generation, page, result):
         if generation != self.generation: return
-        self.loading = False; self.more.setEnabled(True)
+        self.loading = False
+        self.grid.loading=False;self.grid.viewport().update()
         if result.get("error"):
             self.message.setText("Could not load anime: " + result["error"])
-            self.more.setText("Retry"); self.more.show()
+            self.retry.show()
             return
         self.page = page; self.has_next = bool(result.get("hasNextPage"))
         known = {media_id(e) for e in self.entries}
@@ -182,7 +184,7 @@ class BrowsePanel(QWidget):
         total = result.get("total")
         self.message.setText(f"{len(self.entries):,} shown" + (f" · {total:,}{'+' if total >= 5000 else ''} catalogue matches" if total else "") if self.entries else "No matching anime. Try different filters.")
         if result.get("note"):self.message.setText(result["note"])
-        self.more.setText("Load more"); self.more.setVisible(self.has_next)
+        self.retry.hide()
         self.window()._scrolling.install()
 
     def sync_library(self):
@@ -202,7 +204,7 @@ class BrowsePanel(QWidget):
         if not self.loading: self.request(self.page+1)
 
     def near_bottom(self, value):
-        if self.has_next and not self.loading and value > 0 and value >= self.grid.verticalScrollBar().maximum()-180:
+        if self.has_next and not self.loading and self.retry.isHidden() and value > 0 and value >= self.grid.verticalScrollBar().maximum()-180:
             self.load_more()
 
     def resizeEvent(self, event):

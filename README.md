@@ -15,6 +15,22 @@ from the page title.
 
 ### Version 3.0 interface
 
+Version 3.0.12 unifies the **V2/V3 illustrated sidebar**, including its logo,
+navigation styling and account controls. Sidebar transitions respect the motion
+setting. Consistent page gutters, rounded controls, visible dropdown arrows and
+keyboard focus outlines improve spacing and usability across layouts.
+
+Episode artwork has a clickable **watched/unwatched control**. Changes are saved
+to the connected AniList account, with **Undo** after confirmation. AniList uses
+cumulative progress: marking episode 6 watched marks through 6; marking it
+unwatched moves progress back to at most 5. Undo restores the previous list state
+and refuses to overwrite a newer external progress change. Manual corrections
+preserve measured watch-time history.
+
+Quick search now displays **poster artwork** with cached asynchronous loading.
+Browse loads additional pages as you scroll, shows artwork placeholders while
+loading, and displays a **Retry** button only when a request fails.
+
 Version 3.0.11 restores **V2's illustrated top bar in V3**, including the selected
 scenery and current anime artwork. The **Sidebar** button or **Ctrl+B** hides and
 restores the sidebar; the preference persists across restarts.

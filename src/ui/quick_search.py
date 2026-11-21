@@ -1,9 +1,48 @@
 """Keyboard-first local search with debounced, bounded catalogue requests."""
-from PySide6.QtCore import Qt, QEvent, QTimer
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QLabel, QListWidget, QListWidgetItem, QPushButton
+from PySide6.QtCore import Qt, QEvent, QTimer, QRectF, QSize
+from PySide6.QtGui import QColor, QPen
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QLabel, QListWidget, QListWidgetItem, QPushButton, QStyledItemDelegate, QStyle
 from ..anime.browse import catalogue
 from ..core.media_identity import MediaIdentity, media_id, normalized_title
 from .tasks import LatestTask
+from .details import artwork_placeholder
+from .poster import draw_filled_pixmap
+
+
+class SearchResultDelegate(QStyledItemDelegate):
+    def __init__(self,dialog):
+        super().__init__(dialog.results);self.dialog=dialog
+
+    def sizeHint(self,option,index):
+        return QSize(260,96)
+
+    def paint(self,p,option,index):
+        entry=index.data(Qt.UserRole) or {};w=self.dialog.owner
+        light=w._applied_theme=="light";selected=bool(option.state & QStyle.State_Selected)
+        p.save();p.setRenderHint(p.RenderHint.Antialiasing)
+        rect=QRectF(option.rect).adjusted(2,3,-2,-3)
+        p.setPen(Qt.NoPen);p.setBrush(QColor(w.cfg.data.accent if selected else "#f2f2f2" if light else "#1b1b1b"))
+        p.drawRoundedRect(rect,12,12)
+        art=QRectF(rect.left()+10,rect.top()+8,48,72)
+        url=entry.get("cover") or entry.get("cover_url") or entry.get("anilist_cover") or ""
+        artwork_placeholder(p,art,light)
+        if url:
+            image=w._images.get(w._cover_cache_path(url),96,144)
+            if image.isNull():w._request_library_poster(url)
+            else:draw_filled_pixmap(p,art,image,7)
+        x=art.right()+14;width=max(0,int(rect.right()-x-12))
+        p.setPen(QColor("#ffffff" if selected else "#171717" if light else "#eeeeee"))
+        font=p.font();font.setBold(True);p.setFont(font)
+        p.drawText(QRectF(x,rect.top()+17,width,25),Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(entry.get("title") or "Unknown",Qt.ElideRight,width))
+        font.setBold(False);p.setFont(font)
+        p.setPen(QColor("#eeeeee" if selected else "#676767" if light else "#aaaaaa"))
+        subtitle=" · ".join(str(v) for v in (entry.get("search_source"),entry.get("format"),entry.get("season_year")) if v)
+        p.drawText(QRectF(x,rect.top()+46,width,24),Qt.AlignVCenter,p.fontMetrics().elidedText(subtitle,Qt.ElideRight,width))
+        if option.state & QStyle.State_HasFocus:
+            p.setPen(QPen(QColor("#ffffff" if selected else w.cfg.data.accent),2));p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect.adjusted(1,1,-1,-1),11,11)
+        p.restore()
 
 
 def search_index(library,history):
@@ -43,6 +82,9 @@ class QuickSearch(QDialog):
         self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
         layout.addWidget(self.search)
         self.results=QListWidget();self.results.setWordWrap(True);layout.addWidget(self.results,1)
+        self.results.setItemDelegate(SearchResultDelegate(self));self.results.setUniformItemSizes(True)
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        window._images.ready.connect(self.results.viewport().update)
         footer=QHBoxLayout();self.status=QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.retry=QPushButton("Retry");self.retry.clicked.connect(self.request);footer.addWidget(self.retry);self.retry.hide()
         layout.addLayout(footer)
@@ -60,12 +102,14 @@ class QuickSearch(QDialog):
         self.index=search_index(w._library_modern.entries,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
         light=w._applied_theme=="light"
         base,panel,ink=("#fafafa","#eeeeee","#141414") if light else ("#101010","#202020","#eeeeee")
+        from .polish import controls_qss
         self.setStyleSheet(f"""QDialog#quickSearchDialog {{background:{base};color:{ink};}}
           QDialog#quickSearchDialog QLabel {{color:{ink};}}
           QDialog#quickSearchDialog QLineEdit, QDialog#quickSearchDialog QListWidget {{
             background:{panel};color:{ink};border:0;border-radius:10px;padding:10px;}}
-          QDialog#quickSearchDialog QListWidget::item {{padding:12px;}}
-          QDialog#quickSearchDialog QListWidget::item:selected {{background:#63519b;color:white;}}""")
+          QDialog#quickSearchDialog QListWidget::item {{padding:0;}}
+          QDialog#quickSearchDialog QListWidget::item:selected {{background:transparent;}}"""+
+          controls_qss(w._applied_theme,w.cfg.data.accent))
         self.resize(min(720,w.width()-40),max(280,min(600,w.height()-80)))
         self.show();self.raise_();self.activateWindow();self.search.setFocus();self.search.selectAll()
         self.changed()
@@ -98,11 +142,14 @@ class QuickSearch(QDialog):
         self.status.setText(f"{len(self.local)} local · {len(remote)} catalogue results" if self.local or remote else "No matches. Try another title.")
 
     def render(self,entries):
+        current=self.results.currentItem()
+        selected=media_id(current.data(Qt.UserRole)) if current else None
         self.results.clear()
         for entry in entries:
             item=QListWidgetItem(f"{entry.get('title') or 'Unknown'}\n{entry['search_source']}")
             item.setData(Qt.UserRole,entry);self.results.addItem(item)
-        if entries:self.results.setCurrentRow(0)
+            item.setToolTip(entry.get("title") or "")
+        if entries:self.results.setCurrentRow(next((i for i,e in enumerate(entries) if selected and media_id(e)==selected),0))
 
     def activate_current(self):
         if self.results.currentItem():self.activate(self.results.currentItem())

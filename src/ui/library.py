@@ -229,6 +229,20 @@ class PosterGrid(QListWidget):
         self.setItemDelegate(PosterDelegate(self))
         self.setMinimumHeight(280)
         self.setGridSize(QSize(190, 302))
+        self.loading=False
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        if self.count() or not self.loading:return
+        from .details import artwork_placeholder
+        p=QPainter(self.viewport())
+        light=self.window()._applied_theme=="light"
+        width,height=self.gridSize().width(),self.gridSize().height()
+        columns=max(1,self.viewport().width()//max(1,width))
+        for i in range(columns*2):
+            rect=QRectF(i%columns*width+7,i//columns*height+5,width-14,height-38)
+            artwork_placeholder(p,rect,light)
+        p.end()
 
     def badge_rect(self, item):
         area = QRectF(self.visualItemRect(item)).adjusted(7,5,-7,-33)

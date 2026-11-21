@@ -39,12 +39,13 @@ class CinemaDetails(DetailsPage):
         old=self.takeWidget()
         host=Scene()
         for widget in (self.notice,self.retry,self.poster,self.logo,self.title,self.metadata,self.synopsis,self.expand,
-                       self.watch,self.ranges,self.episode_note):
+                       self.watch,self.ranges,self.episode_note,self.edit_feedback):
             widget.setParent(host)
         self.setWidget(host);self.hero=host
         self.body=QVBoxLayout(host);self.body.setContentsMargins(30,24,30,30);self.body.setSpacing(24)
         top=QHBoxLayout();top.addWidget(action("← Back",self.go_back,"ghost"));top.addWidget(self.notice,1);top.addWidget(self.retry)
         self.body.addLayout(top)
+        self.body.addWidget(self.edit_feedback)
         self.split=QGridLayout();self.split.setHorizontalSpacing(36);self.body.addLayout(self.split)
         self.rail=QWidget();self.rail.setObjectName("surfaceContent");left=QVBoxLayout(self.rail);left.setContentsMargins(0,0,0,0);left.setSpacing(20)
         self.rail.setFixedWidth(260)
@@ -119,7 +120,7 @@ class CinemaDetails(DetailsPage):
     def render(self):
         e=self.entry
         w=self.window()
-        self.progress_state=playback_state(e,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False),w._library_modern.entries)
+        self.progress_state=self.episode_state()
         self.resume=resume_entry(e,self.progress_state)
         self.title.setText(e.get("title") or "Unknown")
         kind=self.resume.get("resume_kind")
@@ -172,8 +173,9 @@ class CinemaDetails(DetailsPage):
             fraction=state.get("fraction")
             watched=state.get("watched") or (number<=self.progress_state["progress"] and fraction is None)
             art.watched=bool(watched)
+            self.add_episode_toggle(art,number,self.progress_state)
             art.setAccessibleName(f"Episode {number} · "+("Watched" if watched else "Not watched"))
-            badge="✓ Watched" if watched else f"Resume · {fraction:.0%}" if fraction is not None and fraction>0 else "Not watched"
+            badge="Watched" if watched else f"Resume · {fraction:.0%}" if fraction is not None and fraction>0 else "Not watched"
             body.addWidget(text(badge,"cinemaMuted"))
             watch=action(f"Watch · Ep {number}",lambda checked=False,n=number:self.watch_episode(n),"ghost")
             body.addWidget(watch);row.addLayout(body,1)

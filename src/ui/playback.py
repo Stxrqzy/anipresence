@@ -10,7 +10,7 @@ def episode_number(value):
         return 0
 
 
-def playback_state(entry, history, library):
+def playback_state(entry, history, library, correction=None):
     resolver=MediaIdentity([entry,*history,*library])
     identity=resolver.key(entry)
     rows=[e for e in history if resolver.key(e)==identity]
@@ -19,6 +19,7 @@ def playback_state(entry, history, library):
     total=episode_number(entry.get("episodes") or entry.get("episodes_total") or member.get("episodes"))
     states={}
     for e in sorted(rows,key=lambda e:e.get("last_watched") or 0):
+        if correction and (e.get("last_watched") or 0) <= correction["at"]:continue
         number=episode_number(e.get("episode"))
         if not number:continue
         duration=e.get("duration") or 0

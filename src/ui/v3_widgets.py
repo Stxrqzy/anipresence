@@ -98,7 +98,7 @@ class IllustratedSidebar(QFrame):
     def paintEvent(self,event):
         super().paintEvent(event)
         window=self.window()
-        if not hasattr(window,"cfg") or window.cfg.data.ui_layout!="modern":return
+        if not hasattr(window,"cfg") or window.cfg.data.ui_layout=="classic":return
         painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         clip=QPainterPath();clip.addRoundedRect(QRectF(self.rect().adjusted(1,1,-1,-1)),15,15);painter.setClipPath(clip)
         art = window._page_heading.art
@@ -154,7 +154,7 @@ class Toggle(QCheckBox):
 
     def _modern(self):
         window = self.window()
-        return hasattr(window, "cfg") and window.cfg.data.ui_layout == "modern"
+        return hasattr(window, "cfg") and window.cfg.data.ui_layout != "classic"
 
     def _animate(self, checked):
         self.animation.stop()

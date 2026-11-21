@@ -721,6 +721,9 @@ class Controller:
             return
         if episode <= 0:
             return
+        correction=self.watchlog.progress_edit(session.media.id)
+        if correction and episode>correction["progress"] and session.session_start<=correction["at"]:
+            return  # An explicit correction wins over the already-playing episode.
         import hashlib
         token = self.cfg.data.anilist_access_token.strip()
         sync_key = (hashlib.sha256(token.encode()).hexdigest(), session.media.id, episode)
@@ -742,6 +745,13 @@ class Controller:
                 with self._anilist_sync_lock:
                     if (not self.cfg.data.anilist_sync_enabled or self.stop_event.is_set()
                             or token != self.cfg.data.anilist_access_token.strip()):
+                        return
+                    correction=self.watchlog.progress_edit(media_id)
+                    if correction and episode>correction["progress"] and session.session_start<=correction["at"]:
+                        with self._anilist_status_lock:
+                            self._anilist_pending.pop(sync_key,None)
+                            self._anilist_pending_errors.pop(sync_key,None)
+                            self._anilist_sync_retry.pop(sync_key,None)
                         return
                     client = AniListClient(access_token=token)
                     try:
@@ -1326,13 +1336,17 @@ class Controller:
 
         threading.Thread(target=_run, daemon=True).start()
 
-    def change_library_status(self, entry, status):
+    def change_episode_progress(self, entry, episode, watched, restore=None):
+        self.change_library_status(entry, "EPISODE", {"episode": episode, "watched": watched, "restore": restore})
+
+    def change_library_status(self, entry, status, episode_edit=None):
         from .media_identity import media_id
         identity = media_id(entry)
         account = self._active_account
         token = self.cfg.data.anilist_access_token.strip()
         log = self.watchlog
         payload = {"account": account, "media_id": identity, "status": status, "entry": dict(entry)}
+        if episode_edit:payload["episode_edit"] = episode_edit
         if not token or not account or not identity:
             self.bridge.library_changed.emit(dict(payload, error="Connect this AniList account in Settings to edit its library."))
             return
@@ -1349,16 +1363,42 @@ class Controller:
             result = {}
             try:
                 with self._anilist_sync_lock:
-                    if token != self.cfg.data.anilist_access_token.strip() or self.stop_event.is_set():
+                    if (token != self.cfg.data.anilist_access_token.strip() or self.stop_event.is_set()
+                            or account != self._active_account):
                         raise AniListError("Library change cancelled: account connection changed.")
-                    result["result"] = client.change_list_status(identity, status, account)
+                    target_status = status
+                    if episode_edit:
+                        prior_edit = log.progress_edit(identity)
+                        result["result"] = client.change_episode_progress(identity, episode_edit["episode"],
+                            episode_edit["watched"], account, episode_edit.get("restore"))
+                        confirmed = result["result"]
+                        target_status = confirmed["status"]
+                        restore = episode_edit.get("restore")
+                        log.set_progress_edit(identity, restore.get("local") if restore else
+                                              {"at": time.time(), "progress": confirmed["progress"]})
+                        import hashlib
+                        token_key=hashlib.sha256(token.encode()).hexdigest()
+                        with self._anilist_status_lock:
+                            self._anilist_synced={key for key in self._anilist_synced
+                                if key[:2]!=(token_key,identity) or key[2]<=confirmed["progress"]}
+                            for pending_key in list(self._anilist_pending):
+                                if pending_key[:2]==(token_key,identity):
+                                    self._anilist_pending.pop(pending_key,None)
+                                    self._anilist_pending_errors.pop(pending_key,None)
+                                    self._anilist_sync_retry.pop(pending_key,None)
+                        if not restore:
+                            result["undo"] = {"previous": confirmed["previous"],
+                                              "expected": {"progress": confirmed["progress"], "status": target_status},
+                                              "local": prior_edit}
+                    else:
+                        result["result"] = client.change_list_status(identity, status, account)
                     sections = log.anilist_sections()
                     saved = next((e for rows in sections.values() for e in rows if media_id(e) == identity), entry)
                     sections = {label: [e for e in rows if media_id(e) != identity] for label, rows in sections.items()}
-                    if status != "REMOVE":
+                    if target_status != "REMOVE":
                         label = {"CURRENT": "Watching", "REPEATING": "Watching", "PLANNING": "Planning",
-                                 "COMPLETED": "Completed", "PAUSED": "Paused", "DROPPED": "Dropped"}[status]
-                        sections.setdefault(label, []).append(dict(saved, status=status, progress=result["result"].get("progress", saved.get("progress", 0))))
+                                 "COMPLETED": "Completed", "PAUSED": "Paused", "DROPPED": "Dropped"}[target_status]
+                        sections.setdefault(label, []).append(dict(saved, status=target_status, progress=result["result"].get("progress", saved.get("progress", 0))))
                     log.set_anilist_sections(sections)
             except Exception as exc:
                 result["error"] = str(exc)

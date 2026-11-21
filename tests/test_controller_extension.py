@@ -529,6 +529,38 @@ def test_library_edit_stays_with_original_account_and_preserves_history(tmp_path
     assert sum(old_log.days().values())==120
 
 
+def test_episode_edit_persists_only_after_confirmation_and_supports_undo(tmp_path,app,monkeypatch):
+    ctrl=make_controller(tmp_path)
+    ctrl.switch_anilist_account("Alice");ctrl.cfg.set(anilist_access_token="token")
+    entry={"anilist_id":42,"title":"Example","progress":8,"status":"CURRENT"}
+    ctrl.watchlog.set_anilist_sections({"Watching":[entry]})
+    ctrl.watchlog.add("Example",8,"site","","",120,media_id=42)
+    results=[];ctrl.bridge.library_changed.connect(results.append)
+    class Client:
+        fail=False
+        def __init__(self,**kwargs):self._session=type("Session",(),{"close":lambda _:None})()
+        def change_episode_progress(self,identity,episode,watched,account,restore):
+            if self.fail:raise RuntimeError("Offline")
+            assert (identity,episode,watched,account)==(42,6,False,"Alice")
+            return {"progress":8 if restore else 5,"status":"CURRENT",
+                    "previous":{"progress":8,"status":"CURRENT","exists":True}}
+    class Thread:
+        def __init__(self,target,**kwargs):self.target=target
+        def start(self):self.target()
+    monkeypatch.setattr("src.core.controller.AniListClient",Client)
+    monkeypatch.setattr("src.core.controller.threading.Thread",Thread)
+    Client.fail=True;ctrl.change_episode_progress(entry,6,False)
+    assert results[-1]["error"]=="Offline" and not ctrl.watchlog.progress_edit(42)
+    assert ctrl.watchlog.anilist_sections()["Watching"][0]["progress"]==8
+    Client.fail=False;ctrl.change_episode_progress(entry,6,False)
+    assert ctrl.watchlog.anilist_sections()["Watching"][0]["progress"]==5
+    assert ctrl.watchlog.progress_edit(42)["progress"]==5
+    ctrl.change_episode_progress(entry,6,False,results[-1]["undo"])
+    assert ctrl.watchlog.anilist_sections()["Watching"][0]["progress"]==8
+    assert ctrl.watchlog.progress_edit(42) is None
+    assert sum(ctrl.watchlog.days().values())==120
+
+
 def test_sync_anilist_prefers_token_and_emits(tmp_path, app, monkeypatch):
     from src.anime.anilist import Media
 

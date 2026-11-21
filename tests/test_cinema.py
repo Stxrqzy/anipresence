@@ -74,3 +74,19 @@ def test_resume_uses_measured_completion_and_does_not_reuse_previous_episode_url
     history[0]["current_time"]=1400
     result=resume_entry(entry,playback_state(entry,history,[dict(entry,progress=12)]))
     assert result["resume_kind"]=="caught_up"
+
+
+def test_manual_episode_correction_overrides_old_playback_but_allows_new_replay(tmp_path):
+    from src.ui.playback import playback_state
+    from src.core.watchlog import WatchLog
+    log=WatchLog(tmp_path/"log.json")
+    entry={"anilist_id":42,"title":"Example","episode":6}
+    history=[dict(entry,current_time=1400,duration=1400,last_watched=10)]
+    log.add("Example",6,"site","","",120,media_id=42)
+    log.set_progress_edit(42,{"at":20,"progress":5})
+    correction=WatchLog(tmp_path/"log.json").progress_edit(42)
+    state=playback_state(entry,history,[dict(entry,progress=5)],correction)
+    assert state["progress"]==5 and 6 not in state["episodes"]
+    assert sum(log.days().values())==120
+    history[0]["last_watched"]=30
+    assert playback_state(entry,history,[],correction)["episodes"][6]["watched"]

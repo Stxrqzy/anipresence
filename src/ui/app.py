@@ -1134,7 +1134,9 @@ class MainWindow(QMainWindow):
             self.quick_search_button.setToolTip("Search library, history and AniList · Ctrl+K")
         if hasattr(self, "_sidebar"):
             narrow = w < 900
-            self._sidebar.setFixedWidth(68 if narrow else 220)
+            animation=getattr(self,"_sidebar_animation",None)
+            if not animation or animation.state()!=QAbstractAnimation.Running:
+                self._sidebar.setFixedWidth(68 if narrow else 220)
             for button, name in zip(self._nav_buttons, self._page_names):
                 button.setText("" if narrow else name)
             self._reflow_controls()
@@ -1981,11 +1983,28 @@ class MainWindow(QMainWindow):
     def _toggle_sidebar(self):
         if self.cfg.data.ui_layout=="classic":return
         self.cfg.set(sidebar_hidden=not self.cfg.data.sidebar_hidden)
-        self._sync_sidebar()
+        self._sync_sidebar(animate=True)
 
-    def _sync_sidebar(self):
+    def _sync_sidebar(self,animate=False):
         modern=self.cfg.data.ui_layout!="classic"
-        self._sidebar.setVisible(modern and not self.cfg.data.sidebar_hidden)
+        visible=modern and not self.cfg.data.sidebar_hidden
+        animation=getattr(self,"_sidebar_animation",None)
+        running=animation and animation.state()==QAbstractAnimation.Running
+        if animation:animation.stop()
+        if animate and modern and self.cfg.data.smooth_animations and self.isVisible():
+            from PySide6.QtCore import QVariantAnimation, QEasingCurve
+            if not animation:
+                animation=QVariantAnimation(self);self._sidebar_animation=animation
+                animation.setDuration(180);animation.setEasingCurve(QEasingCurve.OutCubic)
+                animation.valueChanged.connect(lambda value:self._sidebar.setFixedWidth(int(value)))
+                animation.finished.connect(lambda:self._sidebar.setVisible(not self.cfg.data.sidebar_hidden))
+            start=self._sidebar.width() if running or not self._sidebar.isHidden() else 0
+            self._sidebar.setFixedWidth(start);self._sidebar.show()
+            animation.setStartValue(start);animation.setEndValue((68 if self.width()<900 else 220) if visible else 0)
+            animation.start()
+        else:
+            self._sidebar.setFixedWidth(68 if self.width()<900 else 220)
+            self._sidebar.setVisible(visible)
         self.sidebar_toggle.setVisible(modern)
         self.sidebar_toggle.setChecked(modern and not self.cfg.data.sidebar_hidden)
         self.sidebar_toggle.setToolTip(("Show" if self.cfg.data.sidebar_hidden else "Hide")+" sidebar · Ctrl+B")
@@ -2122,9 +2141,6 @@ class MainWindow(QMainWindow):
                        self.theme_combo, self.accent_combo):
             widget.show()
         self._brand.show()
-        if cinema:
-            self._header_layout.insertWidget(0,self._brand)
-            self._brand.setMaximumWidth(170);self._brand.setFixedHeight(42)
         self.title_bar.show()
         for card in (self._account_card,self._actions_card):card.show()
         for sep in self._controls_card.findChildren(QFrame):
@@ -2160,7 +2176,7 @@ class MainWindow(QMainWindow):
     def _update_layout_spacing(self):
         if not hasattr(self, "_body_layout"):
             return
-        modern = self.cfg.data.ui_layout == "modern"
+        modern = self.cfg.data.ui_layout != "classic"
         compact = self.cfg.data.compact
         inset = (8 if self.width() < 760 else 12 if compact else 16) if modern else 0
         self._body_layout.setContentsMargins(inset, inset if modern else 0, inset, inset)
@@ -2169,13 +2185,11 @@ class MainWindow(QMainWindow):
         self._content_layout.setContentsMargins(0, 0, 0, 0)
         self._page_heading.layout().setContentsMargins(gutter, 16, gutter, 16)
         self._header_layout.setContentsMargins(inset if modern else 16, 8, inset if modern else 16, 0 if modern else 2)
-        if self.cfg.data.ui_layout == "cinema":
-            self._body_layout.setContentsMargins(16,0,16,12)
-            self._body_layout.setSpacing(12)
-            self._page_heading.setFixedHeight(112)
         if modern:
             self._page_heading.setFixedHeight(112)
             self._brand.setFixedHeight(112 - self._sidebar_layout.contentsMargins().top())
+        self.theme_combo.setFixedWidth(120 if modern else 88)
+        self.accent_combo.setFixedWidth(180 if modern else 150)
         if modern and hasattr(self,"_modern_actions"):
             target = self._now_card_layout if self.width()<1000 else self._now_info_layout
             if self._modern_actions.parentWidget() != target.parentWidget():
@@ -2184,8 +2198,7 @@ class MainWindow(QMainWindow):
         for i in range(self.stack.count()):
             page = self.stack.widget(i)
             host = page.widget() if isinstance(page, QScrollArea) else page
-            host.layout().setContentsMargins(0 if modern else gutter, gutter if modern else 4,
-                                            0 if modern else gutter, 0 if modern else gutter)
+            host.layout().setContentsMargins(gutter, gutter if modern else 4, gutter, gutter)
         for host in (self._history_classic,self._stats_classic,self._log_classic):
             host.layout().setContentsMargins(0,0,0,0)
         if hasattr(self, "_stats_summary_grid"):
@@ -2267,6 +2280,8 @@ class MainWindow(QMainWindow):
             self._library_modern.grid.viewport().update()
         if hasattr(self, "_browse") and self._browse.isVisible():
             self._browse.grid.viewport().update()
+        if hasattr(self,"_quick_search") and self._quick_search.isVisible():
+            self._quick_search.results.viewport().update()
         if hasattr(self, "_continue_frame") and self._continue_frame.isVisible():
             for card in self._continue_frame.cards:
                 card.update()
@@ -3611,12 +3626,14 @@ class MainWindow(QMainWindow):
             panel.notice.setText("Updating AniList…")
             panel.notice.show()
             self._browse.message.setText("Updating AniList…")
+            for page in (self._details_v2,self._details_v3):page.episode_changed(payload)
             return
         panel.pending_edits.discard(identity)
         if payload.get("error"):
             panel.notice.setText(payload["error"])
             panel.notice.show()
             self._browse.message.setText(payload["error"])
+            for page in (self._details_v2,self._details_v3):page.episode_changed(payload)
             return
         panel.notice.hide()
         cached = getattr(self, "_last_library_payload", None) or {
@@ -3632,8 +3649,11 @@ class MainWindow(QMainWindow):
                          updated_at=result.get("updatedAt") or original.get("updated_at", 0))
             sections.setdefault(SECTIONS[status], []).append(entry)
         self._on_library_loaded(dict(cached, sections=sections))
+        for page in (self._details_v2,self._details_v3):page.episode_changed(payload)
         self._browse.message.setText("AniList library updated.")
-        self._record_activity("Account", f"Library status changed to {payload['status']}", title=(original or {}).get("title"))
+        message=(f"Episode progress changed to {result.get('progress',0)}" if payload.get("episode_edit")
+                 else f"Library status changed to {payload['status']}")
+        self._record_activity("Account", message, title=(original or {}).get("title"))
 
     def _on_library_search(self, _text):
         self._apply_library_filter()
@@ -4145,6 +4165,7 @@ class MainWindow(QMainWindow):
         family = family.replace("\\", "\\\\").replace('"', '\\"')
         from .modern import oled_qss, neutral_surfaces
         from .cinema import stylesheet as cinema_qss
+        from .polish import controls_qss, sidebar_qss
         QApplication.instance().setStyleSheet(neutral_surfaces(
             build_theme_qss(
                 self._applied_theme,
@@ -4160,6 +4181,8 @@ class MainWindow(QMainWindow):
             + f'\nQWidget {{ font-family: "{family}"; }}',
             self._applied_theme, self.cfg.data.accent)
             + (cinema_qss(self._applied_theme) if self.cfg.data.ui_layout == "cinema" else "")
+            + controls_qss(self._applied_theme,self.cfg.data.accent)
+            + sidebar_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
         )
         self._page_heading.accent = self.cfg.data.accent
         self._page_heading.light = self._applied_theme == "light"

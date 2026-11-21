@@ -40,6 +40,7 @@ class WatchLog:
         self._sections = {}  # AniList list label ("Watching"/"Planning"/...) -> entries
         self._activity = {}
         self._episodes = {}
+        self._progress_edits = {}
         self._history_cleared_before = 0
         self._history_dismissed = []
         self.revision = 0
@@ -57,6 +58,7 @@ class WatchLog:
                 self._titles = data.get("titles", {})
                 self._activity = data.get("activity") or {}
                 self._episodes = data.get("local_episodes") or {}
+                self._progress_edits = data.get("progress_edits") or {}
                 self._history_cleared_before = data.get("history_cleared_before") or 0
                 self._history_dismissed = data.get("history_dismissed") or []
                 self._sections = {
@@ -77,6 +79,7 @@ class WatchLog:
                         "sections": self._sections,
                         "activity": self._activity,
                         "local_episodes": self._episodes,
+                        "progress_edits": self._progress_edits,
                         "history_cleared_before": self._history_cleared_before,
                         "history_dismissed": self._history_dismissed,
                     },
@@ -237,6 +240,17 @@ class WatchLog:
     def anilist_sections(self):
         with self._lock:
             return {k: list(v) for k, v in self._sections.items()}
+
+    def progress_edit(self, identity):
+        with self._lock:
+            return copy.deepcopy(self._progress_edits.get(str(identity)))
+
+    def set_progress_edit(self, identity, value):
+        """Keep explicit corrections separate from measured playback/statistics."""
+        with self._lock:
+            if value is None:self._progress_edits.pop(str(identity), None)
+            else:self._progress_edits[str(identity)] = dict(value)
+            self._save()
 
     def clear(self):
         """Reset all watch-time data."""

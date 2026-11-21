@@ -298,3 +298,50 @@ def test_remove_library_entry_uses_authenticated_entry_id(monkeypatch):
     monkeypatch.setattr(client,"_query",query)
     assert client.change_list_status(42,"REMOVE","Alice")=={"removed":True}
     assert len(calls)==3
+
+
+def test_explicit_episode_progress_regression_and_undo(monkeypatch):
+    client=AniListClient(access_token="token")
+    remote={"id":9,"progress":12,"status":"COMPLETED"}
+    calls=[]
+    def query(text,variables):
+        calls.append(variables)
+        if "Viewer" in text:return {"Viewer":{"id":1,"name":"Alice"}}
+        if "mediaListEntry" in text:return {"Media":{"episodes":12,"mediaListEntry":dict(remote)}}
+        remote.update(progress=variables["progress"],status=variables["status"])
+        return {"SaveMediaListEntry":dict(remote)}
+    monkeypatch.setattr(client,"_query",query)
+    result=client.change_episode_progress(42,6,False,"Alice")
+    assert remote["progress"]==5 and remote["status"]=="CURRENT"
+    undo={"previous":result["previous"],"expected":{"progress":5,"status":"CURRENT"}}
+    client.change_episode_progress(42,6,False,"Alice",undo)
+    assert remote["progress"]==12 and remote["status"]=="COMPLETED"
+    with pytest.raises(AniListError,match="changed since"):
+        client.change_episode_progress(42,6,False,"Alice",undo)
+    mutations=len(calls)
+    with pytest.raises(AniListError,match="Connect"):
+        client.change_episode_progress(42,6,True,"Bob")
+    assert len(calls)==mutations+1
+    with pytest.raises(AniListError,match="range"):
+        client.change_episode_progress(42,13,True,"Alice")
+
+
+def test_episode_undo_removes_new_list_entry(monkeypatch):
+    client=AniListClient(access_token="token")
+    remote={}
+    def query(text,variables):
+        if "Viewer" in text:return {"Viewer":{"id":1,"name":"Alice"}}
+        if "mediaListEntry" in text:return {"Media":{"episodes":12,"mediaListEntry":dict(remote)}}
+        if "DeleteMediaListEntry" in text:
+            assert variables=={"id":9}
+            remote.clear()
+            return {"DeleteMediaListEntry":{"deleted":True}}
+        remote.update(id=9,progress=variables["progress"],status=variables["status"])
+        return {"SaveMediaListEntry":dict(remote)}
+    monkeypatch.setattr(client,"_query",query)
+    result=client.change_episode_progress(42,4,True,"Alice")
+    assert remote["progress"]==4 and not result["previous"]["exists"]
+    assert client.change_episode_progress(42,2,True,"Alice")["progress"]==4
+    result=client.change_episode_progress(42,4,True,"Alice",
+        {"previous":result["previous"],"expected":{"progress":4,"status":"CURRENT"}})
+    assert result["removed"] and not remote
