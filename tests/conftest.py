@@ -1,5 +1,6 @@
 """Keep Qt's process-wide application alive across test modules."""
 import os
+import gc
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -18,8 +19,14 @@ def qt_application():
 
 @pytest.fixture(autouse=True)
 def qt_deferred_deletes(qt_application):
+    enabled=gc.isenabled()
+    gc.disable()
     yield
     # processEvents() alone does not drain deleteLater() without app.exec().
     # Dispose each test's windows/charts before the next global stylesheet change.
     from PySide6.QtCore import QCoreApplication, QEvent
+    # Collect Python signal/parent cycles at the test boundary rather than
+    # during a later native Qt model reset or paint operation.
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    gc.collect()
+    if enabled:gc.enable()

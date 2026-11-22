@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QLinearGr
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QListWidgetItem, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget, QDialog,
 )
 from .anime_list import AnimeList, AnimeDelegate, DETAIL_ROLE
 from ..core.watchlog import format_hours
@@ -178,6 +178,7 @@ class HistoryPanel(QWidget):
 
 class ActivityPanel(QWidget):
     clear_requested = Signal()
+    technical_requested = Signal()
     PAGE_SIZE = 40
 
     def __init__(self, journal):
@@ -186,6 +187,12 @@ class ActivityPanel(QWidget):
         self.page = 0
         self.filtered = []
         layout = QVBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(14)
+        top=QGridLayout();self.top=top
+        self.summary=label("Your activity at a glance","cardHeading");top.addWidget(self.summary,0,0)
+        self.pause=button("Pause feed",self.toggle_pause);self.pause.setCheckable(True);top.addWidget(self.pause,0,1)
+        self.technical=button("Technical log",self.technical_requested.emit);top.addWidget(self.technical,0,2)
+        top.setColumnStretch(0,1)
+        layout.addLayout(top)
         filters = QGridLayout()
         self.filters = filters
         self.search = QLineEdit(); self.search.setPlaceholderText("Search activity…"); self.search.setClearButtonEnabled(True)
@@ -197,17 +204,22 @@ class ActivityPanel(QWidget):
         self.body = QHBoxLayout()
         frame, table_layout = card("Activity timeline")
         self.table = QTableWidget(0,5)
+        self.table.setObjectName("activityTable")
         self.table.setHorizontalHeaderLabels(["Time", "Type", "Anime", "Episode", "Status"])
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setAlternatingRowColors(True)
+        self.table.setAlternatingRowColors(False)
         self.table.setItemDelegate(AnimeDelegate(self.table))
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.setColumnWidth(0,130);self.table.setColumnWidth(1,100)
+        self.table.setColumnHidden(2,True);self.table.setColumnHidden(3,True)
+        self.table.setHorizontalHeaderLabels(["When","Category","Anime","Episode","Event"])
         self.table.horizontalHeader().setSectionResizeMode(4,QHeaderView.Stretch)
-        self.table.verticalHeader().setDefaultSectionSize(42)
+        self.table.verticalHeader().setDefaultSectionSize(64)
+        self.table.setWordWrap(False)
         table_layout.addWidget(self.table, 1)
         footer = QHBoxLayout(); self.count = label("")
         self.previous = button("Previous", lambda:self.turn(-1)); self.next = button("Next", lambda:self.turn(1))
@@ -220,9 +232,11 @@ class ActivityPanel(QWidget):
         self.detail_body.setTextFormat(Qt.PlainText)
         self.detail_body.setTextInteractionFlags(Qt.TextSelectableByMouse)
         detail_layout.addWidget(self.detail_title); detail_layout.addWidget(self.detail_body); detail_layout.addStretch()
+        detail_layout.addWidget(button("Copy event",self.copy_event))
         self.body.addWidget(frame, 1); self.body.addWidget(self.details)
         layout.addLayout(self.body, 1)
         self.table.itemSelectionChanged.connect(self.show_details)
+        self.table.itemActivated.connect(self.open_event)
         self.search.textChanged.connect(self.reset)
         self.kind.currentIndexChanged.connect(self.reset)
         self.period.currentIndexChanged.connect(self.reset)
@@ -231,25 +245,45 @@ class ActivityPanel(QWidget):
     def reset(self, *_): self.page = 0; self.refresh()
     def turn(self, amount): self.page += amount; self.refresh()
 
+    def toggle_pause(self):
+        self._paused_entries=list(self.journal.entries) if self.pause.isChecked() else None
+        self.pause.setText("Resume feed" if self.pause.isChecked() else "Pause feed")
+        self.refresh()
+
+    def copy_event(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.detail_title.text()+"\n"+self.detail_body.text())
+
     def refresh(self):
+        source=getattr(self,"_paused_entries",None)
+        if source is None:source=self.journal.entries
+        current=self.table.item(self.table.currentRow(),0)
+        selected=(current.data(Qt.UserRole) or {}).get("time") if current else None
         query = self.search.text().casefold().strip()
         days = (None,7,30)[self.period.currentIndex()]
         cutoff = time.time()-days*86400 if days else 0
-        self.filtered = [e for e in reversed(self.journal.entries) if
+        self.filtered = [e for e in reversed(source) if
             query in f"{e.get('message','')} {e.get('title','')} {e.get('type','')}".casefold()
             and (self.kind.currentIndex()==0 or e.get("type")==self.kind.currentText()) and e["time"]>=cutoff]
         self.page = min(max(0,self.page), max(0,(len(self.filtered)-1)//self.PAGE_SIZE))
+        today=datetime.now().date()
+        recent=[e for e in source if datetime.fromtimestamp(e["time"]).date()==today]
+        issues=sum(any(word in e.get("message","").lower() for word in ("failed","error","unavailable","disconnected")) for e in recent)
+        self.summary.setText(f"{len(recent)} events today · {issues} issue event"+("" if issues==1 else "s"))
         entries = self.filtered[self.page*self.PAGE_SIZE:(self.page+1)*self.PAGE_SIZE]
         self.table.setRowCount(len(entries))
         for row,e in enumerate(entries):
             values = [datetime.fromtimestamp(e["time"]).strftime("%b %d, %H:%M"), e.get("type","System"),
-                      e.get("title") or "—", str(e.get("episode") or "—"), e.get("message","")]
+                      e.get("title") or "—", str(e.get("episode") or "—"),
+                      (e.get("title","")+(" · Episode "+str(e["episode"]) if e.get("episode") else "")+"\n" if e.get("title") else "")+e.get("message","")]
             for col,value in enumerate(values):
                 item = QTableWidgetItem(value); item.setToolTip(value); item.setData(Qt.UserRole,e)
                 self.table.setItem(row,col,item)
         self.count.setText(f"{self.page*self.PAGE_SIZE+1 if entries else 0}–{self.page*self.PAGE_SIZE+len(entries)} of {len(self.filtered)} events")
         self.previous.setEnabled(self.page>0); self.next.setEnabled((self.page+1)*self.PAGE_SIZE<len(self.filtered))
-        if entries: self.table.selectRow(0)
+        if entries:
+            self.table.selectRow(next((i for i,e in enumerate(entries) if e["time"]==selected),0))
+            self.show_details()
         else: self.detail_title.setText("No matching events"); self.detail_body.setText("Try another search or date range.")
 
     def show_details(self):
@@ -260,6 +294,16 @@ class ActivityPanel(QWidget):
         self.detail_title.setText(e.get("title") or e.get("type","Event"))
         self.detail_body.setText(f"{datetime.fromtimestamp(e['time']):%b %d, %Y · %H:%M}\n\n{e.get('message','')}\n\n"
                                 f"Type: {e.get('type','System')}\nEpisode: {e.get('episode') or '—'}\nAccount: {e.get('account') or 'Default'}")
+
+    def open_event(self,*_):
+        if self.table.currentRow()<0:return
+        self.show_details()
+        dialog=QDialog(self);dialog.setWindowTitle("Event details");dialog.resize(420,320)
+        body=QVBoxLayout(dialog);body.addWidget(label(self.detail_title.text(),"cardHeading"))
+        content=label(self.detail_body.text());content.setTextFormat(Qt.PlainText)
+        content.setTextInteractionFlags(Qt.TextSelectableByMouse);body.addWidget(content,1)
+        body.addWidget(button("Copy event",self.copy_event))
+        body.addWidget(button("Close",dialog.accept));dialog.exec()
 
     def export_to(self, path):
         with open(path,"w",encoding="utf-8-sig",newline="") as file:
@@ -276,14 +320,24 @@ class ActivityPanel(QWidget):
             except OSError as exc: self.detail_body.setText(f"Could not export activity: {exc}")
 
     def resizeEvent(self,event):
+        for widget in (self.summary,self.pause,self.technical):self.top.removeWidget(widget)
+        if self.width()<650:
+            self.top.addWidget(self.summary,0,0,1,2)
+            self.top.addWidget(self.pause,1,0);self.top.addWidget(self.technical,1,1)
+        else:
+            self.top.addWidget(self.summary,0,0);self.top.addWidget(self.pause,0,1);self.top.addWidget(self.technical,0,2)
         for control in self.filter_controls:self.filters.removeWidget(control)
-        if self.width()<900:
+        if self.width()<650:
+            self.filters.addWidget(self.search,0,0,1,2)
+            for i,control in enumerate(self.filter_controls[1:]):self.filters.addWidget(control,1+i//2,i%2)
+        elif self.width()<900:
             self.filters.addWidget(self.search,0,0,1,4)
             for i,control in enumerate(self.filter_controls[1:]):self.filters.addWidget(control,1,i)
         else:
             for i,control in enumerate(self.filter_controls):self.filters.addWidget(control,0,i)
         self.details.setVisible(self.width()>=950)
-        self.table.setColumnHidden(3,self.width()<700)
+        self.table.setColumnHidden(1,self.width()<650)
+        self.table.setColumnHidden(3,True)
         super().resizeEvent(event)
 
 

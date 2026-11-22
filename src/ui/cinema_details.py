@@ -4,7 +4,7 @@ import time
 import math
 from datetime import datetime
 from PySide6.QtCore import Qt, QRectF, QTimer
-from PySide6.QtGui import QColor, QPainter, QLinearGradient
+from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPainterPath
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
                               QListWidgetItem, QStackedWidget, QVBoxLayout, QWidget, QSizePolicy)
 from .details import DetailsPage, Artwork, text
@@ -20,6 +20,7 @@ class Scene(QFrame):
 
     def paintEvent(self,event):
         p=QPainter(self);w=self.window()
+        clip=QPainterPath();clip.addRoundedRect(QRectF(self.rect()),16,16);p.setClipPath(clip)
         base=QColor("#f5f5f5" if w._applied_theme=="light" else "#080808")
         p.fillRect(self.rect(),base)
         if self.url:

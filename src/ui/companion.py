@@ -1,0 +1,161 @@
+"""Hosted companion pairing and bounded, account-scoped cloud synchronization."""
+import json
+from urllib.parse import urlsplit
+import requests
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QApplication
+from .tasks import LatestTask
+from .discover import taste_preferences
+
+
+def companion_request(base,path,token="",data=None):
+    url=urlsplit(base)
+    if url.scheme!="https" or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("","/"):
+        raise ValueError("Enter your deployed Cloudflare Worker's HTTPS origin, without a path.")
+    response=requests.request("GET" if data is None else "POST",base.rstrip("/")+"/api/"+path,
+                              headers={"Authorization":"Bearer "+token} if token else {},
+                              json=data,timeout=25,allow_redirects=False)
+    try:result=response.json()
+    except ValueError:raise ValueError("The companion did not return a valid response.") from None
+    if not response.ok:raise ValueError(result.get("error") or "Companion request failed.")
+    return result
+
+
+class CompanionPanel(QWidget):
+    def __init__(self,window):
+        super().__init__();self.owner=window;self.sequence=0;self.busy=False
+        self.current_account=self.account();self._library_revision=None
+        body=QVBoxLayout(self);body.setContentsMargins(0,0,0,0);body.setSpacing(12)
+        description=QLabel("Connect to the AniPresence cloud companion to use your library, progress and taste preferences on phone or web. You can also enter your own Worker URL.")
+        description.setWordWrap(True);body.addWidget(description)
+        self.url=QLineEdit(window.cfg.data.companion_url);self.url.setPlaceholderText("https://anipresence-companion.your-name.workers.dev")
+        self.url.setAccessibleName("Cloudflare Worker URL");body.addWidget(self.url)
+        row=QHBoxLayout();self.button_row=row;self.buttons=[]
+        for title,slot in (("Connect",self.connect_cloud),("Pair device",self.pair),("Sync now",self.sync),("Disconnect desktop",self.disconnect)):
+            button=QPushButton(title);button.clicked.connect(slot);row.addWidget(button);self.buttons.append(button)
+        body.addLayout(row)
+        self.message=QLabel("Connect the active AniList account, then create a one-time link for your phone.")
+        self.message.setWordWrap(True);body.addWidget(self.message)
+        self.link=QLineEdit();self.link.setReadOnly(True);self.link.setPlaceholderText("Your one-time pairing link appears here")
+        self.link.setAccessibleName("One-time device pairing link");body.addWidget(self.link)
+        copy=QPushButton("Copy pairing link");copy.clicked.connect(lambda:QApplication.clipboard().setText(self.link.text()));body.addWidget(copy)
+        self.task=LatestTask(self);self.task.completed.connect(self.receive)
+        self.timer=QTimer(self);self.timer.setInterval(90000);self.timer.timeout.connect(self.sync);self.timer.start()
+        self.expiry=QTimer(self);self.expiry.setSingleShot(True);self.expiry.timeout.connect(self.link.clear)
+
+    def account(self):return self.owner.controller.active_anilist_account.casefold()
+    def account_changed(self):
+        if self.current_account==self.account():return
+        self.current_account=self.account();self.sequence+=1;self.busy=False
+        self.task.cancel_pending();self.link.clear();self.expiry.stop();self._library_revision=None
+        for button in self.buttons:button.setEnabled(True)
+        self.message.setText("Connected to this account's companion." if self.session() else "Connect this account to pair devices.")
+
+    def resizeEvent(self,event):
+        self.button_row.setDirection(QHBoxLayout.TopToBottom if self.width()<520 else QHBoxLayout.LeftToRight)
+        super().resizeEvent(event)
+    def session(self):return dict(self.owner.cfg.data.companion_sessions.get(self.account()) or {})
+    def save_session(self,account,value):
+        sessions=dict(self.owner.cfg.data.companion_sessions)
+        if value:sessions[account]=value
+        else:sessions.pop(account,None)
+        self.owner.cfg.set(companion_sessions=sessions)
+
+    def local_preferences(self):
+        return dict(taste_preferences(self.owner),theme=self.owner.cfg.data.theme,
+                    streaming_site=self.owner.cfg.data.streaming_site)
+
+    def submit(self,operation,work):
+        if self.busy:return
+        self.busy=True;self.sequence+=1;self.message.setText("Connecting to companion…" if operation=="connect" else "Syncing companion…")
+        for button in self.buttons:button.setEnabled(False)
+        self.task.submit((self.sequence,self.account(),operation),work)
+
+    def connect_cloud(self):
+        token=self.owner.cfg.data.anilist_access_token
+        if not token or not self.account() or self.owner.cfg.data.anilist_sync_account.casefold()!=self.account():
+            self.message.setText("Connect the active AniList account first.");return
+        base=self.url.text().strip().rstrip("/")
+        self.owner.cfg.set(companion_url=base)
+        account=self.account()
+        self.submit("connect",lambda:dict(companion_request(base,"connect",data={"token":token,"account":account}),base=base))
+
+    def pair(self):
+        session=self.session()
+        if not session:self.message.setText("Connect this desktop to the cloud first.");return
+        self.submit("pair",lambda:companion_request(session["url"],"pairing",session["token"],{}))
+
+    def disconnect(self):
+        session=self.session()
+        if not session:return
+        self.submit("disconnect",lambda:companion_request(session["url"],"logout",session["token"],{}))
+
+    def preferences_changed(self):
+        if not self.busy:self.sync()
+
+    def sync(self):
+        session=self.session()
+        if not session or self.busy:return
+        local=self.local_preferences()
+        pending=json.dumps(local,sort_keys=True)!=session.get("last_preferences")
+        def work():
+            if pending and "version" in session:
+                companion_request(session["url"],"preferences",session["token"],
+                                  {"preferences":local,"version":session["version"]})
+            companion_request(session["url"],"refresh",session["token"],{})
+            return dict(companion_request(session["url"],"state",session["token"]),_local_snapshot=local)
+        self.submit("sync",work)
+
+    def receive(self,token,result):
+        sequence,account,operation=token
+        if sequence!=self.sequence:return
+        self.busy=False
+        for button in self.buttons:button.setEnabled(True)
+        if account!=self.account():self.link.clear();return
+        if result.get("error"):
+            self.message.setText(result["error"])
+            # Pull the newer revision after a conflict; never silently overwrite it.
+            if "changed on another device" in result["error"]:
+                session=self.session()
+                snapshot=self.local_preferences()
+                self.submit("sync",lambda:dict(companion_request(session["url"],"state",session["token"]),
+                                               _local_snapshot=snapshot,_conflict=True))
+            return
+        if operation=="connect":
+            if result.get("account","").casefold()!=account:
+                self.message.setText("The AniList token belongs to another account. Reconnect the selected account.");return
+            self.save_session(account,{"token":result["token"],"url":result["base"]})
+            self.message.setText("Connected. Syncing your library…");self.sync();return
+        if operation=="disconnect":
+            self.save_session(account,None);self.link.clear();self.message.setText("Desktop disconnected. Other paired devices remain connected.");return
+        if operation=="pair":
+            self.link.setText(result["url"]);self.expiry.start(600000)
+            self.message.setText("Open this one-time link on your phone. It expires in 10 minutes.");return
+        if result.get("account","").casefold()!=account:
+            self.message.setText("Companion account mismatch. Reconnect this desktop.");return
+        preferences=result.get("preferences") or {}
+        session=self.session();session["version"]=result["version"]
+        changed_during_sync=result.get("_local_snapshot",self.local_preferences())!=self.local_preferences()
+        if preferences and not changed_during_sync:
+            profiles=dict(self.owner.cfg.data.taste_profiles)
+            profiles[account]={k:preferences[k] for k in ("favorite_genres","avoid_genres","feedback","notifications") if k in preferences}
+            changes={"taste_profiles":profiles}
+            if preferences.get("theme") in ("dark","light","system","oled"):changes["theme"]=preferences["theme"]
+            from ..core.streaming import SITES
+            if preferences.get("streaming_site") in SITES:changes["streaming_site"]=preferences["streaming_site"]
+            old_theme=self.owner.cfg.data.theme
+            self.owner.cfg.set(**changes)
+            if old_theme!=self.owner.cfg.data.theme:self.owner._apply_stylesheet()
+        revision=json.dumps(result.get("library") or [],sort_keys=True)
+        if revision!=self._library_revision:
+            self._library_revision=revision
+            # Use the normal AniList path so stale cloud snapshots cannot replace
+            # newer desktop edits or bypass the controller's synchronization lock.
+            self.owner.controller.refresh_library()
+            self.owner.controller.refresh_calendar()
+        session["last_preferences"]=(json.dumps(result.get("_local_snapshot"),sort_keys=True) if changed_during_sync
+                                     else json.dumps(self.local_preferences(),sort_keys=True)) if preferences else ""
+        self.save_session(account,session)
+        self.message.setText("Loaded newer preferences from another device." if result.get("_conflict") else
+                             "Cloud library and preferences are up to date.")
+        if not preferences or changed_during_sync:QTimer.singleShot(0,self.sync)

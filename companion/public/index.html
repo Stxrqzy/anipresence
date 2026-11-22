@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121216"><meta name="description" content="Your anime library, seasonal discovery and airing calendar, wherever you are.">
+  <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="stylesheet" href="/style.css">
+  <title>AniPresence · Companion</title>
+</head>
+<body>
+  <header><a class="brand" href="/" aria-label="AniPresence home"><img src="/wordmark.png" alt="AniPresence"><span>COMPANION</span></a>
+    <div class="account"><span id="account"></span><button id="refresh" hidden>Sync AniList</button></div></header>
+  <main>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <section id="pairing" class="welcome" hidden>
+      <p class="eyebrow">YOUR ANIME. EVERYWHERE.</p><h1>Pick up your story.</h1>
+      <p>Connect this device from AniPresence desktop → Settings → Cloud companion. Open the one-time pairing link here.</p>
+      <p class="muted">Your library and progress stay with your AniList account. The desktop can be offline after pairing.</p>
+    </section>
+    <section id="app" hidden>
+      <div class="page-title"><div><p class="eyebrow" id="eyebrow">YOUR COLLECTION</p><h1 id="title">Library</h1></div><span class="muted" id="sync-time"></span></div>
+      <div id="tools"></div><div id="content"></div>
+    </section>
+  </main>
+  <nav id="nav" aria-label="Main navigation" hidden>
+    <button data-page="library" aria-current="page">Library</button><button data-page="discover">Discover</button>
+    <button data-page="calendar">Calendar</button><button data-page="settings">Settings</button>
+  </nav>
+  <dialog id="details" aria-label="Anime details"><button id="close-details" class="close" aria-label="Close anime details">Close</button><div id="detail-content"></div></dialog>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

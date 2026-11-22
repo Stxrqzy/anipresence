@@ -13,6 +13,27 @@ from the page title.
 
 ## Features
 
+### Version 3.1 · Discover & cloud companion
+
+Version **3.1.0** adds seasonal browsing, local-time weekly airing schedules,
+studio and genre collections, and a trailer-enabled Discover spotlight.
+**For you** now learns from AniList ratings, dropped titles, favorite/avoided
+genres and **More like this / Not interested** feedback, with explanations for
+each recommendation. Preferences are scoped to the active account.
+
+The optional **Cloudflare Workers + D1 companion** brings your library, episode
+progress, airing calendar and preferences to a responsive web/mobile app. Pair
+through **Settings → Cloud companion · Phone & web**; the desktop can then be
+offline. The hosted companion is at
+[anipresence-companion.tnahexy.workers.dev](https://anipresence-companion.tnahexy.workers.dev).
+You can also deploy to your own free-tier Cloudflare account using the
+[companion setup guide](companion/README.md).
+
+The activity log has a compact event timeline, daily summary, pause/resume,
+search and date/type filters, event details, CSV export and a separate technical
+log viewer. Header/content alignment and rounded details panels improve page
+spacing across layouts.
+
 ### Version 3.0 interface
 
 Version 3.0.12 unifies the **V2/V3 illustrated sidebar**, including its logo,

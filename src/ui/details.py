@@ -146,6 +146,7 @@ class Hero(QFrame):
     def paintEvent(self, event):
         p = QPainter(self)
         rect = QRectF(self.rect())
+        clip=QPainterPath();clip.addRoundedRect(rect,16,16);p.setClipPath(clip)
         window = self.window()
         light = window._applied_theme == "light"
         base = QColor("#f4f4f4" if light else "#000000" if window._applied_theme == "oled" else "#141414")

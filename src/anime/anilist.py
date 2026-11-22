@@ -75,6 +75,7 @@ query ($name: String) {
         status
         progress
         createdAt
+        score(format: POINT_100)
         updatedAt
         media {
           id
@@ -107,6 +108,7 @@ query ($userId: Int) {
         status
         progress
         createdAt
+        score(format: POINT_100)
         updatedAt
         media {
           id
@@ -371,6 +373,7 @@ class AniListClient:
                         "status": entry.get("status"),
                         "progress": entry.get("progress") or 0,
                         "created_at": entry.get("createdAt") or 0,
+                        "score": entry.get("score") or 0,
                         "updated_at": entry.get("updatedAt") or 0,
                     }
                 )

@@ -1494,6 +1494,7 @@ class MainWindow(QMainWindow):
         log_wrapper.addWidget(self._log_classic)
         self._activity_panel = ActivityPanel(self._activity)
         self._activity_panel.clear_requested.connect(self._on_clear_log)
+        self._activity_panel.technical_requested.connect(self._show_technical_log)
         log_wrapper.addWidget(self._activity_panel,1)
         log_layout.setContentsMargins(m, (6 if not compact else 4), m, m)
         log_layout.setSpacing(self._gap)
@@ -2183,6 +2184,7 @@ class MainWindow(QMainWindow):
         gutter = (12 if self.width() < 760 or compact else 20) if modern else (14 if compact else 16)
         self._body_layout.setSpacing(gutter if modern else 0)
         self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_layout.setSpacing(16 if modern else 0)
         self._page_heading.layout().setContentsMargins(gutter, 16, gutter, 16)
         self._header_layout.setContentsMargins(inset if modern else 16, 8, inset if modern else 16, 0 if modern else 2)
         if modern:
@@ -2198,7 +2200,11 @@ class MainWindow(QMainWindow):
         for i in range(self.stack.count()):
             page = self.stack.widget(i)
             host = page.widget() if isinstance(page, QScrollArea) else page
-            host.layout().setContentsMargins(gutter, gutter if modern else 4, gutter, gutter)
+            if modern:
+                padding=gutter if page in (self._details_v2,self._details_v3) else 0
+                host.layout().setContentsMargins(padding,padding,padding,padding)
+            else:
+                host.layout().setContentsMargins(gutter,4,gutter,gutter)
         for host in (self._history_classic,self._stats_classic,self._log_classic):
             host.layout().setContentsMargins(0,0,0,0)
         if hasattr(self, "_stats_summary_grid"):
@@ -3102,10 +3108,15 @@ class MainWindow(QMainWindow):
         self.settings_hint.setWordWrap(True)
         mm.addWidget(self.settings_hint)
         layout.addWidget(misc)
+        from .companion import CompanionPanel
+        companion=QFrame();companion.setObjectName("card")
+        companion_layout=QVBoxLayout(companion);companion_layout.setContentsMargins(self._pad,self._pad,self._pad,self._pad)
+        self._companion=CompanionPanel(self);companion_layout.addWidget(self._companion)
         from .settings import SettingsSection
         sections = [(appearance, "Appearance & fonts", True), (streaming, "Streaming destination", True),
                     (self._general_settings, "General & privacy", False), (misc, "AniList account & sync", True),
-                    (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
+                     (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
+                     (companion, "Cloud companion · Phone & web", False),
                     (custom, "Custom detection sites", False), (hotkeys, "Keyboard shortcuts", False),
                     (updates, "Updates", False), (diagnostics, "Extension diagnostics", False)]
         for content, _, _ in sections: layout.removeWidget(content)
@@ -3657,6 +3668,13 @@ class MainWindow(QMainWindow):
 
     def _on_library_search(self, _text):
         self._apply_library_filter()
+
+    def _show_technical_log(self):
+        dialog=QDialog(self);dialog.setWindowTitle("Technical log");dialog.resize(850,550)
+        body=QVBoxLayout(dialog)
+        view=QPlainTextEdit();view.setReadOnly(True);view.setPlainText(self.log_view.toPlainText());body.addWidget(view)
+        copy=QPushButton("Copy log");copy.clicked.connect(lambda:QApplication.clipboard().setText(view.toPlainText()))
+        body.addWidget(copy);dialog.exec()
 
     def _apply_library_filter(self):
         """Narrow the current status lists and calendar by the filter text."""
@@ -4410,6 +4428,7 @@ class MainWindow(QMainWindow):
         """Fill the account dropdown; index 0 is the shared Default profile."""
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
+        if hasattr(self,"_companion"):self._companion.account_changed()
         with QSignalBlocker(self.anilist_combo):
             self.anilist_combo.clear()
             self.anilist_combo.addItem("Default", "")
@@ -5096,6 +5115,7 @@ class MainWindow(QMainWindow):
     def _on_clear_log(self):
         self.log_view.clear()
         self._activity.clear()
+        self._activity_panel._paused_entries=[] if self._activity_panel.pause.isChecked() else None
         self._activity_panel.refresh()
 
     # ----------------------------------------------------------------- about

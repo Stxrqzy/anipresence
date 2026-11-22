@@ -70,7 +70,9 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
           seasonYear: $year, season: $season, format: $format, status: $status,
           countryOfOrigin: $country, averageScore_greater: $score, isAdult: $adult) {
       id title { english romaji native } synonyms coverImage { extraLarge large }
-      episodes meanScore genres seasonYear siteUrl
+      episodes meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false)
+      studios(isMain:true) { nodes { name } } tags { name isAdult }
+      trailer { id site } nextAiringEpisode { episode airingAt }
     }
   }
 }
@@ -82,6 +84,31 @@ def catalogue(filters, page=1):
     cached=_cached(key)
     if cached is not None:return cached
     return _remember(key,_catalogue(filters,page))
+
+
+def airing_schedule(start,end,page=1,hide_adult=True):
+    from .details import entry_from_media
+    key=("schedule",start,end,page,hide_adult)
+    cached=_cached(key)
+    if cached is not None:return cached
+    client=AniListClient()
+    try:
+        data=client._query("""query ($start:Int,$end:Int,$page:Int) {
+          Page(page:$page,perPage:40) {
+            pageInfo { hasNextPage }
+            airingSchedules(airingAt_greater:$start,airingAt_lesser:$end,sort:TIME) {
+              episode airingAt media { id isAdult title { english romaji native }
+              coverImage { large } episodes genres format seasonYear meanScore
+              studios(isMain:true) { nodes { name } } trailer { id site } }
+            }
+          }
+        }""",{"start":int(start),"end":int(end),"page":page}).get("Page") or {}
+        rows=[dict(entry_from_media(e["media"]),airing_at=e["airingAt"],next_episode=e["episode"],
+                   suggestion_reason=time.strftime("%a %d %b · %H:%M",time.localtime(e["airingAt"]))+f" · Episode {e['episode']}")
+              for e in data.get("airingSchedules") or [] if e.get("media") and not (hide_adult and e["media"].get("isAdult"))]
+        return _remember(key,{"entries":rows,**(data.get("pageInfo") or {}),
+                              "note":"Weekly airing schedule · Times shown in your local timezone."})
+    finally:client._session.close()
 
 
 def _catalogue(filters, page=1):
@@ -98,15 +125,10 @@ def _catalogue(filters, page=1):
                 return {"entries": [], "total": 0, "hasNextPage": False}
             query = query.replace("$page: Int,", "$ids: [Int], $page: Int,").replace("media(type: ANIME,", "media(id_in: $ids, type: ANIME,")
         data = client._query(query, variables).get("Page") or {}
+        from .details import entry_from_media
         rows = []
         for media in data.get("media") or []:
-            titles = media.get("title") or {}
-            rows.append({"anilist_id": media["id"], "title": titles.get("english") or titles.get("romaji") or titles.get("native") or "Unknown",
-                         "title_english": titles.get("english") or "", "aliases": [*filter(None, titles.values()), *(media.get("synonyms") or [])],
-                         "cover": (media.get("coverImage") or {}).get("extraLarge") or (media.get("coverImage") or {}).get("large") or "",
-                         "episodes": media.get("episodes"), "mean_score": media.get("meanScore"),
-                         "genres": media.get("genres") or [], "season_year": media.get("seasonYear"), "url": media.get("siteUrl") or "",
-                         "library_section": "", "status": ""})
+            rows.append(dict(entry_from_media(media),url=media.get("siteUrl") or "",library_section="",status=""))
         return {"entries": rows, **(data.get("pageInfo") or {})}
     finally:
         client._session.close()
@@ -114,22 +136,28 @@ def _catalogue(filters, page=1):
 
 def recommendation_seeds(library):
     eligible=[e for e in library if media_id(e) and
-              (e.get("library_section") in ("Watching","Completed") or e.get("status") in ("CURRENT","COMPLETED","REPEATING"))]
+               (e.get("library_section") in ("Watching","Completed") or e.get("status") in ("CURRENT","COMPLETED","REPEATING"))
+               and (not e.get("score") or e["score"]>=60)]
     eligible.sort(key=lambda e:(e.get("score") or 0,e.get("progress") or 0,e.get("mean_score") or 0),reverse=True)
     return list(dict.fromkeys(media_id(e) for e in eligible))[:4]
 
 
-def recommendations(library, hide_adult=True):
+def recommendations(library, hide_adult=True, preferences=None):
     """One bounded public query, seeded by the user's watched/watching titles."""
     from .details import entry_from_media
     seeds=recommendation_seeds(library)
-    if not seeds:return {"entries":[],"hasNextPage":False,"note":"Add watching or completed anime to your AniList library for personal recommendations."}
+    from .taste import rank_candidates
+    preferences=preferences or {}
+    if not seeds:
+        result=catalogue({"adult":False if hide_adult else None,"sort":["POPULARITY_DESC"]})
+        return dict(result,entries=rank_candidates(result["entries"],library,preferences),hasNextPage=False,
+                    note="Explore popular picks. Rate anime or choose favorite genres to shape your recommendations.")
     excluded={media_id(e) for e in library if media_id(e)}
-    key=("recommendations",tuple(seeds),tuple(sorted(excluded)),hide_adult)
+    key=("recommendations",tuple(seeds),json.dumps(library,sort_keys=True),hide_adult,json.dumps(preferences,sort_keys=True))
     cached=_cached(key)
     if cached is not None:return cached
     fields="""id type isAdult title { english romaji native } coverImage { extraLarge large }
-              episodes meanScore genres seasonYear format"""
+               episodes meanScore genres seasonYear format tags { name isAdult }"""
     query="query ("+", ".join(f"$id{i}: Int" for i in range(len(seeds)))+") {"
     for i in range(len(seeds)):
         query+=f"""seed{i}: Media(id: $id{i}, type: ANIME) {{
@@ -152,8 +180,9 @@ def recommendations(library, hide_adult=True):
                 row["recommendation_weight"]+=max(1,node.get("rating") or 0)
                 if reason not in row["reasons"]:row["reasons"].append(reason)
         entries=sorted(candidates.values(),key=lambda e:(len(e["reasons"]),e["recommendation_weight"]),reverse=True)[:40]
-        for row in entries:row["suggestion_reason"]="Because you watch "+", ".join(row.pop("reasons"))
-        result={"entries":entries,"hasNextPage":False,"note":"Based on your watching/completed library · Titles already on your list are excluded."}
+        for row in entries:row["taste_reasons"]=["Because you watch "+", ".join(row.pop("reasons"))]
+        entries=rank_candidates(entries,library,preferences)
+        result={"entries":entries,"hasNextPage":False,"note":"Ranked using your ratings, dropped anime, genre preferences and feedback. Already-listed titles are excluded."}
         return _remember(key,result)
     finally:
         client._session.close()

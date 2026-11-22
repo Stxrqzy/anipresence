@@ -25,10 +25,13 @@ def app():
 
 
 def _fake_window():
-    """Uninitialized MainWindow whose methods only read self.cfg (duotone)."""
-    win = MainWindow.__new__(MainWindow)
-    win.cfg = type("C", (), {"data": Config(accent="#7c5cff")})()
-    return win
+    """Plain renderer stand-in; never allocate an uninitialized Qt wrapper."""
+    class Renderer:
+        _flat_gradient = MainWindow._flat_gradient
+        _blur_veil = MainWindow._blur_veil
+        _monochrome_tint = MainWindow._monochrome_tint
+        cfg = type("C", (), {"data": Config(accent="#7c5cff")})()
+    return Renderer()
 
 
 def _two_tone():

@@ -53,6 +53,9 @@ class Config:
     navigation_version: int = 2
     ui_layout: str = "cinema"       # V1 classic | V2 modern | V3 cinema
     sidebar_hidden: bool = False
+    taste_profiles: dict = field(default_factory=dict)
+    companion_url: str = "https://anipresence-companion.tnahexy.workers.dev"
+    companion_sessions: dict = field(default_factory=dict)
     glass_effects: bool = True
     smooth_animations: bool = True
     accent: str = "#7c5cff"

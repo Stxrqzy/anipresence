@@ -47,6 +47,10 @@ def controls_qss(theme,accent):
     ROOT QComboBox::down-arrow {{image:url("{arrow}");width:16px;height:16px;}}
     ROOT QComboBox QAbstractItemView {{background:{panel};color:{ink};border:1px solid {edge};border-radius:8px;padding:6px;outline:0;selection-background-color:{accent};selection-color:white;}}
     ROOT QComboBox QAbstractItemView::item {{min-height:30px;padding:4px 10px;border-radius:6px;}}
+    ROOT QTableWidget#activityTable {{background:transparent;color:{ink};border:0;outline:0;selection-background-color:{hover};selection-color:{ink};}}
+    ROOT QTableWidget#activityTable::item {{border:0;padding:8px;}}
+    ROOT QTableWidget#activityTable::item:selected {{background:{hover};color:{ink};border-left:2px solid {accent};}}
+    ROOT QTableWidget#activityTable QHeaderView::section {{background:transparent;color:{muted};border:0;border-bottom:1px solid {edge};padding:10px 8px;font-size:11px;}}
     ROOT QPushButton#winMin, ROOT QPushButton#winMax, ROOT QPushButton#winClose {{
         padding:0;min-height:0;min-width:0;border:0;border-radius:5px;background:transparent;}}
     ROOT QPushButton#winMin:hover, ROOT QPushButton#winMax:hover {{background:{hover};}}

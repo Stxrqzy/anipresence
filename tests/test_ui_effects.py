@@ -45,6 +45,77 @@ def make_window(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_companion_rejects_old_account_callbacks_and_preserves_inflight_edits(make_window, monkeypatch):
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice")
+    panel = window._companion
+    window.cfg.set(companion_sessions={"alice": {"token": "a"*64, "url": "https://example.workers.dev"}},
+                   taste_profiles={"alice": {"favorite_genres": ["Fantasy"]}})
+    old_snapshot = panel.local_preferences()
+    window.cfg.set(taste_profiles={"alice": {"favorite_genres": ["Drama"]}})
+    monkeypatch.setattr(panel, "sync", lambda: None)
+    panel.receive((panel.sequence, "alice", "sync"), {
+        "account": "Alice", "version": 2, "preferences": {"favorite_genres": ["Fantasy"]},
+        "library": [], "_local_snapshot": old_snapshot,
+    })
+    assert window.cfg.data.taste_profiles["alice"]["favorite_genres"] == ["Drama"]
+    assert window.cfg.data.companion_sessions["alice"]["version"] == 2
+    old_sequence = panel.sequence
+    panel.link.setText("https://example.workers.dev/#pair=secret")
+    window.controller.switch_anilist_account("Bob")
+    window._populate_anilist_accounts()
+    assert not panel.link.text()
+    window.controller.switch_anilist_account("Alice")
+    window._populate_anilist_accounts()
+    panel.receive((old_sequence, "alice", "pair"), {"url": "https://example.workers.dev/#pair=stale"})
+    assert not panel.link.text()
+
+
+def test_seasonal_browse_and_companion_fit_narrow_window(make_window, monkeypatch):
+    app, window = make_window(ui_layout="cinema", smooth_animations=False)
+    panel = window._browse
+    submitted = []
+    monkeypatch.setattr(panel.task, "submit", lambda token, work: submitted.append(token))
+    panel.select_discovery("seasonal")
+    assert panel.filters()["season"] == panel.season_select.currentText().upper()
+    assert panel.filters()["year"] == int(panel.year_select.currentText())
+    window.show(); window.resize(600, 850); window._navigate(1); app.processEvents()
+    panel.receive(panel.generation, 1, {"entries": [{
+        "anilist_id": 5, "title": "A seasonal favorite", "genres": ["Fantasy"],
+        "studios": ["Kyoto Animation"], "trailer_url": "https://www.youtube.com/watch?v=test",
+    }], "hasNextPage": False})
+    panel.discovery_mode = "personal"; panel.spotlight.show_entry(panel.entries[0])
+    app.processEvents()
+    assert panel.minimumSizeHint().width() <= panel.width()
+    assert panel.spotlight.minimumSizeHint().width() <= panel.spotlight.width()
+    for button in panel.spotlight.buttons:
+        if not button.isHidden():
+            assert button.geometry().bottom() <= panel.spotlight.height()
+    assert panel.header_scroll.height() <= panel.height()-200
+    assert panel.header_scroll.geometry().bottom() < panel.grid.geometry().top()
+    panel.open_collection(studio="Kyoto Animation")
+    panel.timer.stop()
+    assert panel.filters()["studio"] == "Kyoto Animation"
+
+
+def test_activity_pause_filters_snapshot_and_keeps_selected_event(make_window):
+    app, window = make_window(smooth_animations=False)
+    panel = window._activity_panel
+    window._activity.add("Playback", "Episode started", title="Example", episode=3)
+    window._activity.add("Connection", "Discord connected")
+    panel.refresh()
+    panel.table.selectRow(1)
+    before = panel.detail_body.text()
+    window._activity.add("System", "New event")
+    panel.refresh()
+    assert panel.detail_body.text() == before
+    panel.pause.click()
+    window._activity.add("Playback", "Another episode")
+    panel.search.setText("Another episode")
+    assert not panel.filtered
+    panel.pause.click()
+    assert len(panel.filtered) == 1
+
+
 def test_cached_avatar_arrives_during_startup(make_window, monkeypatch, tmp_path):
     from PySide6.QtGui import QColor, QImage
     from src.core.artwork import ArtworkService

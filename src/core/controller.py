@@ -1518,6 +1518,7 @@ class Controller:
                 "anilist_id": media.id,
                 "status": status,
                 "progress": progress,
+                "score": item.get("score") or 0,
                 "episodes": media.episodes,
                 "mean_score": media.mean_score,
                 "genres": list(media.genres),

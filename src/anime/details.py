@@ -41,7 +41,14 @@ def entry_from_media(media):
             "cover": (media.get("coverImage") or {}).get("extraLarge") or (media.get("coverImage") or {}).get("large") or "",
             "banner_url": media.get("bannerImage") or "",
             "episodes": media.get("episodes"), "season_year": media.get("seasonYear"),
-            "mean_score": media.get("meanScore"), "genres": media.get("genres") or [], "format": media.get("format")}
+            "mean_score": media.get("meanScore"), "genres": media.get("genres") or [], "format": media.get("format"),
+            "media_status": media.get("status"), "season": media.get("season"),
+            "description": plain_description(media.get("description")),
+            "studios": [s["name"] for s in (media.get("studios") or {}).get("nodes") or []],
+            "tags": [t["name"] for t in media.get("tags") or [] if not t.get("isAdult")],
+            "trailer_url": trailer_url(media.get("trailer")),
+            "airing_at": (media.get("nextAiringEpisode") or {}).get("airingAt"),
+            "next_episode": (media.get("nextAiringEpisode") or {}).get("episode")}
 
 
 def trailer_url(trailer):

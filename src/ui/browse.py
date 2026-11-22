@@ -1,11 +1,12 @@
 """Responsive, asynchronously paginated anime discovery."""
-from datetime import date
+from datetime import date, datetime, timedelta
 from PySide6.QtCore import Qt, Signal, QTimer, QSignalBlocker
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLineEdit, QComboBox, QPushButton, QLabel, QListWidgetItem
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLineEdit, QComboBox, QPushButton, QLabel, QListWidgetItem, QScrollArea, QFrame
 from .library import PosterGrid
-from ..anime.browse import catalogue, recommendations
+from ..anime.browse import catalogue, recommendations, airing_schedule
 from .tasks import LatestTask
 from ..core.media_identity import media_id
+from .discover import DiscoverSpotlight, TasteDialog, taste_preferences, save_taste
 
 
 class BrowsePanel(QWidget):
@@ -21,16 +22,38 @@ class BrowsePanel(QWidget):
         self.started = False
         self.discovery_mode="trending"
         self._library_key=None
-        layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(12)
+        root=QVBoxLayout(self);root.setContentsMargins(0,0,0,0);root.setSpacing(12)
+        self.header=QWidget()
+        layout = QVBoxLayout(self.header);self.header_layout=layout
+        layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(12)
+        self.header_scroll=QScrollArea();self.header_scroll.setWidgetResizable(True)
+        self.header_scroll.setFrameShape(QFrame.NoFrame);self.header_scroll.setWidget(self.header)
+        self.header_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        root.addWidget(self.header_scroll)
         self.heading = QLabel("Browse anime");self.heading.setObjectName("cinemaHeading");self.heading.hide()
         layout.addWidget(self.heading)
         self.discovery=QWidget();self.discovery_row=QGridLayout(self.discovery);self.discovery_row.setContentsMargins(0,0,0,0)
         self.discovery_buttons={}
-        for key,caption in (("trending","Trending"),("airing","Airing now"),("upcoming","Upcoming"),("personal","For you")):
+        for key,caption in (("seasonal","This season"),("personal","For you"),("schedule","Schedule"),
+                            ("trending","Trending"),("airing","Airing now"),("upcoming","Upcoming")):
             button=QPushButton(caption);button.setCheckable(True);button.setObjectName("cinemaNav")
             button.clicked.connect(lambda checked=False,mode=key:self.select_discovery(mode))
             self.discovery_buttons[key]=button;self.discovery_row.addWidget(button,0,len(self.discovery_buttons)-1)
         layout.addWidget(self.discovery);self.discovery.hide()
+        self.season_tools=QWidget();season_row=QGridLayout(self.season_tools);season_row.setContentsMargins(0,0,0,0)
+        self.season_select=QComboBox();self.season_select.addItems(["Winter","Spring","Summer","Fall"])
+        self.season_select.setCurrentIndex((date.today().month-1)//3)
+        self.year_select=QComboBox();self.year_select.addItems([str(y) for y in range(date.today().year+1,1989,-1)])
+        self.year_select.setCurrentText(str(date.today().year))
+        self.collection=QComboBox();self.collection.addItems(["Genre collections","Action","Adventure","Comedy","Drama","Fantasy","Mystery","Romance","Sci-Fi","Slice of Life","Sports"])
+        taste=QPushButton("Your taste");taste.clicked.connect(self.edit_taste)
+        self.season_controls=(self.season_select,self.year_select,self.collection,taste)
+        for i,widget in enumerate(self.season_controls):season_row.addWidget(widget,0,i)
+        layout.addWidget(self.season_tools)
+        self.season_select.currentIndexChanged.connect(lambda _:self.select_discovery("seasonal"))
+        self.year_select.currentIndexChanged.connect(lambda _:self.select_discovery("seasonal"))
+        self.collection.activated.connect(lambda i:self.open_collection(genre=self.collection.itemText(i)) if i else None)
+        self.spotlight=DiscoverSpotlight(self);layout.addWidget(self.spotlight)
         row = QHBoxLayout()
         self.toolbar = row
         self.search = QLineEdit(); self.search.setPlaceholderText("Search anime…"); self.search.setClearButtonEnabled(True)
@@ -70,13 +93,15 @@ class BrowsePanel(QWidget):
         layout.addWidget(self.filter_box)
         self.filters_button.setChecked(True)
         self.filters_button.toggled.connect(self.filter_box.setVisible)
+        self.filters_button.toggled.connect(lambda _:QTimer.singleShot(0,self.fit_header))
         self.message = QLabel("Discover anime from AniList"); self.message.setObjectName("subLabel"); self.message.setWordWrap(True)
         layout.addWidget(self.message)
-        self.grid = PosterGrid(); layout.addWidget(self.grid, 1)
+        self.grid = PosterGrid(); root.addWidget(self.grid, 1)
         self.grid.itemClicked.connect(lambda item: self.window()._open_anime(item.data(Qt.UserRole)))
         self.grid.itemActivated.connect(lambda item: self.window()._open_anime(item.data(Qt.UserRole)))
         self.grid.status_requested.connect(lambda entry, pos: self.window()._library_modern.show_status_menu(entry, pos))
-        self.retry = QPushButton("Retry"); self.retry.hide(); self.retry.clicked.connect(self.load_more); layout.addWidget(self.retry)
+        self.grid.currentItemChanged.connect(lambda item,_:self.spotlight.show_entry(item.data(Qt.UserRole)) if item else None)
+        self.retry = QPushButton("Retry"); self.retry.hide(); self.retry.clicked.connect(self.load_more); root.addWidget(self.retry)
         self.grid.verticalScrollBar().valueChanged.connect(self.near_bottom)
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(400); self.timer.timeout.connect(self.reload)
         self.search.textChanged.connect(self.schedule); self.sort.currentIndexChanged.connect(self.schedule)
@@ -88,6 +113,8 @@ class BrowsePanel(QWidget):
         self.cinema = cinema
         self.heading.hide()  # The shared illustrated header now supplies the page title.
         self.discovery.setVisible(cinema)
+        self.season_tools.setVisible(cinema)
+        self.spotlight.setVisible(cinema and bool(self.entries))
         for key,button in self.discovery_buttons.items():button.setChecked(key==self.discovery_mode)
         self.search.setMinimumHeight(0)
         self.search.setMaximumWidth(16777215)
@@ -119,10 +146,33 @@ class BrowsePanel(QWidget):
             control=self.controls["status"]
             control.setCurrentIndex(control.findData("RELEASING" if mode=="airing" else "NOT_YET_RELEASED"))
             if mode=="upcoming":self.sort.setCurrentIndex(self.sort.findData("POPULARITY_DESC"))
+        if mode=="seasonal":
+            for key,value in (("season",self.season_select.currentText().upper()),("year",self.year_select.currentText())):
+                control=self.controls[key];control.setCurrentIndex(control.findData(value))
         del blockers
         self.discovery_mode=mode
         self._library_key=self.library_key()
         for key,button in self.discovery_buttons.items():button.setChecked(key==mode)
+        self.reload()
+
+    def open_collection(self,genre="",studio=""):
+        self.select_discovery("trending")
+        if genre:self.controls["genre"].setCurrentIndex(self.controls["genre"].findData(genre))
+        if studio:self.studio.setText(studio);self.schedule()
+        self.message.setText(("Studio · "+studio) if studio else ("Collection · "+genre))
+
+    def edit_taste(self):
+        genres=[self.controls["genre"].itemText(i) for i in range(1,self.controls["genre"].count())]
+        dialog=TasteDialog(self.window(),genres)
+        if dialog.exec():
+            save_taste(self.window(),dialog.preferences(taste_preferences(self.window())))
+            self.select_discovery("personal")
+
+    def feedback(self,entry,vote):
+        preferences=dict(taste_preferences(self.window()))
+        feedback=dict(preferences.get("feedback") or {})
+        feedback[str(media_id(entry))]={"vote":vote,"genres":entry.get("genres") or []}
+        preferences["feedback"]=feedback;save_taste(self.window(),preferences)
         self.reload()
 
     def library_key(self):
@@ -154,6 +204,7 @@ class BrowsePanel(QWidget):
         self.timer.stop()
         self.generation += 1; self.page = 0; self.entries = []; self.grid.clear(); self.has_next = False
         self.started = True
+        self.spotlight.hide()
         self.request(1)
 
     def request(self, page):
@@ -163,7 +214,14 @@ class BrowsePanel(QWidget):
         if self.discovery_mode=="personal":
             library=[dict(e) for e in self.window()._library_modern.entries]
             hide_adult=self.window().cfg.data.hide_adult_content
-            self.task.submit((generation,page),lambda:recommendations(library,hide_adult))
+            preferences=dict(taste_preferences(self.window()))
+            self.task.submit((generation,page),lambda:recommendations(library,hide_adult,preferences))
+        elif self.discovery_mode=="schedule":
+            today=date.today();monday=today-timedelta(days=today.weekday())
+            start=datetime.combine(monday,datetime.min.time()).timestamp()
+            end=datetime.combine(monday+timedelta(days=7),datetime.min.time()).timestamp()
+            hide_adult=self.window().cfg.data.hide_adult_content
+            self.task.submit((generation,page),lambda:airing_schedule(start,end,page,hide_adult))
         else:self.task.submit((generation,page),lambda:catalogue(filters,page))
 
     def receive(self, generation, page, result):
@@ -184,8 +242,11 @@ class BrowsePanel(QWidget):
         total = result.get("total")
         self.message.setText(f"{len(self.entries):,} shown" + (f" · {total:,}{'+' if total >= 5000 else ''} catalogue matches" if total else "") if self.entries else "No matching anime. Try different filters.")
         if result.get("note"):self.message.setText(result["note"])
+        if self.entries and getattr(self,"cinema",False):
+            self.spotlight.show_entry(self.entries[0])
         self.retry.hide()
         self.window()._scrolling.install()
+        QTimer.singleShot(0,self.fit_header)
 
     def sync_library(self):
         sections = self.window().controller.watchlog.anilist_sections()
@@ -212,12 +273,17 @@ class BrowsePanel(QWidget):
         super().resizeEvent(event)
 
     def reflow_filters(self):
+        if hasattr(self,"season_controls"):
+            columns=2 if self.width()<650 else 4
+            for i,widget in enumerate(self.season_controls):
+                self.season_tools.layout().removeWidget(widget)
+                self.season_tools.layout().addWidget(widget,i//columns,i%columns)
         inline = getattr(self,"cinema",False) and self.width()>=1400
         if inline != getattr(self,"_inline_filters",None):
             self._inline_filters = inline
-            self.layout().removeWidget(self.filter_box);self.toolbar.removeWidget(self.filter_box)
+            self.header_layout.removeWidget(self.filter_box);self.toolbar.removeWidget(self.filter_box)
             if inline:self.toolbar.insertWidget(2,self.filter_box,4)
-            else:self.layout().insertWidget(3,self.filter_box)
+            else:self.header_layout.insertWidget(self.header_layout.indexOf(self.message),self.filter_box)
             self.filter_box.setVisible(inline or self.filters_button.isChecked())
             self.filters_button.setVisible(not inline)
         columns = len(self.controls) if inline else max(2, min(5, self.width()//170))
@@ -226,4 +292,15 @@ class BrowsePanel(QWidget):
         for i in range(len(self.controls)):
             self.filters_layout.setColumnStretch(i,1 if i<columns else 0)
         for i,button in enumerate(self.discovery_buttons.values()):
-            self.discovery_row.addWidget(button,i//2 if self.width()<550 else 0,i%2 if self.width()<550 else i)
+            columns=2 if self.width()<550 else 3 if self.width()<950 else 6
+            self.discovery_row.addWidget(button,i//columns,i%columns)
+        QTimer.singleShot(0,self.fit_header)
+
+    def fit_header(self):
+        # Keep controls at their natural height. On compact windows they scroll
+        # independently instead of being squeezed into overlapping rows.
+        width=max(1,self.header_scroll.viewport().width())
+        wanted=max(self.header_layout.minimumSize().height(),self.header_layout.totalHeightForWidth(width))
+        reserve=self.grid.minimumHeight()+self.layout().spacing()
+        if not self.retry.isHidden():reserve+=self.retry.sizeHint().height()+self.layout().spacing()
+        self.header_scroll.setFixedHeight(max(80,min(wanted,max(80,self.height()-reserve))))

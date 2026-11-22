@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "anipresence-companion",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {"directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"]},
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "anipresence",
+    "database_id": "a46f8b07-ca83-417b-9b26-05821d6e15aa",
+    "migrations_dir": "migrations"
+  }],
+  "observability": {"enabled": false}
+}
