@@ -20,7 +20,8 @@ class GlassBackground(QWidget):
         super().paintEvent(event)
         if self.theme != "light":
             painter = QPainter(self)
-            painter.fillRect(self.rect(), QColor("#000000" if self.theme == "oled" or self.objectName()=="cinemaRoot" else "#141414"))
+            from .theme_art import surface_color
+            painter.fillRect(self.rect(), surface_color(self.theme, self.accent))
             return
         if not self.glass:
             return

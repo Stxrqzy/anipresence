@@ -70,6 +70,40 @@ def test_companion_rejects_old_account_callbacks_and_preserves_inflight_edits(ma
     assert not panel.link.text()
 
 
+def test_custom_themes_copy_art_persist_and_keep_banner_during_playback(make_window, tmp_path):
+    from PySide6.QtGui import QImage, QColor, QPixmap
+    from src.ui.theme_editor import ThemeEditor
+    from src.ui.theme_art import theme_art, theme_definition
+    app, window = make_window(smooth_animations=False)
+    source = tmp_path / "original.png"
+    image = QImage(300, 60, QImage.Format_RGB32); image.fill(QColor("#e18439")); image.save(str(source))
+    editor = ThemeEditor(window)
+    editor.name.setText("My sunset")
+    editor.paths["top_banner"] = str(source)
+    editor.accent = "#e18439"
+    editor.save()
+    key = window.cfg.data.artwork_theme
+    assert key.startswith("custom:")
+    source.unlink()
+    saved = ConfigManager(window.cfg.path).data
+    art = theme_art(key, custom=theme_definition(saved))
+    assert not art.isNull()
+    assert art.toImage().pixelColor(0, 0).name() == "#e18439"
+    assert not theme_art(key, sidebar=True, custom=theme_definition(saved)).isNull()
+    window.show(); app.processEvents()
+    before = window._page_heading.grab().toImage()
+    cover = QPixmap(40, 40); cover.fill(QColor("#00ff00"))
+    window._page_heading.art = cover
+    window._current_payload = {"title": "Playing"}
+    window._page_heading.update(); app.processEvents()
+    assert window._page_heading.grab().toImage() == before
+    editor.deleteLater()
+    edit = ThemeEditor(window); edit.delete()
+    assert key not in window.cfg.data.custom_themes
+    assert window.cfg.data.artwork_theme == "Midnight Violet"
+    edit.deleteLater()
+
+
 def test_seasonal_browse_and_companion_fit_narrow_window(make_window, monkeypatch):
     app, window = make_window(ui_layout="cinema", smooth_animations=False)
     panel = window._browse

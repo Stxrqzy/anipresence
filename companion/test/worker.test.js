@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker, { digest, preferences, rank } from "../src/worker.js";
+import { createAniList } from "../public/anilist.js";
 
 function database() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys=ON");
-  for (const file of ["0001_accounts.sql", "0002_sync_lease.sql"])
+  for (const file of ["0001_accounts.sql", "0002_sync_lease.sql", "0003_direct_clients.sql"])
     db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
   return {
     prepare(sql) {
@@ -157,4 +158,71 @@ test("expired sessions and oversize bodies fail before account writes", async t 
   await h.env.DB.prepare("UPDATE sessions SET expires=0 WHERE hash=?").bind(await digest(token)).run();
   assert.equal((await h.request("state", token)).status, 401);
   assert.equal((await h.request("connect", "", { token: "x".repeat(70000), account: "alpha" })).status, 413);
+});
+
+test("direct connection never trusts a claimed AniList ID to grant vault access", async t => {
+  const h = harness(t);
+  const input = { token: "alpha-anilist-secret", account: "alpha", user_id: 10, transport: "client-direct" };
+  const first = await h.request("connect", "", input), alpha = (await first.json()).token;
+  assert.equal(first.status, 200);
+  assert.equal(h.calls.length, 0, "no AniList fetch from blocked Cloudflare egress");
+  await h.request("preferences", alpha, { preferences: { favorite_genres: ["Fantasy"] }, version: 0 });
+  const forged = await h.request("connect", "", { ...input, token: "different-credential" });
+  const other = (await forged.json()).token;
+  assert.deepEqual((await (await h.request("state", other)).json()).preferences, {});
+  assert.equal((await (await h.request("credentials", other)).json()).token, "different-credential");
+  assert.equal((await (await h.request("credentials", alpha)).json()).token, input.token);
+  const repeat = (await (await h.request("connect", "", input)).json()).token;
+  assert.deepEqual((await (await h.request("state", repeat)).json()).preferences.favorite_genres, ["Fantasy"]);
+  assert.ok(!(await (await h.request("state", repeat)).text()).includes(input.token));
+  assert.equal((await h.request("credentials")).status, 401);
+});
+
+test("direct clients safely migrate legacy vaults and require a live account-scoped lease", async t => {
+  const h = harness(t), legacy = await h.connect();
+  const direct = await h.request("connect", "", { token: "alpha-anilist-secret", account: "alpha", user_id: 10, transport: "client-direct" });
+  assert.equal(direct.status, 200);
+  const alpha = (await direct.json()).token, beta = await h.connect("beta");
+  const { lease } = await (await h.request("sync/begin", alpha, {})).json();
+  assert.equal((await h.request("sync/begin", legacy, {})).status, 409);
+  assert.equal((await h.request("library", beta, { lease, library: [] })).status, 409);
+  await h.request("sync/release", beta, { lease });
+  assert.equal((await h.request("sync/begin", alpha, {})).status, 409);
+  const entries = [{ anilist_id: 1, title: "Saved", progress: 4, cover: "javascript:bad", token: "discard me" }];
+  assert.equal((await h.request("library", alpha, { lease, library: entries })).status, 200);
+  const state = await (await h.request("state", legacy)).json();
+  assert.equal(state.library[0].progress, 4);
+  assert.equal(state.library[0].cover, "");
+  assert.equal(state.library[0].token, undefined);
+  assert.equal((await h.request("library", alpha, { lease, library: [] })).status, 409);
+  const next = await (await h.request("sync/begin", alpha, {})).json();
+  await h.env.DB.prepare("UPDATE accounts SET sync_until=0 WHERE id=10").run();
+  assert.equal((await h.request("library", alpha, { lease: next.lease, library: [] })).status, 409);
+});
+
+test("paired browser verifies Viewer, checks conflicts, and preserves confirmed writes on snapshot failure", async t => {
+  const h = harness(t), token = await h.connect();
+  const api = async (path, input) => {
+    const response = await h.request(path, token, input), body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    return body;
+  };
+  const client = createAniList(api);
+  const entries = await client.refresh();
+  assert.equal(entries[0].progress, 3);
+  await assert.rejects(client.progress({ id: 1, expected: 1, progress: 4 }), /progress changed/);
+  assert.equal(h.calls.filter(c => c.query.includes("mutation")).length, 0);
+  const done = await client.progress({ id: 1, expected: 3, progress: 12 });
+  assert.equal(done.status, "COMPLETED");
+  assert.equal((await api("state")).library[0].progress, 12);
+  const broken = createAniList(async (path, input) => {
+    if (path === "library") throw new Error("Cloud offline");
+    return api(path, input);
+  });
+  const saved = await broken.progress({ id: 1, expected: 12, progress: 4 });
+  assert.equal(saved.progress, 4);
+  assert.match(saved.warning, /saved to AniList/);
+  const mismatch = createAniList(async path => path === "credentials" ?
+    { token: "beta-anilist-secret", user_id: 10, account: "alpha" } : api(path));
+  await assert.rejects(mismatch.refresh(), /account mismatch/);
 });

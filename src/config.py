@@ -46,6 +46,7 @@ class Config:
     min_match_score: float = 60.0
     theme: str = "dark"
     artwork_theme: str = "Midnight Violet"
+    custom_themes: dict = field(default_factory=dict)
     font_family: str = "Figtree"
     font_path: str = ""
     streaming_site: str = "ani.pm"

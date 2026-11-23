@@ -2655,6 +2655,9 @@ class MainWindow(QMainWindow):
         colors.addWidget(QLabel("Theme & accent"))
         colors.addStretch(1)
         appearance_layout.addWidget(self._appearance_colors)
+        from .theme_editor import ThemeSettings
+        self._theme_settings = ThemeSettings(self)
+        appearance_layout.addWidget(self._theme_settings)
         layout.addWidget(appearance)
 
         from PySide6.QtWidgets import QFontComboBox
@@ -4184,6 +4187,7 @@ class MainWindow(QMainWindow):
         from .modern import oled_qss, neutral_surfaces
         from .cinema import stylesheet as cinema_qss
         from .polish import controls_qss, sidebar_qss
+        from .theme_art import atmospheric_qss
         QApplication.instance().setStyleSheet(neutral_surfaces(
             build_theme_qss(
                 self._applied_theme,
@@ -4201,12 +4205,14 @@ class MainWindow(QMainWindow):
             + (cinema_qss(self._applied_theme) if self.cfg.data.ui_layout == "cinema" else "")
             + controls_qss(self._applied_theme,self.cfg.data.accent)
             + sidebar_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
+            + atmospheric_qss(self._applied_theme,self.cfg.data.accent)
         )
         self._page_heading.accent = self.cfg.data.accent
         self._page_heading.light = self._applied_theme == "light"
         self._page_heading.scene = self.cfg.data.artwork_theme
         self._page_heading.update()
         self._sidebar.update()
+        self._theme_settings.refresh()
         self._brand.configure(self.cfg.data.accent, self._applied_theme)
         self._continue_frame.configure(self.cfg.data.accent)
         self._library_modern.configure(self._applied_theme == "light")

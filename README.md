@@ -13,6 +13,21 @@ from the page title.
 
 ## Features
 
+### Version 3.1.1 · Atmospheric themes & connection fix
+
+The eight themes now use matching landscape banners and portrait sidebar art,
+with quiet tinted surfaces and readable navigation. **Settings → Appearance &
+fonts → Atmospheric artwork → Customize…** lets you name, preview, save, edit,
+duplicate and delete custom themes with your own accent, top banner and sidebar.
+Imported images are copied into app data and stay available after the originals
+are moved. Theme artwork stays in place during playback.
+
+Cloud companion Connect now validates AniList directly from the desktop.
+Paired browsers also contact AniList directly, avoiding AniList's block on
+Cloudflare server requests. Cloudflare continues to provide encrypted credential
+storage, single-use pairing, account-isolated preferences and sync leases.
+Custom desktop theme images remain local.
+
 ### Version 3.1 · Discover & cloud companion
 
 Version **3.1.0** adds seasonal browsing, local-time weekly airing schedules,

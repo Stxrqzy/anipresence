@@ -1,3 +1,4 @@
+import { createAniList } from "./anilist.js";
 const $=id=>document.getElementById(id);
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 let state=null,page="library",generation=0,discovery=[],season=["WINTER","SPRING","SUMMER","FALL"][Math.floor(new Date().getMonth()/3)],year=new Date().getFullYear(),mode="season",discoverPage=1,hasNext=false;
@@ -16,7 +17,8 @@ async function api(path,data){
 function button(caption,action,cls){const b=node("button",caption,cls);b.addEventListener("click",async()=>{
   b.disabled=true;try{await action();}catch(error){notice(error.message);}finally{b.disabled=false;}});return b;}
 function image(entry){const img=node("img");img.src=/^https:\/\//.test(entry.cover||"")?entry.cover:"/icon.png";img.alt="";img.loading="lazy";img.addEventListener("error",()=>{img.src="/icon.png";},{once:true});return img;}
-function showPairing(){state=null;generation++;$("pairing").hidden=false;$("app").hidden=true;$("nav").hidden=true;$("refresh").hidden=true;}
+const anilist=createAniList(api);
+function showPairing(){state=null;anilist.forget();generation++;$("pairing").hidden=false;$("app").hidden=true;$("nav").hidden=true;$("refresh").hidden=true;}
 async function loadState(){state=await api("state");$("pairing").hidden=true;$("app").hidden=false;$("nav").hidden=false;$("refresh").hidden=false;
   $("account").textContent=state.account;applyTheme();$("sync-time").textContent=state.synced_at?`Synced ${new Date(state.synced_at*1000).toLocaleString()}`:"Sync AniList for the latest changes";}
 function applyTheme(){document.body.classList.toggle("light",state?.preferences.theme==="light"||(state?.preferences.theme==="system"&&matchMedia("(prefers-color-scheme: light)").matches));}
@@ -40,7 +42,7 @@ async function render(){
       select(["WINTER","SPRING","SUMMER","FALL"].map(s=>[s,s[0]+s.slice(1).toLowerCase()]),season,v=>{season=v;render();},"Season"),
       select(Array.from({length:new Date().getFullYear()-1988},(_,i)=>[new Date().getFullYear()+1-i,String(new Date().getFullYear()+1-i)]),year,v=>{year=Number(v);render();},"Year"));
     const skeleton=node("div",undefined,"grid");for(let i=0;i<8;i++)skeleton.append(node("div",undefined,"skeleton"));$("content").append(skeleton);
-    try{const result=await api(`discover?season=${season}&year=${year}&mode=${mode}`);
+    try{const result=await anilist.discover(season,year,1,mode,state);
       if(token!==generation)return;discovery=result.entries;discoverPage=1;hasNext=result.hasNextPage;renderDiscovery();
     }catch(error){if(token===generation){$("content").replaceChildren(node("div",error.message,"empty"),button("Retry",render));}}
   }else if(page==="calendar"){
@@ -53,7 +55,7 @@ async function render(){
   }else renderSettings();
 }
 function renderDiscovery(){renderGrid(discovery);if(hasNext)$("content").append(button("More anime",async()=>{
-  const token=generation;const result=await api(`discover?season=${season}&year=${year}&mode=${mode}&page=${discoverPage+1}`);
+  const token=generation;const result=await anilist.discover(season,year,discoverPage+1,mode,state);
   if(token!==generation)return;discoverPage++;discovery.push(...result.entries);hasNext=result.hasNextPage;renderDiscovery();
 },"more"));}
 async function savePreferences(prefs){
@@ -78,8 +80,8 @@ function openDetails(entry){
   if(saved){host.append(node("p","Episode progress","eyebrow"));const editor=node("div",undefined,"progress-editor"),input=node("input");
     input.type="number";input.min="0";input.max=String(entry.episodes||10000);input.value=entry.progress;input.setAttribute("aria-label","Episodes watched");
     editor.append(input,button("Save to AniList",async()=>{
-      const result=await api("progress",{id:entry.anilist_id,progress:Number(input.value),expected:entry.progress});
-      Object.assign(saved,{progress:result.progress,status:result.status});$("details").close();render();notice("Progress saved to AniList.");
+      const result=await anilist.progress({id:entry.anilist_id,progress:Number(input.value),expected:entry.progress});
+      Object.assign(saved,{progress:result.progress,status:result.status});$("details").close();render();notice(result.warning||"Progress saved to AniList.");
     },"primary"));host.append(editor,node("p","AniList tracks a running total of watched episodes.","muted"));
   }else host.append(node("p","Add this title through AniList or your desktop to track it here.","muted"));
   const feedback=node("div",undefined,"actions");
@@ -108,7 +110,7 @@ function renderSettings(){
     prefs.notifications=true;await savePreferences(prefs);notice("Reminders enabled while the companion is open.");
   }));
   notifications.append(button("Disable reminders",async()=>{prefs.notifications=false;await savePreferences(prefs);notice("Reminders disabled.");}));
-  const devices=node("div",undefined,"panel");devices.append(node("h2","Your connection"),node("p",`Paired with ${state.account}. AniList credentials are encrypted on the Worker. Signing out removes this device's session.`,"muted"));
+  const devices=node("div",undefined,"panel");devices.append(node("h2","Your connection"),node("p",`Paired with ${state.account}. Credentials are encrypted on Cloudflare; this paired browser contacts AniList directly. Signing out removes this device's session.`,"muted"));
   devices.append(button("Sign out",async()=>{await api("logout",{});showPairing();}));
   devices.append(button("Disconnect all devices & delete cloud data",async()=>{
     if(!confirm("Remove all paired sessions and cloud data? Your AniList library is kept."))return;
@@ -117,7 +119,7 @@ function renderSettings(){
   $("content").append(panel,notifications,devices);
 }
 $("close-details").onclick=()=>$("details").close();
-$("refresh").onclick=async()=>{$("refresh").disabled=true;try{await api("refresh",{});await loadState();await render();notice("AniList is up to date.");}catch(error){notice(error.message);}finally{$("refresh").disabled=false;}};
+$("refresh").onclick=async()=>{$("refresh").disabled=true;try{await anilist.refresh();await loadState();await render();notice("AniList is up to date.");}catch(error){notice(error.message);}finally{$("refresh").disabled=false;}};
 for(const b of document.querySelectorAll("nav button"))b.onclick=()=>{page=b.dataset.page;render();};
 const notified=new Set();
 setInterval(()=>{if(!state?.preferences.notifications||!("Notification"in window)||Notification.permission!=="granted")return;
@@ -126,6 +128,7 @@ setInterval(()=>{if(!state?.preferences.notifications||!("Notification"in window
 async function start(){
   try{const code=new URLSearchParams(location.hash.slice(1)).get("pair");if(code){history.replaceState(null,"",location.pathname);await api("pair",{code});}
     await loadState();await render();
+    if(!state.synced_at){try{await anilist.refresh();await loadState();await render();}catch(error){notice(error.message);}}
   }catch(error){showPairing();notice(error.message);}
   if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 }

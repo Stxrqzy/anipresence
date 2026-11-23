@@ -18,8 +18,7 @@ active AniList account to use it. Deployment steps below are for self-hosting.
 Local measured watch time, browser-detection state, custom streaming URLs and
 desktop credentials/settings are not uploaded. AniList remains the source of
 truth for progress. The desktop checks the companion every 90 seconds while
-running; the web app has a **Sync AniList** action (full refreshes are limited to
-once per minute per account). Personal seasonal results are ranked within the
+running; the web app has a **Sync AniList** action. Personal seasonal results are ranked within the
 chosen season/page; desktop recommendations also use AniList recommendation seeds.
 
 ## Deploy to your Cloudflare account
@@ -53,9 +52,17 @@ companion · Phone & web**, then:
 3. Open the one-time link on your phone or another browser within ten minutes.
 4. Optionally add the app to your home screen through your browser's install menu.
 
-No additional OAuth application is needed: the desktop supplies its existing
-AniList authorization to your Worker over HTTPS. The Worker verifies the owner,
-encrypts that token, and issues independent device sessions. Pairing links are
+No additional OAuth application is needed: the desktop verifies the token owner
+directly with AniList, then supplies its existing authorization to the Worker
+over HTTPS. AniList blocks requests from shared Cloudflare server addresses, so
+the desktop and paired browsers make AniList requests directly. The Worker
+encrypts the token and issues independent device sessions. Paired browsers fetch
+their credential over HTTPS into memory only; it is not stored in localStorage,
+service-worker caches or browser cookies. The browser verifies Viewer before use.
+Vault access is scoped to the SHA-256 digest of the full credential, never to a
+client-asserted username or user ID. Reauthorizing AniList with a different token
+creates a separate vault; pair other devices again after reconnecting.
+Pairing links are
 single-use; web sessions use Secure/HttpOnly/SameSite cookies and expire in 30 days.
 Desktop sessions also expire in 30 days. Reconnect/pair again when needed.
 
@@ -72,8 +79,8 @@ No paid bindings or scheduled jobs are required. Cloudflare currently includes:
 - D1: **5 million rows read/day**, **100,000 rows written/day**, **5 GB storage**.
 
 Usage is shared across your account and paired users. Free-tier limits can
-interrupt service when exhausted. Seasonal catalogue responses are cached for
-ten minutes; library refreshes are throttled. Monitor usage in Cloudflare before
+interrupt service when exhausted. Seasonal catalogue and library requests use
+the paired device's connection to AniList. Monitor usage in Cloudflare before
 sharing a deployment widely. AniList has separate rate limits.
 
 Sources: [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)

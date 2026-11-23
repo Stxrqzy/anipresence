@@ -24,10 +24,17 @@ async function decrypt(value, env) {
   return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, await key(env), bytes.slice(12)));
 }
 async function anilist(query, variables = {}, token = "") {
-  const response = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json",
+  const response = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json",
+    "User-Agent": "AniPresence/3.1.1 (Cloud Companion)",
     ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(20000) });
-  if (!response.ok) throw new HttpError(502, response.status === 429 ? "AniList rate limit reached. Try again shortly." : "AniList is unavailable. Please retry.");
+  if (!response.ok) {
+    const detail = await response.text();
+    const edgeCode = detail.match(/error code:\s*(\d+)/i)?.[1];
+    if (response.status === 401) throw new HttpError(401, "Your AniList authorization expired. Reconnect AniList in desktop Settings, then connect the companion.");
+    if (response.status === 429) throw new HttpError(503, "AniList rate limit reached. Try again shortly.");
+    throw new HttpError(502, `AniList could not accept the companion request (HTTP ${response.status}${edgeCode ? `, edge ${edgeCode}` : ""}). Please retry shortly.`);
+  }
   const body = await response.json();
   if (body.errors?.length) throw new HttpError(502, "AniList rejected the request. Reconnect your account if it has expired.");
   return body.data;
@@ -47,7 +54,7 @@ export function mediaEntry(media) {
 }
 async function refreshLibrary(env, account, token) {
   const data = await anilist(`query ($id:Int) { MediaListCollection(userId:$id,type:ANIME) {
-    lists { entries { status progress score(format:POINT_100) media { ${FIELDS} } } } } }`, { id: account.id }, token);
+    lists { entries { status progress score(format:POINT_100) media { ${FIELDS} } } } } }`, { id: account.anilist_id || account.id }, token);
   const entries = new Map();
   for (const list of data.MediaListCollection?.lists || []) for (const e of list.entries || []) {
     if (e.media) entries.set(e.media.id, { ...mediaEntry(e.media), status: e.status, progress: e.progress, score: e.score });
@@ -94,15 +101,15 @@ async function authenticate(request, env) {
   if (!account) throw new HttpError(401, "Your session expired. Pair this device again.");
   return { ...account, sessionHash: await digest(value) };
 }
-async function body(request) {
+async function body(request, limit = 65536) {
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) throw new HttpError(415, "Expected JSON.");
-  if (Number(request.headers.get("Content-Length")) > 65536) throw new HttpError(413, "Request too large.");
+  if (Number(request.headers.get("Content-Length")) > limit) throw new HttpError(413, "Request too large.");
   const reader = request.body?.getReader(); let size = 0, text = ""; const decoder = new TextDecoder();
   if (!reader) return {};
   for (;;) {
     const { done, value } = await reader.read(); if (done) break;
     size += value.byteLength;
-    if (size > 65536) { await reader.cancel(); throw new HttpError(413, "Request too large."); }
+    if (size > limit) { await reader.cancel(); throw new HttpError(413, "Request too large."); }
     text += decoder.decode(value, { stream: true });
   }
   try { return JSON.parse(text + decoder.decode()); } catch { throw new HttpError(400, "Invalid JSON."); }
@@ -147,14 +154,40 @@ async function route(request, env) {
   if (request.method !== "GET" && request.method !== "POST") throw new HttpError(405, "Method not allowed.");
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) throw new HttpError(403, "Cross-origin requests are not accepted.");
-  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "3.1.0" });
+  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "3.1.1", transport: "client-direct" });
   if (path === "/api/connect" && request.method === "POST") {
     const input = await body(request), token = input.token;
     if (typeof token !== "string" || token.length < 10 || token.length > 4096) throw new HttpError(400, "Connect AniList on your desktop first.");
+    if (input.transport === "client-direct") {
+      // AniList blocks shared Cloudflare egress. Clients validate Viewer directly.
+      // The credential itself is the vault capability; asserted profile fields
+      // MUST NOT select another account's records or sessions.
+      if (typeof input.account !== "string" || !/^[\w-]{1,64}$/.test(input.account) ||
+          !Number.isSafeInteger(input.user_id) || input.user_id <= 0) throw new HttpError(400, "Invalid AniList profile.");
+      const hash = await digest(token);
+      let vault = await env.DB.prepare("SELECT * FROM accounts WHERE credential_hash=?").bind(hash).first();
+      if (!vault) {
+        const legacy = await env.DB.prepare("SELECT * FROM accounts WHERE id=? AND credential_hash IS NULL").bind(input.user_id).first();
+        if (legacy && await digest(await decrypt(legacy.token, env)) === hash) {
+          await env.DB.prepare("UPDATE accounts SET credential_hash=?,anilist_id=? WHERE id=?").bind(hash, input.user_id, legacy.id).run();
+          vault = { ...legacy, anilist_id: input.user_id };
+        }
+      }
+      if (!vault) {
+        await env.DB.prepare(`INSERT INTO accounts(username,token,credential_hash,anilist_id) VALUES(?,?,?,?)
+          ON CONFLICT(credential_hash) DO NOTHING`).bind(input.account, await encrypt(token, env), hash, input.user_id).run();
+        vault = await env.DB.prepare("SELECT * FROM accounts WHERE credential_hash=?").bind(hash).first();
+      }
+      if (vault.username.toLowerCase() !== input.account.toLowerCase() || vault.anilist_id !== input.user_id)
+        throw new HttpError(409, "This credential is already paired to a different profile. Reconnect AniList.");
+      return json({ token: await session(env, vault.id), account: vault.username, transport: "client-direct" });
+    }
     const { Viewer: viewer } = await anilist("query { Viewer { id name } }", {}, token);
     if (!viewer?.id) throw new HttpError(401, "AniList authentication failed.");
     if (typeof input.account !== "string" || viewer.name.toLowerCase() !== input.account.toLowerCase())
       throw new HttpError(409, "The AniList token belongs to another account. Reconnect the selected account.");
+    const occupied = await env.DB.prepare("SELECT credential_hash FROM accounts WHERE id=?").bind(viewer.id).first();
+    if (occupied?.credential_hash) throw new HttpError(426, "Update AniPresence to 3.1.1 or newer to connect this account.");
     await env.DB.prepare(`INSERT INTO accounts(id,username,token) VALUES(?,?,?)
       ON CONFLICT(id) DO UPDATE SET username=excluded.username,token=excluded.token`).bind(viewer.id, viewer.name, await encrypt(token, env)).run();
     const library = await withAccountLock(env, viewer, fresh => refreshLibrary(env, fresh, token));
@@ -170,9 +203,36 @@ async function route(request, env) {
     return json({ paired: true }, 200, { "Set-Cookie": `ap_session=${value}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${30 * DAY}` });
   }
   const account = await authenticate(request, env);
+  if (path === "/api/credentials" && request.method === "GET") {
+    return json({ token: await decrypt(account.token, env), account: account.username, user_id: account.anilist_id || account.id });
+  }
+  if (path === "/api/sync/begin" && request.method === "POST") {
+    const lease = random();
+    const locked = await env.DB.prepare("UPDATE accounts SET sync_lease=?,sync_until=? WHERE id=? AND sync_until<? RETURNING id")
+      .bind(lease, now() + 90, account.id, now()).first();
+    if (!locked) throw new HttpError(409, "Another device is syncing this account. Retry shortly.");
+    return json({ lease });
+  }
+  if (path === "/api/sync/release" && request.method === "POST") {
+    const input = await body(request);
+    if (typeof input.lease !== "string") throw new HttpError(400, "Missing sync lease.");
+    await env.DB.prepare("UPDATE accounts SET sync_lease='',sync_until=0 WHERE id=? AND sync_lease=?").bind(account.id, input.lease).run();
+    return json({ released: true });
+  }
+  if (path === "/api/library" && request.method === "POST") {
+    const input = await body(request, 8 * 1024 * 1024);
+    if (typeof input.lease !== "string" || !Array.isArray(input.library) || input.library.length > 10000)
+      throw new HttpError(400, "Invalid library snapshot.");
+    const library = input.library.map(cleanEntry);
+    const updated = await env.DB.prepare(`UPDATE accounts SET library=?,synced_at=?,sync_lease='',sync_until=0
+      WHERE id=? AND sync_lease=? AND sync_until>? RETURNING id`)
+      .bind(JSON.stringify(library), now(), account.id, input.lease, now()).first();
+    if (!updated) throw new HttpError(409, "The sync expired. Refresh before trying again.");
+    return json({ synced_at: now() });
+  }
   if (path === "/api/state" && request.method === "GET") {
     return json({ account: account.username, library: JSON.parse(account.library), preferences: JSON.parse(account.preferences),
-      version: account.version, synced_at: account.synced_at });
+      version: account.version, synced_at: account.synced_at, transport: "client-direct" });
   }
   if (path === "/api/pairing" && request.method === "POST") {
     const code = random();
@@ -252,8 +312,23 @@ export default {
       response.headers.set("X-Content-Type-Options", "nosniff");
       response.headers.set("Referrer-Policy", "no-referrer");
       response.headers.set("X-Frame-Options", "DENY");
-      response.headers.set("Content-Security-Policy", "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+      response.headers.set("Content-Security-Policy", "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self' https://graphql.anilist.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
       return response;
     } catch (error) { return json({ error: error.status ? error.message : "The companion could not complete this request. Please retry." }, error.status || 500); }
   }
 };
+
+function cleanEntry(entry) {
+  if (!entry || !Number.isSafeInteger(entry.anilist_id) || entry.anilist_id <= 0)
+    throw new HttpError(400, "Invalid anime in library.");
+  const result = { anilist_id: entry.anilist_id };
+  for (const key of ["title", "format", "status", "media_status"])
+    result[key] = typeof entry[key] === "string" ? entry[key].slice(0, 500) : "";
+  for (const key of ["cover", "banner_url", "trailer_url"])
+    result[key] = typeof entry[key] === "string" && /^https:\/\//.test(entry[key]) ? entry[key].slice(0, 2000) : "";
+  for (const key of ["episodes", "progress", "score", "mean_score", "season_year", "airing_at", "next_episode"])
+    result[key] = Number.isFinite(entry[key]) && entry[key] >= 0 ? entry[key] : null;
+  for (const key of ["genres", "studios"])
+    result[key] = (Array.isArray(entry[key]) ? entry[key] : []).filter(v => typeof v === "string").slice(0, 30).map(v => v.slice(0, 100));
+  return result;
+}

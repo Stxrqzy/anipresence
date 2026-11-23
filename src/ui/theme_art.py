@@ -1,27 +1,106 @@
-"""Bundled seasonal illustrations, decoded once and cached per scene."""
+"""Atmospheric theme pairs and app-owned, persistent custom artwork."""
+from functools import lru_cache
+import hashlib
 from pathlib import Path
-from PySide6.QtGui import QPixmap
-from .poster import draw_filled_pixmap
 
-SCENES = ("Spring Bloom", "Summer Sunset", "Autumn Ember", "Winter Frost",
-          "Cherry Blossom", "Ocean Depths", "Forest Dew")
-_scenes = {}
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QColor, QImageReader, QPixmap
 
-
-def theme_art(name):
-    if not _scenes:
-        atlas = QPixmap(str(Path(__file__).resolve().parents[2] / "assets" / "theme-atlas.webp"))
-        if atlas.isNull():
-            return QPixmap()
-        for index, scene in enumerate(SCENES):
-            # Proportional boundaries also handle odd-sized source atlases.
-            x0, x1 = (index % 2)*atlas.width()//2, (index % 2+1)*atlas.width()//2
-            y0, y1 = (index//2)*atlas.height()//4, (index//2+1)*atlas.height()//4
-            _scenes[scene] = atlas.copy(x0, y0, x1-x0, y1-y0)
-    return _scenes.get(name, QPixmap())
+PALETTES = {
+    "Spring Bloom": "#34d399", "Summer Sunset": "#fb923c",
+    "Autumn Ember": "#f87171", "Winter Frost": "#38bdf8",
+    "Cherry Blossom": "#f472b6", "Midnight Violet": "#7c5cff",
+    "Ocean Depths": "#22d3ee", "Forest Dew": "#a3e635",
+}
+SCENES = tuple(PALETTES)
+ASSETS = Path(__file__).resolve().parents[2] / "assets" / "themes"
 
 
-def paint_theme(painter, rect, name, light=False):
-    art = theme_art(name)
-    if not art.isNull():
-        draw_filled_pixmap(painter, rect, art, 0)
+def theme_definition(config):
+    name = config.artwork_theme
+    custom = config.custom_themes.get(name, {})
+    if name.startswith("custom:") and isinstance(custom, dict):
+        return dict(custom)
+    return {"name": name if name in PALETTES else "Midnight Violet",
+            "base": name if name in PALETTES else "Midnight Violet"}
+
+
+@lru_cache(maxsize=40)
+def _pixmap(path):
+    return QPixmap(path)
+
+
+def theme_art(name, sidebar=False, custom=None):
+    role = "sidebar" if sidebar else "top_banner"
+    custom = custom or {}
+    path = custom.get(role, "")
+    if isinstance(path, str) and path:
+        art = _pixmap(path)
+        if not art.isNull():
+            return art
+    base = custom.get("base", name)
+    if base not in PALETTES:
+        base = "Midnight Violet"
+    return _pixmap(str(ASSETS / (base.lower().replace(" ", "_") + "_" + role + ".webp")))
+
+
+def read_art(path):
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    size = reader.size()
+    if not size.isValid() or size.width()*size.height() > 40_000_000:
+        raise ValueError("Choose an image up to 40 megapixels.")
+    if max(size.width(), size.height()) > 4096:
+        reader.setScaledSize(size.scaled(QSize(4096, 4096), Qt.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        raise ValueError("This image could not be opened. Choose a PNG, JPEG or WebP image.")
+    return image
+
+
+def import_art(path, directory):
+    """Normalize and copy art so moving the original never breaks a saved theme."""
+    image = read_art(path)
+    digest = hashlib.sha256(bytes(image.constBits())).hexdigest()[:24]
+    folder = Path(directory) / "themes"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / (digest + ".png")
+    if not target.exists() and not image.save(str(target), "PNG"):
+        raise ValueError("The theme image could not be saved.")
+    return str(target)
+
+
+def surface_color(theme, accent, level=0):
+    if theme == "oled" and level == 0:
+        return QColor("#000000")
+    base = QColor(246-level*10, 246-level*10, 248-level*10) if theme == "light" else QColor(17+level*9, 18+level*9, 22+level*9)
+    tint = QColor(accent)
+    amount = .035 if theme == "light" else .065
+    return QColor(*(round(a*(1-amount)+b*amount) for a, b in zip(base.getRgb()[:3], tint.getRgb()[:3])))
+
+
+def atmospheric_qss(theme, accent):
+    """Quiet tinted panels, with the illustration carrying the theme's identity."""
+    base, panel, raised = (surface_color(theme, accent, i).name() for i in range(3))
+    edge = surface_color(theme, accent, 3).name()
+    ink = "#26232c" if theme == "light" else "#f3f1f7"
+    muted = "#625c6b" if theme == "light" else "#bbb5c7"
+    c = QColor(base)
+    nav = f"rgba({c.red()},{c.green()},{c.blue()},150)"
+    rules = f"""
+    ROOT {{background:{base};}}
+    ROOT QFrame#card, ROOT QFrame#controls, ROOT QFrame#preview, ROOT QFrame#continueStrip {{
+        background:{panel};border:1px solid {edge};border-radius:14px;}}
+    ROOT QFrame#sidebar {{background:{base};border:1px solid {edge};}}
+    ROOT QPushButton#navButton {{background:{nav};color:{ink};border:1px solid transparent;}}
+    ROOT QPushButton#navButton:hover {{background:{raised};color:{ink};}}
+    ROOT QPushButton#navButton:checked {{background:{panel};color:{ink};border:1px solid {accent};border-left:3px solid {accent};}}
+    ROOT QPushButton#profileButton {{background:{panel};border:1px solid {edge};}}
+    ROOT QLabel#pageTitle, ROOT QLabel#pageDescription {{color:{ink};background:transparent;}}
+    """
+    return "\n".join(rules.replace("ROOT", f"QWidget#{root}") for root in ("classicRoot", "modernRoot", "cinemaRoot")) + f"""
+    QDialog#themeEditor {{background:{base};color:{ink};}}
+    QDialog#themeEditor QLabel {{background:transparent;color:{ink};}}
+    QDialog#themeEditor QLabel#subLabel {{color:{muted};}}
+    QDialog#themeEditor QLabel#cardHeading {{font-size:22px;font-weight:700;}}
+    """

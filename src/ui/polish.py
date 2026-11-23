@@ -56,4 +56,4 @@ def controls_qss(theme,accent):
     ROOT QPushButton#winMin:hover, ROOT QPushButton#winMax:hover {{background:{hover};}}
     ROOT QPushButton#winClose:hover {{background:#b73550;color:white;}}
     """
-    return "\n".join(rules.replace("ROOT",f"QWidget#{root}") for root in ("classicRoot","modernRoot","cinemaRoot","quickSearchDialog"))
+    return "\n".join(rules.replace("ROOT",f"QWidget#{root}") for root in ("classicRoot","modernRoot","cinemaRoot","quickSearchDialog","themeEditor"))

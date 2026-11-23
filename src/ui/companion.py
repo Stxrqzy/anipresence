@@ -6,6 +6,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QApplication
 from .tasks import LatestTask
 from .discover import taste_preferences
+from ..anime.companion import viewer, library
 
 
 def companion_request(base,path,token="",data=None):
@@ -17,8 +18,24 @@ def companion_request(base,path,token="",data=None):
                               json=data,timeout=25,allow_redirects=False)
     try:result=response.json()
     except ValueError:raise ValueError("The companion did not return a valid response.") from None
+    if not isinstance(result,dict):raise ValueError("The companion did not return a valid response.")
     if not response.ok:raise ValueError(result.get("error") or "Companion request failed.")
     return result
+
+
+def refresh_cloud_library(session):
+    base,token=session["url"],session["token"]
+    credentials=companion_request(base,"credentials",token)
+    profile=viewer(credentials["token"],credentials["account"])
+    if profile["id"]!=credentials["user_id"]:
+        raise ValueError("Companion account mismatch. Reconnect this desktop.")
+    lease=companion_request(base,"sync/begin",token,{})["lease"]
+    try:
+        entries=library(credentials["token"],profile["id"])
+        companion_request(base,"library",token,{"lease":lease,"library":entries})
+    finally:
+        try:companion_request(base,"sync/release",token,{"lease":lease})
+        except (ValueError,requests.RequestException):pass
 
 
 class CompanionPanel(QWidget):
@@ -78,7 +95,11 @@ class CompanionPanel(QWidget):
         base=self.url.text().strip().rstrip("/")
         self.owner.cfg.set(companion_url=base)
         account=self.account()
-        self.submit("connect",lambda:dict(companion_request(base,"connect",data={"token":token,"account":account}),base=base))
+        def work():
+            profile=viewer(token,account)
+            return dict(companion_request(base,"connect",data={"token":token,"account":profile["name"],
+                        "user_id":profile["id"],"transport":"client-direct"}),base=base)
+        self.submit("connect",work)
 
     def pair(self):
         session=self.session()
@@ -102,8 +123,10 @@ class CompanionPanel(QWidget):
             if pending and "version" in session:
                 companion_request(session["url"],"preferences",session["token"],
                                   {"preferences":local,"version":session["version"]})
-            companion_request(session["url"],"refresh",session["token"],{})
-            return dict(companion_request(session["url"],"state",session["token"]),_local_snapshot=local)
+            warning=""
+            try:refresh_cloud_library(session)
+            except (ValueError,requests.RequestException) as exc:warning=str(exc)
+            return dict(companion_request(session["url"],"state",session["token"]),_local_snapshot=local,_warning=warning)
         self.submit("sync",work)
 
     def receive(self,token,result):
@@ -158,4 +181,5 @@ class CompanionPanel(QWidget):
         self.save_session(account,session)
         self.message.setText("Loaded newer preferences from another device." if result.get("_conflict") else
                              "Cloud library and preferences are up to date.")
+        if result.get("_warning"):self.message.setText("Cloud connected. Library refresh: "+result["_warning"])
         if not preferences or changed_during_sync:QTimer.singleShot(0,self.sync)

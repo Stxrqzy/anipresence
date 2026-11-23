@@ -83,9 +83,9 @@ class IllustratedHeader(QWidget):
         clip.addRoundedRect(QRectF(self.rect()), 14, 14)
         painter.setClipPath(clip)
         window = self.window()
-        art = self.art
-        if art.isNull() and getattr(window, "_current_payload", None):
-            art = getattr(window, "_cover_pixmap", None) or art
+        from .theme_art import theme_art, theme_definition
+        definition = theme_definition(window.cfg.data) if hasattr(window, "cfg") else {}
+        art = theme_art(self.scene, custom=definition)
         theme = getattr(window, "_applied_theme", "dark")
         key = (self.size(), self.devicePixelRatioF(), self.scene, self.accent, theme, art.cacheKey())
         if key != self._art_key:
@@ -101,9 +101,8 @@ class IllustratedSidebar(QFrame):
         if not hasattr(window,"cfg") or window.cfg.data.ui_layout=="classic":return
         painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         clip=QPainterPath();clip.addRoundedRect(QRectF(self.rect().adjusted(1,1,-1,-1)),15,15);painter.setClipPath(clip)
-        art = window._page_heading.art
-        if art.isNull() and getattr(window, "_current_payload", None):
-            art = getattr(window, "_cover_pixmap", None) or art
+        from .theme_art import theme_art, theme_definition
+        art = theme_art(window.cfg.data.artwork_theme, sidebar=True, custom=theme_definition(window.cfg.data))
         key = (self.size(), self.devicePixelRatioF(), window.cfg.data.artwork_theme, window.cfg.data.accent, window._applied_theme, art.cacheKey())
         if key != getattr(self, "_art_key", None):
             self._art_key = key
@@ -114,30 +113,21 @@ class IllustratedSidebar(QFrame):
 
 def illustrated_surface(size, dpr, scene, accent, theme, art, sidebar=False):
     from .poster import draw_filled_pixmap
-    from .theme_art import paint_theme
+    from .theme_art import theme_art, surface_color
     pixmap = QPixmap(size*dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap); painter.setRenderHint(QPainter.Antialiasing); painter.setRenderHint(QPainter.SmoothPixmapTransform)
     rect = QRectF(0,0,size.width(),size.height())
-    base = QColor("#eef0f8" if theme=="light" else "#000000" if theme=="oled" else "#141414")
+    base = surface_color(theme, accent)
     painter.fillRect(rect,base)
-    if not art.isNull():
-        painter.setOpacity(.38 if sidebar else .65)
-        draw_filled_pixmap(painter,rect,art,0)
-    else:
-        painter.setOpacity(.55 if sidebar else .85)
-        # Use a wide crop of the scene for portrait sidebars rather than stretching it.
-        scene_rect = QRectF(-size.width()*1.8, size.height()*.25, size.width()*2.8, size.height()*.75) if sidebar and scene=="Midnight Violet" else rect
-        if scene == "Midnight Violet":
-            paint_landscape(painter,scene_rect,accent,theme=="light")
-        else:
-            paint_theme(painter,scene_rect,scene,theme=="light")
-    painter.setOpacity(1)
+    if art.isNull():
+        art = theme_art(scene, sidebar=sidebar)
+    draw_filled_pixmap(painter,rect,art,0)
     veil=QLinearGradient(0,0,0 if sidebar else size.width(),size.height() if sidebar else 0)
-    veil.setColorAt(0,base)
-    base.setAlpha(170 if sidebar else 220); veil.setColorAt(.38,base)
-    base.setAlpha(75 if sidebar else 0); veil.setColorAt(.8,base)
+    base.setAlpha(195 if sidebar else 225); veil.setColorAt(0,base)
+    base.setAlpha(155 if sidebar else 155); veil.setColorAt(.38,base)
+    base.setAlpha(65 if sidebar else 15); veil.setColorAt(.8,base)
     if sidebar:
-        base.setAlpha(210); veil.setColorAt(1,base)
+        base.setAlpha(135); veil.setColorAt(1,base)
     painter.fillRect(rect,veil); painter.end()
     return pixmap
 
