@@ -193,6 +193,9 @@ class DetailsPage(QScrollArea):
         self.notice = text()
         self.retry = QPushButton("Retry"); self.retry.clicked.connect(lambda: self.open(self.entry, remember=False))
         bar.addWidget(back); bar.addWidget(self.notice, 1); bar.addWidget(self.retry)
+        self.franchise = QPushButton("Franchise")
+        self.franchise.clicked.connect(self.open_franchise)
+        bar.addWidget(self.franchise)
         self.body.addLayout(bar)
         self.hero = Hero()
         hero_layout = QHBoxLayout(self.hero); hero_layout.setContentsMargins(24, 28, 24, 28); hero_layout.setSpacing(28)
@@ -256,6 +259,12 @@ class DetailsPage(QScrollArea):
             except RuntimeError:
                 pass
         threading.Thread(target=run, daemon=True, name="anime-details").start()
+
+    def open_franchise(self):
+        from .franchise import FranchiseDialog
+        dialog = FranchiseDialog(self.window(), self.entry)
+        dialog.exec()
+        dialog.deleteLater()
 
     def receive(self, generation, result):
         if generation != self.generation:

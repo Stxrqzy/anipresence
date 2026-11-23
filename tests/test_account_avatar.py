@@ -40,6 +40,7 @@ class _SentinelBridge:
     def __init__(self):
         self.account_avatar = _SigRecord()
         self.log = _SigRecord()
+        self.recent = _SigRecord()
 
 
 def test_fetch_account_avatar_emits_url(tmp_path, app, monkeypatch):

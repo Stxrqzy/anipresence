@@ -104,6 +104,45 @@ def test_custom_themes_copy_art_persist_and_keep_banner_during_playback(make_win
     edit.deleteLater()
 
 
+def test_history_notifications_cannot_restore_the_previous_account(make_window):
+    app,window=make_window(anilist_accounts=["Alice","Bob"],anilist_username="Alice",smooth_animations=False)
+    ctrl=window.controller
+    ctrl.recent.add({"title":"Alice only","episode":1})
+    old=ctrl.recent.items()
+    ctrl.switch_anilist_account("Bob")
+    window._populate_anilist_accounts()
+    ctrl.bridge.recent.emit(old)
+    app.processEvents()
+    assert window._last_recent == []
+    assert not ctrl.watchlog.history(ctrl.recent.items())
+    ctrl.switch_anilist_account("Alice")
+    window._populate_anilist_accounts()
+    assert window._last_recent[0]["title"] == "Alice only"
+
+
+def test_franchise_curated_order_and_presence_designer_save(make_window,monkeypatch):
+    from src.ui.franchise import FranchiseDialog
+    from src.ui.presence_designer import PresenceDesigner
+    from src.core.presence import build_presence
+    app,window=make_window(anilist_accounts=["Alice"],anilist_username="Alice",smooth_animations=False)
+    graph={"root":1,"nodes":{1:{"anilist_id":1,"title":"First","season_year":2020},
+                            2:{"anilist_id":2,"title":"Second","season_year":2021}},
+           "edges":[(1,2,"SEQUEL")],"truncated":False}
+    monkeypatch.setattr(FranchiseDialog,"load",lambda self:None)
+    dialog=FranchiseDialog(window,graph["nodes"][1]);dialog.graph=graph;dialog.render();dialog.show()
+    app.processEvents()
+    assert len(dialog.scene.items())>2
+    dialog.mode.setCurrentIndex(3);dialog.list.setCurrentRow(1);dialog.move(-1);dialog.save_order()
+    assert window.cfg.data.franchise_orders["alice:1"] == [2,1]
+    dialog.close();dialog.deleteLater()
+    designer=PresenceDesigner(window);designer.enabled.setChecked(True)
+    designer.details.setText("{title} · {site}");designer.save()
+    assert window.cfg.data.presence_design["enabled"]
+    data={"title":"Example","website":"Test","episode":1,"session_start":10}
+    assert build_presence(data,window.cfg.data)["details"]=="Example · Test"
+    designer.close();designer.deleteLater()
+
+
 def test_seasonal_browse_and_companion_fit_narrow_window(make_window, monkeypatch):
     app, window = make_window(ui_layout="cinema", smooth_animations=False)
     panel = window._browse
@@ -515,9 +554,13 @@ def test_library_filters_sorting_account_reset_and_layout_switch(make_window):
     panel.search.clear(); panel.genre.setCurrentText("Action")
     assert panel.grid.count() == 1
     panel.reset_filters()
-    window.show(); window.resize(600, 900)
+    window.show(); window.resize(1500, 900)
     window.tabbar.setCurrentIndex(window._library_tab_index)
+    for _ in range(3): app.processEvents()
+    window.resize(600, 900)
     for _ in range(5): app.processEvents()
+    assert window._library_page.widget().width() <= window._library_page.viewport().width()
+    assert all(b.height() == 44 for b in panel.buttons.values())
     assert panel.grid.visualItemRect(panel.grid.item(1)).x() > 0
     assert panel.grid.visualItemRect(panel.grid.item(1)).right() < panel.grid.viewport().width()
     window.layout_combo.setCurrentIndex(0)
@@ -675,9 +718,9 @@ def test_feed_history_updates_both_layouts_and_preserves_episode_selection(make_
     assert panel.list.currentItem().data(Qt.UserRole + 1)["episode"] == 3
     ctrl.switch_anilist_account("Bob")
     window._populate_anilist_accounts()
-    assert len(panel.entries) == 1  # shared local playback, no Alice feed
+    assert len(panel.entries) == 0  # neither Alice's local playback nor her feed
     window._on_activity_stats({"account": "Alice", "loading": False})
-    assert len(panel.entries) == 1
+    assert len(panel.entries) == 0
 
 
 def test_sidebar_avatar_switch_rejects_stale_metadata_and_image(make_window, monkeypatch, tmp_path):

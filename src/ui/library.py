@@ -3,10 +3,10 @@ import math
 import time
 from collections import OrderedDict
 from PySide6.QtCore import Qt, QRect, QRectF, QPointF, QSize, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QListView,
-                              QMenu, QPushButton, QStyledItemDelegate, QStyleOptionViewItem, QStyle, QVBoxLayout, QWidget)
+                              QMenu, QPushButton, QStyledItemDelegate, QStyleOptionViewItem, QStyle, QVBoxLayout, QWidget, QSizePolicy)
 from .poster import draw_filled_pixmap
 from ..core.media_identity import MediaIdentity, normalized_title
 
@@ -14,7 +14,62 @@ from ..core.media_identity import MediaIdentity, normalized_title
 STATUSES = (("CURRENT", "Watching"), ("REPEATING", "Rewatching"), ("PLANNING", "Plan to watch"),
             ("COMPLETED", "Completed"), ("PAUSED", "On hold"), ("DROPPED", "Dropped"))
 SECTIONS = {"CURRENT": "Watching", "REPEATING": "Watching", "PLANNING": "Planning",
-            "COMPLETED": "Completed", "PAUSED": "Paused", "DROPPED": "Dropped"}
+             "COMPLETED": "Completed", "PAUSED": "Paused", "DROPPED": "Dropped"}
+
+
+class LibraryFilter(QPushButton):
+    """A full-height tab with an independent count badge and keyboard focus."""
+    def __init__(self, caption, section):
+        super().__init__(caption)
+        self.caption, self.section, self.count = caption, section, 0
+        self.setCheckable(True)
+        self.setFixedHeight(44)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def set_count(self, count):
+        self.count = count
+        self.setText(f"{self.caption}  {count}")
+        self.setAccessibleName(f"{self.caption}, {count} anime")
+        self.updateGeometry(); self.update()
+
+    def sizeHint(self):
+        font=QFont(self.font());font.setWeight(QFont.DemiBold)
+        return QSize(QFontMetrics(font).horizontalAdvance(self.caption)+100, 44)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def paintEvent(self, event):
+        w = self.window()
+        light = getattr(w, "_applied_theme", "dark") == "light"
+        accent = QColor(w.cfg.data.accent)
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        fill = QColor("#f0eef4" if light else "#202027")
+        if self.isChecked() or self.underMouse():
+            fill = QColor(accent); fill.setAlpha(45 if self.isChecked() else 24)
+        edge = accent if self.isChecked() or self.hasFocus() else QColor("#d8d5df" if light else "#3a3742")
+        p.setPen(QPen(edge, 1.5 if self.hasFocus() else 1)); p.setBrush(fill)
+        p.drawRoundedRect(area, 12, 12)
+        ink = QColor("#282333" if light else "#ece8f2")
+        p.setPen(QPen(accent if self.isChecked() else ink, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        if self.section == "All":
+            for x in (16, 23):
+                for y in (17, 24): p.drawRoundedRect(QRectF(x,y,4,4),1,1)
+        else:
+            draw_status(p, QPointF(22, 22), self.section)
+        count = str(self.count)
+        badge_width = max(29, self.fontMetrics().horizontalAdvance(count)+16)
+        badge = QRectF(self.width()-badge_width-10, 10, badge_width, 24)
+        p.setPen(Qt.NoPen); p.setBrush(QColor("#ded9e7" if light else "#35313e"))
+        p.drawRoundedRect(badge, 8, 8)
+        p.setPen(ink)
+        font = QFont(self.font()); font.setWeight(QFont.DemiBold); p.setFont(font)
+        p.drawText(badge, Qt.AlignCenter, count)
+        title = QRectF(40, 0, max(1, badge.left()-47), self.height())
+        p.drawText(title, Qt.AlignVCenter, p.fontMetrics().elidedText(self.caption, Qt.ElideRight, int(title.width())))
+        p.end()
 
 
 def draw_status(p, c, status):
@@ -291,6 +346,9 @@ class LibraryPanel(QWidget):
 
     def __init__(self):
         super().__init__()
+        # Let the panel shrink before reflowing its toolbar. Otherwise the old
+        # single-row minimum can pin a QScrollArea wider than its viewport.
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.entries = []
         self.section = "All"
         self.pending_edits = set()
@@ -299,8 +357,7 @@ class LibraryPanel(QWidget):
         self.tabs = QWidget(); tab_layout=QGridLayout(self.tabs);tab_layout.setContentsMargins(0,0,0,0);tab_layout.setSpacing(8)
         self.buttons = {}
         for section, label in (("All","All"),("Watching","Watching"),("Planning","Plan to watch"),("Completed","Completed")):
-            btn=QPushButton(label);btn.setCheckable(True);btn.setProperty("libraryPill",True)
-            btn.setFixedHeight(40)
+            btn=LibraryFilter(label,section)
             btn.clicked.connect(lambda checked=False,s=section:self.select_section(s))
             self.buttons[section]=btn;tab_layout.addWidget(btn,0,len(self.buttons)-1)
         self.tools=QWidget();tools=QHBoxLayout(self.tools);tools.setContentsMargins(0,0,0,0);tools.setSpacing(8)
@@ -358,13 +415,8 @@ class LibraryPanel(QWidget):
         menu.popup(position)
 
     def configure(self, light):
-        ink="#25202f" if light else "#edeaf2";base="#e8e3ed" if light else "#201c2b"
-        selected="#272130" if light else "#f1f1f3";selected_ink="#ffffff" if light else "#151318"
-        if self.window().cfg.data.ui_layout == "cinema" and not light:
-            ink="#eeeeee";base="#121212";selected="#f1f1f1";selected_ink="#111111"
         for button in self.buttons.values():
-            button.setStyleSheet(f'QPushButton {{ background:{base};color:{ink};border:0;border-radius:20px;padding:0 14px; }} '
-                                 f'QPushButton:checked {{ background:{selected};color:{selected_ink}; }}')
+            button.update()
         self.grid.viewport().update()
         self.grid.reflow()
 
@@ -389,7 +441,7 @@ class LibraryPanel(QWidget):
         labels={"All":"All","Watching":"Watching","Planning":"Plan to watch","Completed":"Completed"}
         for section,button in self.buttons.items():
             count=len(entries) if section=="All" else sum(e["library_section"]==section for e in entries)
-            button.setText(f"{labels[section]}  {count}")
+            button.set_count(count)
         for control,values,placeholder in ((self.genre,sorted({g for e in entries for g in e.get("genres") or []}),"All genres"),
                                            (self.year,sorted({str(e["season_year"]) for e in entries if e.get("season_year")},reverse=True),"All years")):
             current=control.currentText();control.blockSignals(True);control.clear();control.addItems([placeholder,*values])
@@ -442,7 +494,8 @@ class LibraryPanel(QWidget):
             self.tabs.layout().removeWidget(button)
             self.tabs.layout().addWidget(button, i//2 if self.width()<620 else 0, i%2 if self.width()<620 else i)
         self.bar.removeWidget(self.tabs);self.bar.removeWidget(self.tools)
-        if self.width()<1100:
+        needed=self.tabs.minimumSizeHint().width()+self.tools.minimumSizeHint().width()+12
+        if self.width()<max(1100,needed):
             self.bar.addWidget(self.tabs,0,0,1,2);self.bar.addWidget(self.tools,1,0,1,2)
         else:
             self.bar.addWidget(self.tabs,0,0);self.bar.addWidget(self.tools,0,1)

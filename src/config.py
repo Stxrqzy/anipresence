@@ -39,6 +39,9 @@ class Config:
     presence_airing_dates: bool = True
     presence_cover_art: bool = True
     presence_paused_label: bool = True
+    presence_design: dict = field(default_factory=dict)
+    franchise_orders: dict = field(default_factory=dict)
+    recent_account_version: int = 0
     rpc_enabled: bool = True
     rpc_broadcast: str = "discord"    # "discord" | "vencord" | "both"
     detection_enabled: bool = True

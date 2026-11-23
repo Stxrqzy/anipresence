@@ -3014,6 +3014,9 @@ class MainWindow(QMainWindow):
 
         mm = cc
         mm.addWidget(self._field_label("Discord presence"))
+        designer = QPushButton("Open presence designer…")
+        designer.clicked.connect(self._open_presence_designer)
+        mm.addWidget(designer)
         self.presence_options = {}
         for key, label in (
             ('presence_episode_names', 'Show episode names'),
@@ -3245,6 +3248,12 @@ class MainWindow(QMainWindow):
     def _on_presence_option(self, field, value):
         self.cfg.set(**{field: value})
         self.controller._last_sent = None
+
+    def _open_presence_designer(self):
+        from .presence_designer import PresenceDesigner
+        dialog = PresenceDesigner(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _on_anilist_login(self):
         from ..anime.oauth import OAuthLogin
@@ -4040,7 +4049,8 @@ class MainWindow(QMainWindow):
         self.bridge.chrome_status.connect(self._on_chrome_status)
         self.bridge.discord_status.connect(self._on_discord_status)
         self.bridge.detection.connect(self._on_detection)
-        self.bridge.recent.connect(self._on_recent)
+        # Queued notifications from the previous account must never restore its rows.
+        self.bridge.recent.connect(lambda _entries: self._on_recent(self.controller.recent.items()))
         self.bridge.recent.connect(self._on_recent_also_stats)
         self.bridge.stats_imported.connect(self._on_stats_imported)
         self.bridge.activity_stats.connect(self._on_activity_stats)
@@ -4619,6 +4629,8 @@ class MainWindow(QMainWindow):
         self._prev_discord_ok = connected
 
     def _on_detection(self, payload):
+        if payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation:
+            return
         if payload.get("clear"):
             self.show_placeholder()
             return

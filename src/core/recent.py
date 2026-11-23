@@ -3,9 +3,50 @@ import json
 import logging
 import threading
 import time
+import hashlib
 from pathlib import Path
 
 logger = logging.getLogger("anipresence.recent")
+
+
+def recent_path_for(username, directory):
+    key = (username or "").strip().casefold()
+    name = "default" if not key else hashlib.sha256(key.encode()).hexdigest()[:24]
+    return Path(directory) / f"recent-{name}.json"
+
+
+def migrate_recent(directory, accounts):
+    """Recover only uniquely attributable legacy episodes; preserve the source."""
+    from .watchlog import watchlog_path_for
+    base = Path(directory)
+    source = base / "recent.json"
+    if not source.exists():
+        return
+    rows = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(rows, list):
+        return
+    ownership = {}
+    for account in dict.fromkeys(a.casefold() for a in accounts if a):
+        path = watchlog_path_for(account, base)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for entry in (data.get("local_episodes") or {}).values():
+                identity = entry.get("media_id") or str(entry.get("title", "")).casefold()
+                ownership.setdefault((identity, entry.get("episode")), set()).add(account)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    groups = {"": []}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        identity = row.get("anilist_id") or str(row.get("title", "")).casefold()
+        owners = ownership.get((identity, row.get("episode")), set())
+        owner = next(iter(owners)) if len(owners) == 1 else ""
+        groups.setdefault(owner, []).append(row)
+    for account, entries in groups.items():
+        target = recent_path_for(account, base)
+        if not target.exists():
+            target.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 class RecentHistory:
@@ -27,6 +68,7 @@ class RecentHistory:
 
     def _save(self):
         try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
             self._path.write_text(
                 json.dumps(self._items, ensure_ascii=False, indent=2),
                 encoding="utf-8",

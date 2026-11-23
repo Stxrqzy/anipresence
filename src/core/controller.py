@@ -35,13 +35,22 @@ from ..anime.titles import (
 from ..browser.cdp import ChromeClient, ChromeError
 from ..browser.detectors import DetectorRegistry, PageContext, VideoState
 from ..browser.extension import ExtensionBridge, ensure_token
-from ..core.recent import RecentHistory
+from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
 from ..discord.rpc import DiscordClient
 from ..discord.vencord import VencordBridge
 from ..ui.bridge import QtLogHandler
 
 logger = logging.getLogger("anipresence.controller")
+
+
+def history_locked(method):
+    from functools import wraps
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._history_lock:
+            return method(self, *args, **kwargs)
+    return wrapped
 
 # How long to skip re-querying AniList for a search key that returned no match
 # (in seconds). Prevents poll-tick loops from hammering the rate limit when a
@@ -150,13 +159,21 @@ class Controller:
         self.cache = AniCache(ttl_days=cfg.data.anilist_cache_ttl_days, path=APP_DIR / "anilist_cache.json")
         self.discord = DiscordClient()
         self.vencord = VencordBridge()
-        self.recent = RecentHistory(path=APP_DIR / "recent.json")
+        self._history_lock = threading.RLock()
+        self._account_generation = 0
         self._accounts = list(cfg.data.anilist_accounts or [])
         self._active_account = (cfg.data.anilist_username or "").strip()
         if self._active_account and self._active_account not in self._accounts:
             self._accounts.append(self._active_account)
             cfg.set(anilist_accounts=self._accounts)
         self.watchlog = self._make_watchlog()
+        if not cfg.data.recent_account_version:
+            try:
+                migrate_recent(APP_DIR, self._accounts)
+                cfg.set(recent_account_version=1)
+            except (OSError, ValueError):
+                logger.warning("Could not migrate legacy history; original file retained")
+        self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR))
         from .artwork import ArtworkService
         self.artwork = ArtworkService(APP_DIR, self.bridge.artwork_ready.emit)
         self.artwork.configure(cfg.data.tmdb_credential, cfg.data.cover_source)
@@ -321,6 +338,7 @@ class Controller:
 
     # ------------------------------------------------------------------ tick
     def _tick(self):
+        generation = self._account_generation
         self._retry_pending_episodes()
         # Reconnect to Discord opportunistically (throttled) when enabled. A
         # vencord-only broadcast never touches the local pipe.
@@ -388,10 +406,11 @@ class Controller:
         detection.video = best.video
         self._apply_manual_override(detection)
         media, confidence = self._resolve_anime(detection)
-        self._update_session(detection, media, confidence)
+        self._update_session(detection, media, confidence, generation)
 
     def _tick_extension(self, ext):
         """Detection from the browser-extension bridge (normal browser tabs)."""
+        generation = self._account_generation
         candidates = []
         for tab_key, payload in ext:
             video_raw = payload.get("video") or {}
@@ -425,7 +444,7 @@ class Controller:
         detection.video = best.video
         self._apply_manual_override(detection)
         media, confidence = self._resolve_anime(detection)
-        self._update_session(detection, media, confidence)
+        self._update_session(detection, media, confidence, generation)
 
     # ---------------------------------------------------------------- chrome
     # Cooldown between automatic Chrome relaunches (seconds). Chrome dying is
@@ -682,6 +701,7 @@ class Controller:
             self._send_vencord(payload, details)
         self._last_sent = {"sig": self._signature(payload), "end": None, "at": time.time()}
 
+    @history_locked
     def _accumulate_watch_time(self):
         """Accumulate real playback seconds (per-session delta from the video
         timer) and flush them into RecentHistory for the stats dialog."""
@@ -829,6 +849,7 @@ class Controller:
         for _, session in jobs:
             self._maybe_sync_anilist(session, session.detection.video)
 
+    @history_locked
     def _flush_watch(self, key):
         secs = self._watch_accum.pop(key, 0)
         if secs <= 0:
@@ -954,7 +975,16 @@ class Controller:
         )
 
     # -------------------------------------------------------------- session
-    def _update_session(self, detection, media, confidence):
+    def _update_session(self, detection, media, confidence, generation=None):
+        payload = self._record_session(detection, media, confidence, generation)
+        if payload is not None:
+            self._sync_presence()
+            self.bridge.detection.emit(payload)
+
+    @history_locked
+    def _record_session(self, detection, media, confidence, generation=None):
+        if generation is not None and generation != self._account_generation:
+            return None
         identity = (
             detection.website,
             normalize_search(detection.cleaned_title or detection.raw_title),
@@ -980,9 +1010,9 @@ class Controller:
             (media.cover_extra_large or media.cover_large) if media else "",
         )
         self._maybe_add_recent()
-        self._sync_presence()
-        self.bridge.detection.emit(self._ui_payload())
+        return self._ui_payload()
 
+    @history_locked
     def _maybe_add_recent(self):
         if self._current.key == self._last_recent_key:
             return
@@ -1057,14 +1087,20 @@ class Controller:
         self.switch_anilist_account(username)
         return username
 
+    @history_locked
     def switch_anilist_account(self, username):
-        """Switch the active profile; empty username selects the shared default.
-
-        Each account's watch history lives in its own save file. The first
-        account switch migrates the old single-file ``watchlog.json`` into that
-        account's file so existing data isn't stranded.
-        """
+        """Switch both local stores; pending samples belong to the old profile."""
         username = (username or "").strip()
+        if username.casefold() == self._active_account.casefold():
+            return
+        for key in list(self._watch_accum):
+            self._flush_watch(key)
+        self._account_generation += 1
+        self._watch_accum.clear()
+        self._watch_progress.clear()
+        self._watch_meta.clear()
+        self._last_recent_key = None
+        self._current = None
         if username and username not in self._accounts:
             self._accounts.append(username)
         self._active_account = username
@@ -1076,19 +1112,9 @@ class Controller:
                      anilist_sessions=sessions, anilist_access_token=token,
                      anilist_sync_account=username if token else "", anilist_last_sync=0)
         self.anilist.set_access_token(token)
-        if username:
-            legacy = watchlog_path_for("", APP_DIR)
-            target = watchlog_path_for(username, APP_DIR)
-            if not target.exists() and legacy.exists():
-                try:
-                    legacy.replace(target)
-                except OSError:
-                    try:
-                        import shutil
-                        shutil.copy2(legacy, target)
-                    except OSError:
-                        pass
         self.watchlog = self._make_watchlog()
+        self.recent = RecentHistory(path=recent_path_for(username, APP_DIR))
+        self.bridge.recent.emit(self.recent.items())
         label = f"AniList account {username}" if username else "default profile"
         self.bridge.log.emit(f"Switched to {label}.")
 
@@ -1255,7 +1281,8 @@ class Controller:
 
     def refresh_activity_stats(self, force=False):
         """Read this profile's activity off-thread, at most once per five minutes."""
-        account, log = self._active_account, self.watchlog
+        with self._history_lock:
+            account, log, recent = self._active_account, self.watchlog, self.recent
         if not account:
             return
         key = account.casefold()
@@ -1279,7 +1306,7 @@ class Controller:
                 def progress(snapshot, page):
                     if not cancelled() and not snapshot.get("complete") and (page == 1 or page % 5 == 0):
                         log.set_activity(snapshot)
-                        log.history(self.recent.items())
+                        log.history(recent.items())
                         log.analytics()
                         self.bridge.activity_stats.emit({"account": account, "loading": True,
                             "message": f"Loading AniList history · {len(snapshot['items']):,} activities fetched…", "changed": True})
@@ -1287,7 +1314,7 @@ class Controller:
                 if self.stop_event.is_set() or self.watchlog is not log:
                     return
                 log.set_activity(snapshot)
-                log.history(self.recent.items())
+                log.history(recent.items())
                 log.analytics()
             except Exception as exc:
                 message = f"Activity refresh failed; keeping cached data: {exc}"
@@ -1593,6 +1620,7 @@ class Controller:
         video = detection.video or VideoState()
         title = (media.display_title() if media else None) or detection.cleaned_title or detection.raw_title
         return {
+            "_account_generation": self._account_generation,
             "title": title,
             "detected_title": detection.cleaned_title or detection.raw_title,
             "anilist_id": media.id if media else None,
@@ -1674,69 +1702,20 @@ class Controller:
             self._set_discord_status(False, "No Application ID set")
             return
 
-        title = (media.display_title() if media else None) or detection.cleaned_title or detection.raw_title
-        episode = format_episode_progress(detection.episode, media.episodes if media else None)
-        if self.cfg.data.presence_episode_names and detection.episode_title:
-            episode = " · ".join(part for part in (episode, detection.episode_title) if part)
-
-        airing = ""
-        if self.cfg.data.presence_airing_dates and media and media.next_airing_at and not video.paused:
-            airing = next_airing_label(
-                media.next_airing_at, media.next_airing_episode, detection.episode
-            )
-
-        details = title[:128]
-        if video.paused and self.cfg.data.presence_paused_label:
-            state = ("Paused · " + episode) if episode else "Paused"
-        else:
-            # Discord's native progress bar already shows the playback time.
-            state = " · ".join(part for part in (episode, airing) if part) or "Watching"
-        state = state[:128]
-
-        # Prefer the biggest cover AniList offers; the URL must carry a file
-        # extension and be publicly reachable for Discord to proxy it. Never
-        # send an empty value (Discord's Joi rejects "" on asset keys).
-        cover = self._preferred_cover(media)
-        if not self.cfg.data.presence_cover_art:
-            cover = None
-        if not cover:
-            cover = None
-
-        now_ts = int(time.time())
-        # Discord advances timestamps against the wall clock and has no pause
-        # flag. Omit them while paused; rebuild from the playhead on resume.
-        start = None if video.paused else int(session.session_start)
-        end = None
-        if not video.paused and video.duration > 0:
-            # Anchor both timestamps to the video's own timeline (position-based):
-            # start = when the video would have started to sit at the current
-            # position. Seeking forward or backward then never shrinks/stretches
-            # the episode - Discord always renders it at its real length. A
-            # fixed session_start alone would make end - start shrink by every
-            # skipped second (e.g. a 24-min episode shows as 12 min after a
-            # jump to the halfway mark).
-            position = max(0.0, video.current_time)
-            start = now_ts - int(position)
-            end = now_ts + int(max(0.0, video.duration - position))
-
-        buttons = [{"label": "Watch Anime", "url": detection.url}]
-        if media and media.site_url:
-            buttons.append({"label": "Open AniList", "url": media.site_url})
-
-        payload = {
-            "details": details,
-            "state": state,
-            "large_image": cover,
-            "large_text": title[:128],
-            "start": start,
-            "end": end,
-            "buttons": buttons,
-        }
-
+        from .presence import build_presence
+        with self._history_lock:
+            if self._current is not session:
+                return
+            data = self._ui_payload()
+            data["rewatching"] = any(e.get("status") == "REPEATING" and e.get("anilist_id") == data["anilist_id"]
+                                     for rows in self.watchlog.anilist_sections().values() for e in rows)
+        data["cover_url"] = self._preferred_cover(media)
+        payload = build_presence(data, self.cfg.data)
         if not self._should_send(payload):
             return
-        self._update_rpc(details, state, cover, title, start, end, buttons, payload)
-        self._last_sent = {"sig": self._signature(payload), "end": end, "at": time.time()}
+        self._update_rpc(payload["details"], payload["state"], payload["large_image"], payload["large_text"],
+                         payload["start"], payload["end"], payload["buttons"], payload)
+        self._last_sent = {"sig": self._signature(payload), "end": payload["end"], "at": time.time()}
 
     def now_playing(self):
         """Snapshot of the current presence for the public share page.

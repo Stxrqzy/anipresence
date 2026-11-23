@@ -13,6 +13,33 @@ from the page title.
 
 ## Features
 
+### Version 3.2 · Franchise navigator & presence studio
+
+Open an anime's details and select **Franchise** to explore its relationship map,
+release order, and AniList-derived story order. Completed titles are highlighted.
+Use **My watch order** to drag or move titles into your own curated route and save
+it per account. Large franchises load in bounded batches with **Load more**.
+Alternate versions, side stories and compilations remain labelled; AniList's
+prequel/sequel order is a guide, not an official viewing recommendation.
+
+**Settings → Detection & Discord → Open presence designer…** previews the same payload
+renderer used by Discord and Vencord. Customize watching, paused, rewatching and
+spoiler-free layouts, text placeholders, timers and buttons. Choose library
+titles for per-anime public HTTPS artwork overrides. **Apply design** saves the
+draft for the next playback update; closing without applying leaves settings
+unchanged. Existing visibility controls still apply.
+
+Library filters now have full-height rounded tabs, status icons, count badges,
+theme-aware selected/hover states and keyboard focus.
+
+Local recent history is now account-scoped, including continue-watching inputs.
+Switching profiles flushes pending watch time to its owner and resets playback
+samples; stale background results cannot record against the new account.
+On upgrade, legacy entries are assigned only when exactly one account's local
+episode log identifies the owner. Unassigned/ambiguous entries stay under
+**Default**. The original `recent.json` is retained. Default-profile recordings
+are no longer moved into the next account automatically.
+
 ### Version 3.1.1 · Atmospheric themes & connection fix
 
 The eight themes now use matching landscape banners and portrait sidebar art,
