@@ -1,3 +1,3 @@
 """AniPresence - detect anime playing in Chrome and mirror it to Discord."""
 
-__version__ = "3.2.0"
+__version__ = "3.3.0"

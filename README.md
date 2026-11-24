@@ -13,6 +13,31 @@ from the page title.
 
 ## Features
 
+### Version 3.3 · Episode reminders & detection diagnostics
+
+**Library → Next airing** shows upcoming episodes from the active account's
+Watching list, with local broadcast times and live countdowns. Choose the next
+24 hours, seven days, or all scheduled episodes; open an entry to see its details.
+Schedules refresh every 15 minutes while the app runs, with a manual refresh and
+cached/error states when AniList is unavailable. Unannounced dates appear once
+AniList publishes them; broadcast times can differ from streaming availability.
+
+Desktop reminders are **off by default**. Enable them in Next airing and choose
+at airing time, 15 minutes before, or one hour before. Preferences and delivered
+episode records are account-scoped and survive restarts. AniPresence must be
+running (including in the tray), and OS notifications must be available. Recently
+missed airings have a ten-minute grace period; schedules older than two hours
+must refresh before sending reminders.
+
+**Settings → Detection diagnostics**, also accessible through **Detection &
+Discord → Open detection diagnostics…**, shows the detection source, selected
+player, detected title/episode, AniList match confidence, last poll, and separate
+Discord RPC/Vencord delivery states. Actionable explanations distinguish paused
+detection, missing browser/video, unsupported pages, lookup failures, and hidden
+presence. The panel reads live state without issuing extra network probes.
+Extension reports are labelled “Extension browser” because the bridge does not
+identify which installed browser submitted them.
+
 ### Version 3.2 · Franchise navigator & presence studio
 
 Open an anime's details and select **Franchise** to explore its relationship map,

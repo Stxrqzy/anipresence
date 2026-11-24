@@ -120,6 +120,100 @@ def test_history_notifications_cannot_restore_the_previous_account(make_window):
     assert window._last_recent[0]["title"] == "Alice only"
 
 
+def test_airing_dashboard_switches_accounts_rejects_stale_fetch_and_survives_layouts(make_window):
+    import time
+    from PySide6.QtCore import Qt
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice",
+                              smooth_animations=False)
+    now = time.time()
+    entry = {"anilist_id": 1, "title": "Upcoming episode", "next_airing_at": now + 3600,
+             "next_airing_episode": 3, "progress": 2}
+    generation = window.controller._account_generation
+    window._on_library_loaded({"username": "Alice", "sections": {"Watching": [entry]},
+                               "fetched_at": now, "generation": generation})
+    panel = window._airing_panel
+    assert panel.list.count() == 1
+    assert "Episode 3" in panel.list.item(0).text()
+    panel.enabled.setChecked(True)
+    assert window.cfg.data.airing_preferences["alice"]["enabled"]
+    activated = []
+    panel.activated.connect(activated.append)
+    panel.list.itemActivated.emit(panel.list.item(0))
+    assert activated[0]["anilist_id"] == 1
+    window.controller.switch_anilist_account("Bob")
+    window._populate_anilist_accounts()
+    assert panel.list.count() == 0 and not panel.enabled.isChecked()
+    window.controller.switch_anilist_account("Alice")
+    window._populate_anilist_accounts()
+    window._on_library_loaded({"username": "Alice", "sections": {"Watching": [entry]},
+                               "fetched_at": now, "generation": generation})
+    assert panel.list.count() == 0
+    window._on_library_loaded({"username": "Alice", "sections": {"Watching": [entry]}, "fetched_at": now})
+    for index in range(3):
+        window.layout_combo.setCurrentIndex(index)
+        window.tabbar.setCurrentIndex(window._library_tab_index)
+        window._show_next_airing(); window.show(); window.resize(600, 850)
+        for _ in range(3): app.processEvents()
+        assert panel.isVisible()
+        assert window._library_page.widget().width() <= window._library_page.viewport().width()
+        assert panel.list.item(0).data(Qt.UserRole)["anilist_id"] == 1
+        window._library_back.click()
+        assert panel.isHidden()
+
+
+def test_diagnostics_panel_updates_without_probing_network(make_window, monkeypatch):
+    from src.ui.diagnostics import DiagnosticsDialog
+    app, window = make_window(smooth_animations=False)
+    def forbidden():
+        raise AssertionError("Diagnostics must not probe the browser on the UI thread")
+    monkeypatch.setattr(window.controller.chrome, "is_available", forbidden)
+    window.controller._diagnostic = {"stage": "no_video", "source": "Extension",
+        "generation": window.controller._account_generation, "tabs": 2}
+    window._refresh_extension_diagnostics()
+    panel = window._detection_diagnostics
+    assert panel.heading.text() == "No readable video"
+    assert panel.fields["Detection source"].text() == "Extension · 2 tab(s)"
+    window.cfg.set(detection_enabled=False)
+    window._refresh_extension_diagnostics()
+    assert "paused" in panel.heading.text()
+    window._load_toggles_from_config()
+    dialog = DiagnosticsDialog(window); dialog.show(); app.processEvents()
+    dialog.resume.click(); dialog.refresh()
+    assert window.cfg.data.detection_enabled
+    assert not dialog.resume.isEnabled()
+    dialog.close()
+    assert not dialog.timer.isActive()
+    dialog.deleteLater()
+
+
+def test_reminder_timer_delivers_once_per_account_and_keeps_schedule_on_error(make_window, monkeypatch):
+    import time
+    from types import SimpleNamespace
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice")
+    sent = []
+    monkeypatch.setattr(window, "_notify", lambda title, message: sent.append((title, message)))
+    monkeypatch.setattr("src.ui.app.QSystemTrayIcon.supportsMessages", lambda: True)
+    window._tray = SimpleNamespace(isVisible=lambda: True)
+    now = time.time()
+    entry = {"anilist_id": 1, "title": "Airing show", "next_airing_at": now + 100,
+             "next_airing_episode": 3, "progress": 2}
+    window._on_library_loaded({"username": "Alice", "sections": {"Watching": [entry]}, "fetched_at": now})
+    assert not sent
+    window._airing_panel.enabled.setChecked(True)
+    window._airing_tick(); window._airing_tick()
+    assert len(sent) == 1 and "Ep 3" in sent[0][1]
+    window._on_library_loaded({"username": "Alice", "message": "Temporarily offline"})
+    assert window._airing_panel.list.count() == 1
+    assert "offline" in window._airing_panel.summary.text()
+    assert window._airing_reminders.updated_at == now
+    window.controller.switch_anilist_account("Bob"); window._populate_anilist_accounts()
+    window._on_library_loaded({"username": "Bob", "sections": {"Watching": [entry]}, "fetched_at": now})
+    assert len(sent) == 1
+    window._airing_panel.enabled.setChecked(True)
+    assert len(sent) == 2
+    window._tray = None
+
+
 def test_franchise_curated_order_and_presence_designer_save(make_window,monkeypatch):
     from src.ui.franchise import FranchiseDialog
     from src.ui.presence_designer import PresenceDesigner

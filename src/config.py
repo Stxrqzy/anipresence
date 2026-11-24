@@ -42,6 +42,8 @@ class Config:
     presence_design: dict = field(default_factory=dict)
     franchise_orders: dict = field(default_factory=dict)
     recent_account_version: int = 0
+    airing_preferences: dict = field(default_factory=dict)
+    airing_notified: dict = field(default_factory=dict)
     rpc_enabled: bool = True
     rpc_broadcast: str = "discord"    # "discord" | "vencord" | "both"
     detection_enabled: bool = True

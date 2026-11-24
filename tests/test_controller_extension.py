@@ -90,6 +90,73 @@ def test_controller_tick_extension_direct(tmp_path, app, monkeypatch):
     assert detection.video.has_video
 
 
+def test_detection_diagnostics_clear_old_player_and_reject_account_race(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (None, 0.0))
+    ctrl._tick_extension([("tab-1", _payload())])
+    report = ctrl.detection_diagnostics()
+    assert "no AniList match" in report["title"]
+    assert report["rows"]["Episode"] == "5"
+    assert "demon slayer" in report["rows"]["Detected title"].casefold()
+    ctrl._tick_extension([("tab-1", _payload({"hasVideo": False}))])
+    report = ctrl.detection_diagnostics()
+    assert report["title"] == "No readable video"
+    assert report["rows"]["Detected title"] == "—"
+    old = ctrl._account_generation
+    ctrl.switch_anilist_account("Bob")
+    ctrl._tick_extension([("tab-1", _payload())], old)
+    assert ctrl.detection_diagnostics()["rows"]["Detected title"] == "—"
+    assert ctrl._current is None
+
+
+def test_diagnostics_distinguish_browser_offline_paused_and_lookup_error(tmp_path, app, monkeypatch):
+    from src.anime.anilist import AniListError
+    ctrl = make_controller(tmp_path)
+    monkeypatch.setattr(ctrl, "_ensure_chrome", lambda: False)
+    ctrl._tick()
+    assert ctrl.detection_diagnostics()["title"] == "Browser not connected"
+    ctrl.cfg.set(detection_enabled=False)
+    monkeypatch.setattr(ctrl.chrome, "is_available", lambda: False)
+    ctrl._tick()
+    assert "paused" in ctrl.detection_diagnostics()["title"]
+    ctrl.cfg.set(detection_enabled=True)
+    def failed(*args, **kwargs):
+        raise AniListError("private server response")
+    monkeypatch.setattr(ctrl.anilist, "search_media", failed)
+    ctrl._tick_extension([("tab", _payload())])
+    assert "AniList unavailable" in ctrl.detection_diagnostics()["title"]
+    assert "private server response" not in str(ctrl.detection_diagnostics())
+    ctrl._tick_extension([("tab", _payload())])
+    assert "AniList unavailable" in ctrl.detection_diagnostics()["title"]  # retry cooldown
+
+
+def test_library_refresh_coalesces_requests_and_marks_freshness(tmp_path, app, monkeypatch):
+    from types import SimpleNamespace
+    ctrl = make_controller(tmp_path)
+    ctrl.switch_anilist_account("Alice")
+    jobs, payloads = [], []
+    class QueuedThread:
+        def __init__(self, target, **kwargs):
+            self.target = target
+        def start(self):
+            jobs.append(self.target)
+    monkeypatch.setattr("src.core.controller.threading.Thread", QueuedThread)
+    monkeypatch.setattr("src.core.controller.AniListClient", lambda **kwargs: SimpleNamespace(
+        fetch_user_list=lambda name: [], _session=SimpleNamespace(close=lambda: None)))
+    ctrl.bridge.library_loaded.connect(payloads.append)
+    ctrl.refresh_library(); ctrl.refresh_library()
+    assert len(jobs) == 1
+    jobs.pop()()
+    assert payloads[-1]["fetched_at"] > 0
+    assert payloads[-1]["generation"] == ctrl._account_generation
+    ctrl.refresh_library()
+    assert len(jobs) == 1
+    ctrl.switch_anilist_account("Bob")
+    jobs.pop()()
+    assert len(payloads) == 1
+    assert not ctrl._library_fetches
+
+
 def test_episode_completion_requires_ninety_percent():
     from src.browser.detectors import VideoState
 

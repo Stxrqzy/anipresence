@@ -189,6 +189,7 @@ class Controller:
         self.extension.now_provider = self.now_playing
 
         self._anilist_miss = {}                  # search key -> last-failed timestamp
+        self._anilist_miss_reason = {}
         self._match_prompted = {}                # url -> last time we offered candidates
         # internal state
         self._current = None                 # CurrentSession | None
@@ -223,6 +224,9 @@ class Controller:
         self._anilist_sync_error = ""
         self._anilist_sync_activity = "Ready"
         self._last_recent_emit = 0.0
+        self._diagnostic = {"stage": "waiting"}
+        self._diagnostic_channels = {}
+        self._library_fetches = set()
 
     def set_custom_sites(self, sites):
         """Replace the user-defined anime-site list and sync the detectors.
@@ -338,6 +342,39 @@ class Controller:
 
     # ------------------------------------------------------------------ tick
     def _tick(self):
+        self._diagnostic = {"stage": "starting", "at": time.time(),
+                            "generation": self._account_generation}
+        try:
+            self._detect_tick()
+        except ChromeError:
+            self._trace("browser_error")
+            raise
+        except Exception:
+            self._trace("error")
+            raise
+        finally:
+            self._diagnostic = dict(self._diagnostic, at=time.time())
+
+    def _trace(self, stage, **fields):
+        self._diagnostic = dict(self._diagnostic, stage=stage, at=time.time(), **fields)
+
+    def detection_diagnostics(self):
+        from .diagnostics import detection_report
+        snapshot = dict(self._diagnostic)
+        if snapshot.get("generation") != self._account_generation:
+            snapshot = {"stage": "waiting"}
+        return detection_report(self.cfg.data, snapshot, self.extension.diagnostics(),
+                                dict(self._diagnostic_channels))
+
+    def _diagnose_candidate(self, best, source, count, generation):
+        self._diagnostic = {"stage": "no_video", "at": time.time(), "source": source,
+                            "tabs": count, "generation": generation}
+        if best:
+            video = best.video
+            self._trace("unsupported", player="Ended" if video.ended else
+                        "Loading" if video.ready_state < 2 else "Paused" if video.paused else "Playing")
+
+    def _detect_tick(self):
         generation = self._account_generation
         self._retry_pending_episodes()
         # Reconnect to Discord opportunistically (throttled) when enabled. A
@@ -356,15 +393,19 @@ class Controller:
                         self.bridge.log.emit(f"Discord unavailable: {exc}")
                         self._discord_warned = True
                     self._set_discord_status(False, str(exc))
+                    self._diagnostic_channels = dict(self._diagnostic_channels,
+                        discord={"ok": False, "at": time.time()})
 
         self._accumulate_watch_time()
         if self._manual:
+            self._trace("manual", title=self._manual.get("title", ""), episode=self._manual.get("episode"))
             # Manual mode: broadcast whatever the user typed and skip detection.
             self._sync_manual()
             self._set_chrome_status(self.chrome.is_available(), "Manual presence")
             return
 
         if not self.cfg.data.detection_enabled:
+            self._trace("paused")
             self._set_chrome_status(self.chrome.is_available(), "Detection paused")
             return
 
@@ -372,14 +413,16 @@ class Controller:
         # browser, so any tab the user opened counts (no debug-port relaunch).
         ext = self.extension.live_tabs()
         if ext:
-            self._tick_extension(ext)
+            self._tick_extension(ext, generation)
             return
 
         if not self._ensure_chrome():
+            self._trace("browser", source="CDP")
             return
 
         targets = self.chrome.discover()
         if not targets:
+            self._trace("no_tabs", source="CDP")
             self._set_chrome_status(False, "Chrome connected but no tabs")
             self._no_video()
             return
@@ -389,6 +432,7 @@ class Controller:
 
         candidates = self._gather_pages(pages, iframes)
         best = self._choose_best(candidates)
+        self._diagnose_candidate(best, "CDP", len(pages), generation)
 
         self._set_chrome_status(True, f"Connected · {len(pages)} tab(s)")
 
@@ -405,12 +449,13 @@ class Controller:
 
         detection.video = best.video
         self._apply_manual_override(detection)
+        self._trace("matching", title=detection.cleaned_title or detection.raw_title, episode=detection.episode)
         media, confidence = self._resolve_anime(detection)
         self._update_session(detection, media, confidence, generation)
 
-    def _tick_extension(self, ext):
+    def _tick_extension(self, ext, generation=None):
         """Detection from the browser-extension bridge (normal browser tabs)."""
-        generation = self._account_generation
+        generation = self._account_generation if generation is None else generation
         candidates = []
         for tab_key, payload in ext:
             video_raw = payload.get("video") or {}
@@ -430,6 +475,7 @@ class Controller:
 
         self._set_chrome_status(True, f"Extension · {len(candidates)} tab(s)")
         best = self._choose_best(candidates)
+        self._diagnose_candidate(best, "Extension", len(candidates), generation)
         if best is None:
             self._no_video()
             return
@@ -443,6 +489,7 @@ class Controller:
 
         detection.video = best.video
         self._apply_manual_override(detection)
+        self._trace("matching", title=detection.cleaned_title or detection.raw_title, episode=detection.episode)
         media, confidence = self._resolve_anime(detection)
         self._update_session(detection, media, confidence, generation)
 
@@ -884,6 +931,7 @@ class Controller:
             try:
                 media = self.anilist.get_media(detection.anilist_id)
             except AniListError as exc:
+                self._trace("match_error")
                 self.bridge.log.emit(f"AniList error: {exc}")
                 media = None
             if media:
@@ -907,6 +955,8 @@ class Controller:
         # their API once and don't retry the identical key for a few minutes.
         now = time.time()
         if key in self._anilist_miss and now - self._anilist_miss[key] < MISS_TTL:
+            if self._anilist_miss_reason.get(key) == "match_error":
+                self._trace("match_error")
             return None, 0.0
 
         try:
@@ -918,6 +968,7 @@ class Controller:
                 if results:
                     break
         except AniListError as exc:
+            self._trace("match_error")
             self.bridge.log.emit(f"AniList error: {exc}")
             results = []
 
@@ -932,6 +983,7 @@ class Controller:
                 self._prompt_match(detection, results, search, media, confidence)
         else:
             self._anilist_miss[key] = now
+            self._anilist_miss_reason[key] = self._diagnostic.get("stage")
             self.bridge.log.emit(f"No AniList match found for '{search}'")
             if results:
                 self._prompt_match(detection, results, search, None, 0.0)
@@ -978,6 +1030,13 @@ class Controller:
     def _update_session(self, detection, media, confidence, generation=None):
         payload = self._record_session(detection, media, confidence, generation)
         if payload is not None:
+            self._trace("matched" if media else "match_error" if self._diagnostic.get("stage") == "match_error" else "unmatched",
+                        match=media.display_title() if media else "No match", confidence=confidence,
+                        generation=payload["_account_generation"])
+            if detection.video and detection.video.paused and not self.cfg.data.show_paused_presence:
+                self._trace(self._diagnostic["stage"], suppression="Presence is hidden while playback is paused.")
+            elif media and self.cfg.data.hide_adult_content and media.is_adult_content():
+                self._trace(self._diagnostic["stage"], suppression="Presence is hidden by the adult-content setting.")
             self._sync_presence()
             self.bridge.detection.emit(payload)
 
@@ -1096,6 +1155,7 @@ class Controller:
         for key in list(self._watch_accum):
             self._flush_watch(key)
         self._account_generation += 1
+        self._diagnostic = {"stage": "waiting"}
         self._watch_accum.clear()
         self._watch_progress.clear()
         self._watch_meta.clear()
@@ -1345,21 +1405,33 @@ class Controller:
             return
 
         token = self.cfg.data.anilist_access_token if self.cfg.data.anilist_sync_account.casefold() == username.casefold() else ""
+        generation = self._account_generation
+        key = (username.casefold(), generation)
+        with self._anilist_status_lock:
+            if key in self._library_fetches:
+                return
+            self._library_fetches.add(key)
         def _run():
             client = AniListClient(access_token=token)
             try:
                 with self._anilist_sync_lock:
+                    if generation != self._account_generation or self.stop_event.is_set():
+                        return
                     entries = client.fetch_user_list(username)
+                sections = self._build_library_sections(entries)
+                self.bridge.library_loaded.emit({"username": username, "sections": sections, "message": "",
+                    "generation": generation, "fetched_at": time.time()})
             except Exception as exc:  # noqa: BLE001 - report and stop
                 self.bridge.log.emit(f"Library fetch failed: {exc}")
                 self.bridge.library_loaded.emit(
-                    {"username": username, "sections": {}, "message": f"Fetch failed: {exc}"}
+                    {"username": username, "sections": {}, "message": f"Fetch failed: {exc}",
+                     "generation": generation}
                 )
                 return
             finally:
                 client._session.close()
-            sections = self._build_library_sections(entries)
-            self.bridge.library_loaded.emit({"username": username, "sections": sections, "message": ""})
+                with self._anilist_status_lock:
+                    self._library_fetches.discard(key)
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -1590,6 +1662,8 @@ class Controller:
             "media_id": media.id,
             "genres": list(media.genres),
             "mean_score": media.mean_score,
+            "next_airing_at": media.next_airing_at,
+            "next_airing_episode": media.next_airing_episode,
         }
         if status in ("CURRENT", "REPEATING", "WATCHING"):
             sections["Watching"].append(section_entry)
@@ -1673,6 +1747,8 @@ class Controller:
         self._force_reconnect = False
         self._discord_warned = False
         self._set_discord_status(True, "Connected")
+        self._diagnostic_channels = dict(self._diagnostic_channels,
+            discord={"ok": True, "kind": "connection", "at": time.time()})
         self.bridge.log.emit("Connected to Discord Rich Presence")
 
     def _sync_presence(self):
@@ -1784,12 +1860,19 @@ class Controller:
         if broadcast in ("discord", "both"):
             try:
                 self._send_rpc(details, state, cover, title, start, end, buttons)
+                self._diagnostic_channels = dict(self._diagnostic_channels,
+                    discord={"ok": True, "at": time.time()})
                 self._set_discord_status(True, "Connected")
             except Exception as exc:  # noqa: BLE001
                 logger.debug("presence update failed: %s", exc)
+                self._diagnostic_channels = dict(self._diagnostic_channels,
+                    discord={"ok": False, "at": time.time()})
                 self._set_discord_status(False, str(exc))
         if broadcast in ("vencord", "both"):
-            if not self._send_vencord(payload, details):
+            sent = self._send_vencord(payload, details)
+            self._diagnostic_channels = dict(self._diagnostic_channels,
+                vencord={"ok": bool(sent), "at": time.time()})
+            if not sent:
                 self._set_discord_status(False, "Vencord bridge unreachable")
 
     def _send_vencord(self, payload, details):
@@ -1889,6 +1972,7 @@ class Controller:
     def reconnect_discord(self):
         """Public entry point for the UI 'Reconnect Discord' button."""
         self._force_reconnect = True
+        self._diagnostic_channels = dict(self._diagnostic_channels, discord={})
         self._last_discord_attempt = 0.0  # connect on the very next tick
         try:
             self.discord.close()

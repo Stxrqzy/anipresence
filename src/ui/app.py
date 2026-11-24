@@ -936,7 +936,12 @@ class MainWindow(QMainWindow):
         self._library_icon_fetching = set()
         self._poster_fetching = set()
         self._poster_failed = set()
-        self._notified_airing = set()  # (anilist_id, episode) pairs already announced
+        from ..core.airing import AiringReminders
+        self._airing_reminders = AiringReminders(cfg)
+        self._airing_reminders.switch(controller.active_anilist_account)
+        self._airing_reminders.ingest(controller.active_anilist_account, controller.watchlog.anilist_sections())
+        self._airing_refresh_at = 0
+        self._airing_error = ""
         self._tunnel_proc = None      # cloudflared subprocess for the share tunnel
         self._match_icon_pending = {}  # cover-url -> QToolButton (match chooser)
         self._match_icon_fetching = set()
@@ -987,6 +992,10 @@ class MainWindow(QMainWindow):
         self._diagnostics_timer.setInterval(3000)
         self._diagnostics_timer.timeout.connect(self._refresh_extension_diagnostics)
         self._diagnostics_timer.start()
+        self._airing_timer = QTimer(self)
+        self._airing_timer.setInterval(30_000)
+        self._airing_timer.timeout.connect(self._airing_tick)
+        self._airing_timer.start()
         self._update_timer = QTimer(self)
         self._update_timer.setInterval(6 * 60 * 60 * 1000)
         self._update_timer.timeout.connect(self._auto_check_updates)
@@ -2383,6 +2392,17 @@ class MainWindow(QMainWindow):
         self.library_refresh_btn.clicked.connect(self._on_refresh_library)
         header.addWidget(self.library_refresh_btn)
         layout.addLayout(header)
+        self._airing_button = QPushButton("Next airing")
+        self._airing_button.setObjectName("ghost")
+        self._airing_button.clicked.connect(self._show_next_airing)
+        layout.addWidget(self._airing_button)
+        from .airing import AiringPanel
+        self._airing_panel = AiringPanel()
+        self._airing_panel.activated.connect(self._open_anime)
+        self._airing_panel.refresh_requested.connect(self._refresh_airing)
+        self._airing_panel.preferences_changed.connect(self._set_airing_preferences)
+        layout.addWidget(self._airing_panel, 1)
+        self._airing_panel.hide()
 
         self.library_search = QLineEdit()
         self.library_search.setPlaceholderText("Filter by title, genre, or score…")
@@ -2439,6 +2459,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._library_back)
 
     def _show_library_calendar(self, calendar):
+        self._airing_panel.hide()
+        self._airing_button.show()
         modern = self.cfg.data.ui_layout != "classic"
         self._library_modern.setVisible(modern and not calendar)
         self._library_modern.configure(self._applied_theme == "light")
@@ -2451,6 +2473,52 @@ class MainWindow(QMainWindow):
             self._library_stack.setCurrentIndex(0)
             if getattr(self, "_last_calendar_payload", None):
                 self._on_calendar_loaded(self._last_calendar_payload)
+
+    def _show_next_airing(self):
+        for widget in (self._library_modern, self._library_stack, self._library_tabs,
+                       self.library_search, self._airing_button):
+            widget.hide()
+        self._airing_panel.show()
+        self._library_back.show()
+        self._library_page.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self._render_airing()
+        if time.time() - self._airing_refresh_at > 60:
+            self._refresh_airing()
+
+    def _render_airing(self):
+        service = self._airing_reminders
+        self._airing_panel.set_schedule(self.controller.active_anilist_account, service.entries,
+                                       service.preferences(), service.updated_at, self._airing_error)
+
+    def _set_airing_preferences(self, enabled, minutes):
+        self._airing_reminders.configure(enabled, minutes)
+        self._airing_tick()
+
+    def _refresh_airing(self):
+        if self.controller.active_anilist_account:
+            self._airing_refresh_at = time.time()
+            self._airing_error = "Refreshing schedule…"
+            self._render_airing()
+            self.controller.refresh_library()
+
+    def _airing_tick(self):
+        if self._quitting:
+            return
+        self._sync_airing_account()
+        if self._airing_panel.isVisible():
+            self._render_airing()
+        self._maybe_notify_airing()
+        if time.time() - self._airing_refresh_at >= 15 * 60:
+            self._refresh_airing()
+
+    def _sync_airing_account(self):
+        account = self.controller.active_anilist_account
+        if self._airing_reminders.account != account.casefold():
+            self._airing_reminders.switch(account)
+            self._airing_error = ""
+            self._airing_refresh_at = 0
+            self._airing_reminders.ingest(account, self.controller.watchlog.anilist_sections())
+            self._render_airing()
 
     def _build_stats_page(self, margin, compact):
         """Assemble the "Stats" tab: summary cards, a daily chart and per-title
@@ -3017,6 +3085,9 @@ class MainWindow(QMainWindow):
         designer = QPushButton("Open presence designer…")
         designer.clicked.connect(self._open_presence_designer)
         mm.addWidget(designer)
+        diagnose = QPushButton("Open detection diagnostics…")
+        diagnose.clicked.connect(self._open_detection_diagnostics)
+        mm.addWidget(diagnose)
         self.presence_options = {}
         for key, label in (
             ('presence_episode_names', 'Show episode names'),
@@ -3033,7 +3104,10 @@ class MainWindow(QMainWindow):
         diagnostics = QFrame(); diagnostics.setObjectName("card")
         mm = QVBoxLayout(diagnostics); mm.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
         layout.addWidget(diagnostics)
-        mm.addWidget(self._field_label("Extension diagnostics"))
+        from .diagnostics import DiagnosticsPanel
+        self._detection_diagnostics = DiagnosticsPanel()
+        mm.addWidget(self._detection_diagnostics)
+        mm.addWidget(self._field_label("Extension bridge"))
         self.extension_diagnostics = QLabel("")
         self.extension_diagnostics.setTextFormat(Qt.PlainText)
         self.extension_diagnostics.setWordWrap(True)
@@ -3124,7 +3198,7 @@ class MainWindow(QMainWindow):
                      (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
                      (companion, "Cloud companion · Phone & web", False),
                     (custom, "Custom detection sites", False), (hotkeys, "Keyboard shortcuts", False),
-                    (updates, "Updates", False), (diagnostics, "Extension diagnostics", False)]
+                     (updates, "Updates", False), (diagnostics, "Detection diagnostics", False)]
         for content, _, _ in sections: layout.removeWidget(content)
         self._settings_sections = []
         for content, title, expanded in sections:
@@ -3343,6 +3417,7 @@ class MainWindow(QMainWindow):
                                               and self.cfg.data.anilist_sync_enabled))
 
     def _refresh_extension_diagnostics(self):
+        self._detection_diagnostics.set_report(self.controller.detection_diagnostics())
         d = self.controller.extension.diagnostics()
         last = time.strftime('%H:%M:%S', time.localtime(d['last_report'])) if d['last_report'] else 'Never'
         lines = [f"Bridge: {'listening' if d['running'] else 'stopped'} on port {d['port']}",
@@ -3358,6 +3433,11 @@ class MainWindow(QMainWindow):
         elif not d['connected']:
             lines.append('Enable AniPresence Bridge and open/refresh an anime tab.')
         self.extension_diagnostics.setText('\n'.join(lines))
+
+    def _open_detection_diagnostics(self):
+        from .diagnostics import DiagnosticsDialog
+        dialog = DiagnosticsDialog(self)
+        dialog.exec(); dialog.deleteLater()
 
     def _open_extension_folder(self):
         import os
@@ -3565,6 +3645,16 @@ class MainWindow(QMainWindow):
         """Fill the Library sections from a background fetch."""
         if (payload.get("username") or "") != self.controller.active_anilist_account:
             return
+        if payload.get("generation", self.controller._account_generation) != self.controller._account_generation:
+            return
+        self._sync_airing_account()
+        self._airing_error = payload.get("message") or ""
+        if not payload.get("message"):
+            self._airing_reminders.ingest(payload.get("username"), payload.get("sections") or {},
+                                          payload.get("fetched_at", 0))
+            if payload.get("fetched_at"):
+                self._airing_refresh_at = payload["fetched_at"]
+        self._render_airing()
         if payload.get("message") and getattr(self, "_last_library_payload", None) and self._last_library_payload.get("sections"):
             self._library_modern.notice.setText(payload["message"])
             self._library_modern.notice.show()
@@ -3714,27 +3804,21 @@ class MainWindow(QMainWindow):
     def _filter_calendar(self, query):
         self._filter_list_items(self._calendar_list, query)
 
-    def _maybe_notify_airing(self, sections):
-        """Tray-notify once per episode when a followed show airs within 24h."""
-        import time
-
-        watched = sections.get("Watching") or []
-        now = time.time()
-        horizon = now + 24 * 3600
-        due = []
-        for e in watched:
-            at = e.get("next_airing_at")
-            ep = e.get("next_airing_episode")
-            key = (e.get("anilist_id"), ep)
-            if at and now <= at <= horizon and key not in self._notified_airing:
-                self._notified_airing.add(key)
-                due.append((e.get("title") or "?", at))
+    def _maybe_notify_airing(self, sections=None):
+        """Opt-in, account-scoped delivery with restart-safe episode deduplication."""
+        if not self._tray or not self._tray.isVisible() or not QSystemTrayIcon.supportsMessages():
+            return
+        self._sync_airing_account()
+        due = self._airing_reminders.due()
         if not due:
             return
-        due.sort(key=lambda pair: pair[1])
-        names = ", ".join(t for t, _ in due[:3])
-        extra = f" (+{len(due) - 3} more)" if len(due) > 3 else ""
-        self._notify("Airing soon", f"{names}{extra} airs within 24h.")
+        from ..core.airing import countdown
+        names = [f'{e.get("title") or "Unknown"} · Ep {e["next_airing_episode"]} · '
+                 f'{countdown(e["next_airing_at"])}' for e in due[:3]]
+        if len(due) > 3:
+            names.append(f"+{len(due) - 3} more · Open Library → Next airing")
+        self._notify("Episode reminder", "\n".join(names))
+        self._airing_reminders.acknowledge(due)
 
     def _on_calendar_loaded(self, payload):
         """Fill the Calendar sub-tab from a background seasonal fetch."""
@@ -4444,6 +4528,9 @@ class MainWindow(QMainWindow):
         """Fill the account dropdown; index 0 is the shared Default profile."""
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
+        if hasattr(self, "_airing_panel"):
+            self._sync_airing_account()
+            self._render_airing()
         if hasattr(self,"_companion"):self._companion.account_changed()
         with QSignalBlocker(self.anilist_combo):
             self.anilist_combo.clear()
@@ -5976,6 +6063,8 @@ class MainWindow(QMainWindow):
             self._login_flow.cancel()
             self._login_generation += 1
         self.controller.request_stop()
+        self._airing_timer.stop()
+        self._diagnostics_timer.stop()
         self._artwork_timer.stop()
         self._artwork.close()
         super().closeEvent(event)
