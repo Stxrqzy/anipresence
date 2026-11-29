@@ -19,16 +19,33 @@ const DEFAULTS = { bridgePort: 8793, bridgeToken: "" };
 let lastPerTab = new Map(); // tabKey -> { at, payload }
 let sendTimer = null;
 const TAB_TTL_MS = 45000;
+const overlayStates = new Map();
+let flushing = false;
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg || msg.type !== "report") return false;
-
-  const tabKey = sender.tab ? String(sender.tab.id) : String(msg.tab || "x0");
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (!msg) return false;
+  if (!sender.tab || !Number.isInteger(sender.tab.id) || !Number.isInteger(sender.frameId)) return false;
+  if (msg.type === "overlay-command") {
+    if (sender.frameId !== 0) return false;
+    runOverlayCommand(msg, sender).then(respond, error => respond({status: "error", error: String(error.message || error)}));
+    return true;
+  }
+  if (msg.type !== "report") return false;
+  const tabKey = String(sender.tab.id);
   const hasVideo = !!(msg.video && msg.video.hasVideo);
-  const isTop = msg.isTop === true;
+  const isTop = sender.frameId === 0;
 
   let merged;
-  const existing = lastPerTab.get(tabKey);
+  let existing = lastPerTab.get(tabKey);
+  if (isTop && existing && (msg.url !== existing.payload.url ||
+      msg.documentID !== existing.payload.documentID)) {
+    existing = null;
+    overlayStates.delete(tabKey);
+  }
+  if (!existing && !isTop) return false;
+  const now = Date.now();
+  const retainVideo = existing && now - existing.videoAt < 15000 &&
+    !(existing.videoFrame === sender.frameId && !hasVideo);
   if (existing) {
     // Keep the top frame's page URL/title; adopt any frame's video state.
     // visibility/focused describe the page, so they come from the top frame.
@@ -39,9 +56,11 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       episode: isTop ? (msg.episode ?? null) : existing.payload.episode,
       episodeTitle: isTop ? (msg.episodeTitle || '') : existing.payload.episodeTitle,
       readerVersion: isTop ? (msg.readerVersion || '') : existing.payload.readerVersion,
+      documentID: isTop ? msg.documentID : existing.payload.documentID,
       visibility: isTop ? msg.visibility : existing.payload.visibility,
       focused: isTop ? msg.focused : existing.payload.focused,
-      video: hasVideo ? msg.video : existing.payload.video,
+      reading: isTop ? msg.reading : existing.payload.reading,
+      video: hasVideo ? msg.video : retainVideo ? existing.payload.video : {hasVideo: false},
     };
   } else {
     merged = { ...msg };
@@ -49,7 +68,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 
   // The app keys its per-tab store by `tab`, so it must be on the forwarded
   // payload (the content script itself has no stable tab id).
-  lastPerTab.set(tabKey, { at: Date.now(), payload: { ...merged, tab: tabKey } });
+  lastPerTab.set(tabKey, { at: now,
+    videoAt: hasVideo ? now : existing?.videoAt || 0,
+    videoFrame: hasVideo ? sender.frameId : existing?.videoFrame,
+    videoDocument: hasVideo ? msg.documentID : existing?.videoDocument,
+    videoURL: hasVideo ? msg.url : existing?.videoURL,
+    payload: { ...merged, tab: tabKey } });
+  if (lastPerTab.size > 256) lastPerTab.delete(lastPerTab.keys().next().value);
 
   scheduleSend();
   return false;
@@ -59,6 +84,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 // would keep resurrecting it (its last snapshot sits in lastPerTab).
 chrome.tabs.onRemoved.addListener((tabId) => {
   lastPerTab.delete(String(tabId));
+  overlayStates.delete(String(tabId));
 });
 
 // Heartbeat: Chrome throttles setInterval in hidden/background tabs to about
@@ -107,6 +133,9 @@ async function getConfig() {
 }
 
 async function flush() {
+  if (flushing) return;
+  flushing = true;
+  try {
   const config = await getConfig();
 
   const now = Date.now();
@@ -115,14 +144,15 @@ async function flush() {
     if (now - entry.at > TAB_TTL_MS) {
       // Tab stopped reporting (closed / navigated away); drop it.
       lastPerTab.delete(tabKey);
+      overlayStates.delete(tabKey);
     } else {
-      live.push(entry.payload);
+      live.push(now-entry.videoAt > 15000 ? {...entry.payload, video: {hasVideo: false}} : entry.payload);
     }
   }
   if (!live.length) return;
 
   const endpoint = `http://127.0.0.1:${config.bridgePort || 8793}/report`;
-  fetch(endpoint, {
+  const response = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -130,8 +160,62 @@ async function flush() {
     },
     body: JSON.stringify({ tabs: live, at: now, extensionVersion: chrome.runtime.getManifest().version }),
     keepalive: true,
-  }).catch(() => {
+    signal: AbortSignal.timeout(6000),
+  });
+  if (response.ok) {
+    const result = await response.json();
+    for (const [tabKey, entry] of lastPerTab) {
+      const state = result.overlays?.[tabKey];
+      const valid = state && state.url === entry.payload.url && state.document === entry.payload.documentID;
+      if (valid) overlayStates.set(tabKey, state); else overlayStates.delete(tabKey);
+      chrome.tabs.sendMessage(Number(tabKey), {type: "overlay-state",
+        document: entry.payload.documentID, state: valid ? state : null}, {frameId: 0}).catch(() => {});
+    }
+  }
+  } catch (_) {
     // Desktop app not running (or the port is closed). Nothing to do here;
     // the next content-script message will re-attempt.
-  });
+  } finally {
+    flushing = false;
+  }
+}
+
+async function runOverlayCommand(msg, sender) {
+  const tab = String(sender.tab.id);
+  const state = overlayStates.get(tab);
+  const allowed = new Set(["togglePause", "bookmark", "openDetails", "hide", "theme", "position", "skip", "autoSkip"]);
+  const current = lastPerTab.get(tab);
+  if (!allowed.has(msg.command) || !state || msg.session !== state.session ||
+      !current || current.payload.url !== state.url || current.payload.documentID !== msg.document) {
+    throw new Error("Overlay session changed. Wait for it to reconnect.");
+  }
+  const config = await getConfig();
+  const command = {id: crypto.randomUUID(), command: msg.command, tab, session: state.session, automatic: msg.automatic === true};
+  const deadline = Date.now() + 16000;
+  while (Date.now() < deadline) {
+    if (overlayStates.get(tab)?.session !== state.session || lastPerTab.get(tab)?.payload.url !== state.url)
+      throw new Error("Browser or account session changed.");
+    const response = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/command`, {
+      method: "POST", headers: {"Content-Type": "application/json", "X-AniPresence-Token": config.bridgeToken || ""},
+      body: JSON.stringify(command), signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("Desktop command was rejected.");
+    const result = await response.json();
+    if (result.status === "error") throw new Error(result.error || "Command failed.");
+    if (result.status === "done") {
+      if (result.playerAction) {
+        const confirmed = await chrome.tabs.sendMessage(sender.tab.id, {type: "validate-overlay",
+          document: current.payload.documentID, session: state.session, url: state.url}, {frameId: 0});
+        if (!confirmed?.valid) throw new Error("The page changed before the player action.");
+        const target = lastPerTab.get(tab);
+        if (!target?.videoDocument || Date.now() - target.videoAt > 15000) throw new Error("Player is no longer available.");
+        return await chrome.tabs.sendMessage(sender.tab.id, {type: "player-command",
+          document: target.videoDocument, url: target.videoURL, command: result.playerAction,
+          interval: result.interval}, {frameId: target.videoFrame});
+      }
+      return result;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error("Desktop command timed out.");
 }

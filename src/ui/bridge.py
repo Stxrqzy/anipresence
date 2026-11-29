@@ -28,6 +28,7 @@ class UiBridge(QObject):
     calendar_loaded = Signal(dict)         # {"username", "season", "entries", "message"}
     share_tunnel = Signal(str)             # public trycloudflare URL ("" = failed)
     match_pending = Signal(dict)           # low-confidence match candidates for the chooser
+    open_media = Signal(dict)              # account-generation-bound overlay navigation
 
 
 class QtLogHandler(logging.Handler):

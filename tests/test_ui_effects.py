@@ -20,6 +20,7 @@ def make_window(tmp_path, monkeypatch):
     register_fonts()
     monkeypatch.setattr("src.core.controller.APP_DIR", tmp_path)
     monkeypatch.setattr("src.ui.app.APP_DIR", tmp_path)
+    monkeypatch.setattr("src.ui.reading.APP_DIR", tmp_path)
     for method in ("_build_tray", "_install_resize_filter", "_apply_native_window_styles", "_apply_backdrop"):
         monkeypatch.setattr(MainWindow, method, lambda *args: None)
     for method in ("refresh_library", "refresh_calendar", "fetch_account_avatar", "refresh_activity_stats"):
@@ -43,6 +44,188 @@ def make_window(tmp_path, monkeypatch):
         window.close()
         window.deleteLater()
     app.processEvents()
+
+
+def test_reading_round_trip_and_account_boundary(make_window, tmp_path):
+    from src.core.reading import ReadingLibrary
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice",
+                              ui_layout="cinema", smooth_animations=False)
+    panel = window._reading
+    entry = {"anilist_id": 12, "media_type": "MANGA", "title": "Reading test",
+             "chapters": 20, "genres": ["Drama"], "format": "MANGA"}
+    ReadingLibrary(tmp_path / "private.sqlite3", "Alice").save(entry, "3.5", note="Alice private")
+
+    def await_task(task):
+        if task.running:
+            loop = QEventLoop()
+            task.completed.connect(loop.quit)
+            QTimer.singleShot(3000, loop.quit)
+            loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+
+    window._navigate(window._reading_tab_index)
+    await_task(panel.task)
+    assert window.stack.currentWidget() is panel
+    assert panel.grid.count() == 1
+    panel.open(panel.entries[0])
+    await_task(panel.task)
+    assert panel.chapter.text() == "3.5"
+    assert panel.note.toPlainText() == "Alice private"
+    panel.chapter.setText("Special 4")
+    panel.note.setPlainText("Still private")
+    panel.save()
+    await_task(panel.write_task)
+    assert panel.entry["chapter"] == "Special 4"
+    old_generation = panel.generation
+    window.controller.switch_anilist_account("Bob")
+    window._populate_anilist_accounts()
+    assert not panel.note.toPlainText()
+    panel.receive((old_generation, "details"), {"entry": dict(entry, note="stale Alice")})
+    assert not panel.entry
+    assert ReadingLibrary(tmp_path / "private.sqlite3", "Bob").entries() == []
+
+
+def test_guide_studio_saves_revision_and_keeps_skip_local(make_window, tmp_path):
+    import uuid
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QListWidgetItem
+    from src.core.guides import GuideStore
+    app, window = make_window(anilist_accounts=["Alice"], anilist_username="Alice", smooth_animations=False)
+    window._navigate(window._guides_tab_index)
+    panel = window._guides
+    if panel.task.running:
+        loop = QEventLoop(); panel.task.completed.connect(loop.quit); QTimer.singleShot(3000, loop.quit); loop.exec()
+    panel.new(); panel.title.setText("My route")
+    row = {"id": uuid.uuid4().hex, "media": "anilist:ANIME:20", "title": "Anime",
+           "start": "1", "end": "12", "section": "Start", "note": "", "optional": False}
+    item = QListWidgetItem(); item.setData(Qt.UserRole, row); panel.list.addItem(item); panel.list.setCurrentRow(0)
+    panel.set_override("skip")
+    panel.save()
+    loop = QEventLoop(); panel.write_task.completed.connect(loop.quit); QTimer.singleShot(3000, loop.quit); loop.exec()
+    assert panel.revision == 1
+    store = GuideStore(tmp_path / "private.sqlite3", "Alice").store
+    assert store.get("guides", panel.identity)["body"]["title"] == "My route"
+    assert store.get("guide_progress", panel.identity)["body"][row["id"]] == "skip"
+    assert window.controller.watchlog.anilist_sections() == {}
+    window.controller.switch_anilist_account("Bob"); window._populate_anilist_accounts()
+    assert not panel.title.text() and panel.list.count() == 0
+
+
+def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_path):
+    from PySide6.QtCore import Qt
+    from src.core.reading import ReadingLibrary
+    from src.ui.insights import InsightsDialog
+    from src.ui.dashboard import DashboardEditor
+    from src.ui.quick_search import QuickSearch
+    app, window = make_window(anilist_accounts=["Alice"], anilist_username="Alice",
+                              ui_layout="cinema", smooth_animations=False)
+    library = ReadingLibrary(tmp_path / "private.sqlite3", "Alice")
+    library.save({"anilist_id": 12, "media_type": "MANGA", "title": "A book"}, "3.5")
+    library.complete(12, "3.5")
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit)
+            QTimer.singleShot(3000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    dashboard = window._cinema_overview
+    wait(dashboard.reading_task)
+    dashboard.reading_at = 0; dashboard.refresh(); wait(dashboard.reading_task)
+    assert dashboard.reading_links.count() == 1
+    editor = DashboardEditor(window)
+    editor.list.item(0).setCheckState(Qt.Unchecked)
+    editor.list.setCurrentRow(2); editor.move(-1); editor.save()
+    dashboard.apply_sections()
+    assert dashboard.hero.isHidden()
+    assert window.cfg.data.dashboard_order[1] == "reading"
+    editor.deleteLater()
+    window.settings_search.setText("performance")
+    visible = [s for s in window._settings_sections if not s.isHidden()]
+    assert len(visible) == 1 and "Experience" in visible[0].toggle.text()
+    window.settings_search.clear()
+    assert all(not s.isHidden() for s in window._settings_sections)
+    dialog = InsightsDialog(window); wait(dialog.task)
+    assert dialog.snapshot["confirmed_chapters"] == 1
+    assert dialog.snapshot["totals"]["reading_measured"] == 0
+    dialog.close(); dialog.deleteLater()
+    search = QuickSearch(window); search.present(); search.search.setText("> reading")
+    assert search.results.count() == 1
+    search.activate_current()
+    assert window.stack.currentWidget() is window._reading
+    wait(window._reading.task)
+    search.deleteLater()
+
+
+def test_expansion_narrow_layouts_and_spoiler_boundaries(make_window, tmp_path, monkeypatch):
+    from src.core.journal import Journal
+    from src.core.media import MediaKey
+    from src.ui.journal import JournalDialog
+    app, window = make_window(ui_layout="cinema", smooth_animations=False, spoiler_protection=True)
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit)
+            QTimer.singleShot(3000, loop.quit); loop.exec(); task.completed.disconnect(loop.quit)
+        assert not task.running
+    window.resize(600, 900); window.show(); app.processEvents()
+    for mode in range(3):
+        window.layout_combo.setCurrentIndex(mode)
+        for index, page in ((7, window._reading.library_page), (8, window._guides)):
+            window._navigate(index); app.processEvents()
+            wait(window._reading.task if index == 7 else window._guides.task)
+            assert page.widget().width() <= page.viewport().width()
+        window._navigate(window._settings_tab_index); window.settings_search.setText("performance")
+        app.processEvents()
+        assert window._settings_page.widget().width() <= window._settings_page.viewport().width()
+        window.settings_search.clear()
+    entry = {"anilist_id": 20, "title": "Example", "episodes": 12, "description": "Plot spoiler"}
+    monkeypatch.setattr(window._artwork, "enrich", lambda row, **kwargs: dict(
+        row, episode_title="Secret reveal", episode_description="Hidden plot", episode_art="https://example.org/episode.jpg"))
+    window._open_anime(entry); wait(window._details.task); app.processEvents()
+    details = window._details
+    assert "Plot spoiler" not in details.synopsis.text()
+    assert details.cards and all("Secret" not in title.text() and "Hidden plot" not in card.toolTip()
+                                 and not art.url for _, art, title, _, card in details.cards)
+    details.spoiler_reveal.setChecked(True)
+    assert details.synopsis.text() == "Plot spoiler"
+    assert details.cards[0][2].text().endswith("Secret reveal")
+    Journal(tmp_path / "private.sqlite3", "").save(MediaKey("ANIME", 20), "", "Private spoiler", [], spoiler=True)
+    dialog = JournalDialog(window, entry); wait(dialog.task)
+    assert dialog.note.isHidden() and not dialog.save_button.isEnabled()
+    dialog.reveal_note()
+    assert not dialog.note.isHidden() and dialog.save_button.isEnabled()
+    dialog.close(); dialog.deleteLater()
+
+
+def test_sidebar_custom_order_resource_profile_and_controller_actions(make_window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QPushButton
+    from src.ui.dashboard import NavigationEditor
+    from src.ui.experience import ExperienceSettings
+    app, window = make_window(ui_layout="cinema", smooth_animations=False)
+    window.resize(1200, 900); window.show(); app.processEvents()
+    editor = NavigationEditor(window)
+    editor.list.setCurrentRow(7); editor.move(-1)
+    editor.list.item(1).setCheckState(Qt.Unchecked); editor.save()
+    assert window.cfg.data.sidebar_order[6] == 7
+    assert window._nav_buttons[1].isHidden()
+    assert window._sidebar_layout.indexOf(window._brand) == 0
+    assert not window._nav_buttons[window._settings_tab_index].isHidden()
+    editor.deleteLater()
+    settings = window.findChild(ExperienceSettings)
+    settings.sidebar.setCurrentIndex(settings.sidebar.findData("compact"))
+    assert window._sidebar.width() == 68
+    window._sync_sidebar()
+    assert window._sidebar.width() == 68
+    settings.performance.setCurrentIndex(settings.performance.findData("low"))
+    assert window._images.budget == 32*1024*1024
+    assert window._images.pool.maxThreadCount() == 1
+    assert not window.cfg.data.smooth_animations and not window.cfg.data.glass_effects
+    target = QPushButton("Controller action", window); target.setCheckable(True); target.show(); target.setFocus()
+    app.processEvents()
+    window._controller_navigation.send(0x1000, window)
+    assert target.isChecked()
+    target.deleteLater()
 
 
 def test_companion_rejects_old_account_callbacks_and_preserves_inflight_edits(make_window, monkeypatch):

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "anipm": {
+    "label": "ani.pm",
+    "preferred": "anipm.pk",
+    "hosts": ["anipm.pk", "ani.nz", "ani.vg", "ani.pm"],
+    "legacyHosts": ["www.ani.pm"]
+  }
+}

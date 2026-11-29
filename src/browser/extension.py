@@ -204,20 +204,24 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
         if self.path.rstrip("/") == "/ping":
             self._authorize_and_reply(empty=True)
             return
-        if self.path.rstrip("/") != "/report":
+        route = self.path.rstrip("/")
+        if route not in ("/report", "/command"):
             self.send_response(404)
             self.end_headers()
             return
 
         # optional CORS pre-flight is handled above; a plain POST with the
         # content-type header is what the extension actually sends.
-        if self.headers.get("X-AniPresence-Token", "") != self.bridge.token:
+        if not secrets.compare_digest(self.headers.get("X-AniPresence-Token", ""), self.bridge.token):
             self.bridge.note_rejected(self.client_address[0])
             self.send_response(403)
             self.end_headers()
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         if length <= 0 or length > 1_000_000:
             self.send_response(400)
             self.end_headers()
@@ -229,13 +233,28 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             self.end_headers()
             return
 
-        self.bridge.report(body)
+        if route == "/command":
+            try:
+                provider = self.bridge.command_provider
+                if not callable(provider):
+                    raise ValueError("Desktop commands are unavailable")
+                response = provider(body)
+            except ValueError as exc:
+                response = {"status": "error", "error": str(exc)}
+        else:
+            self.bridge.report(body)
+            provider = self.bridge.overlay_provider
+            response = {"overlays": provider(self.bridge.live_tabs()) if callable(provider) else {}}
+        encoded = json.dumps(response).encode("utf-8")
         self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
         self._cors_headers()
         self.end_headers()
+        self.wfile.write(encoded)
 
     def _authorize_and_reply(self, empty=True):
-        if self.headers.get("X-AniPresence-Token", "") != self.bridge.token:
+        if not secrets.compare_digest(self.headers.get("X-AniPresence-Token", ""), self.bridge.token):
             self.bridge.note_rejected(self.client_address[0])
             self.send_response(403)
             self.end_headers()
@@ -268,6 +287,8 @@ class ExtensionBridge:
         self._extension_version = ""
         # Set by the controller so GET /now.json can serve a live snapshot.
         self.now_provider = None
+        self.overlay_provider = None
+        self.command_provider = None
 
     @property
     def port(self):
@@ -331,6 +352,8 @@ class ExtensionBridge:
                 if not key:
                     continue
                 self._tabs[str(key)] = {"at": now, "payload": item}
+                if len(self._tabs) > 256:
+                    self._tabs.pop(next(iter(self._tabs)))
 
     def live_tabs(self, ttl=TAB_TTL):
         """Return ``[(tab_key, payload), ...]`` fresh enough to trust."""
@@ -359,7 +382,7 @@ class ExtensionBridge:
                 'running': self.running, 'port': self.bound_port,
                 'connected': bool(self._last_report and now - self._last_report <= 90),
                 'last_report': self._last_report, 'version': self._extension_version,
-                'expected': '1.7.0', 'readers': readers,
+                'expected': '1.8.0', 'readers': readers,
                 'rejected': self._notified_reject > self._last_report,
             }
 
@@ -388,5 +411,5 @@ def ensure_token(raw_token):
     token = (raw_token or "").strip()
     if not token:
         token = secrets.token_hex(8)
-        logger.info("generated a new extension bridge token: %s", token)
+        logger.info("generated a new extension bridge token")
     return token

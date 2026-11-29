@@ -119,16 +119,41 @@ def _catalogue(filters, page=1):
                      and value is not None and value != ""}
         variables["page"] = page
         query = QUERY
+        kind = filters.get("media_type", "ANIME")
+        if kind not in {"ANIME", "MANGA"}:
+            raise ValueError("Invalid catalogue media type")
+        extra = []
+        arguments = []
+        for key, graphql in (("episodes_max", "episodes_lesser"), ("chapters_max", "chapters_lesser")):
+            if filters.get(key) is not None:
+                variables[key] = max(1, min(100000, int(filters[key])+1))
+                extra.append(f"${key}: Int"); arguments.append(f"{graphql}: ${key}")
+        if filters.get("exclude_genres"):
+            variables["exclude_genres"] = list(filters["exclude_genres"])[:20]
+            extra.append("$exclude_genres: [String]"); arguments.append("genre_not_in: $exclude_genres")
+        if extra:
+            query = query.replace("$page: Int,", ", ".join(extra)+", $page: Int,")
+            query = query.replace("media(type: ANIME,", "media("+", ".join(arguments)+", type: ANIME,")
         if filters.get("studio"):
             variables["ids"] = studio_media_ids(client, filters["studio"])
             if not variables["ids"]:
                 return {"entries": [], "total": 0, "hasNextPage": False}
-            query = query.replace("$page: Int,", "$ids: [Int], $page: Int,").replace("media(type: ANIME,", "media(id_in: $ids, type: ANIME,")
+            query = query.replace("$page: Int,", "$ids: [Int], $page: Int,").replace("type: ANIME,", "id_in: $ids, type: ANIME,")
+        if kind == "MANGA":
+            query = query.replace("type: ANIME", "type: MANGA")
+            query = query.replace("$year: Int,", "$after: FuzzyDateInt, $before: FuzzyDateInt,")
+            query = query.replace("seasonYear: $year,", "startDate_greater: $after, startDate_lesser: $before,")
+            year = variables.pop("year", None)
+            if year:
+                variables.update(after=int(year)*10000, before=(int(year)+1)*10000)
+        query = query.replace("id title { english", "id type chapters volumes countryOfOrigin title { english")
         data = client._query(query, variables).get("Page") or {}
         from .details import entry_from_media
         rows = []
         for media in data.get("media") or []:
-            rows.append(dict(entry_from_media(media),url=media.get("siteUrl") or "",library_section="",status=""))
+            rows.append(dict(entry_from_media(media),url=media.get("siteUrl") or "",library_section="",status="",
+                             chapters=media.get("chapters"), volumes=media.get("volumes"),
+                             country=media.get("countryOfOrigin")))
         return {"entries": rows, **(data.get("pageInfo") or {})}
     finally:
         client._session.close()

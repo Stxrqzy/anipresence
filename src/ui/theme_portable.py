@@ -1,0 +1,90 @@
+"""Portable JSON themes with embedded, validated raster images (no paths or QSS)."""
+import base64
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt
+from PySide6.QtGui import QImageReader
+from .theme_art import PALETTES
+
+MAX_FILE = 24_000_000
+MAX_IMAGE = 8_000_000
+
+
+def decode_image(raw):
+    if not raw or len(raw) > MAX_IMAGE:
+        raise ValueError("Each theme image must be at most 8 MB")
+    buffer = QBuffer(); buffer.setData(raw); buffer.open(QIODevice.ReadOnly)
+    reader = QImageReader(buffer); reader.setAutoTransform(True)
+    if bytes(reader.format()).lower() not in {b"png", b"jpeg", b"webp"}:
+        raise ValueError("Only PNG, JPEG and WebP artwork is supported")
+    size = reader.size()
+    if not size.isValid() or size.width()*size.height() > 40_000_000:
+        raise ValueError("Theme artwork must be at most 40 megapixels")
+    if max(size.width(), size.height()) > 2048:
+        reader.setScaledSize(size.scaled(QSize(2048, 2048), Qt.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        raise ValueError("Invalid theme artwork")
+    return image
+
+
+def validate_theme(value):
+    if not isinstance(value, dict) or value.get("schema") != 1:
+        raise ValueError("Unsupported portable theme schema")
+    name, base, accent = value.get("name"), value.get("base"), value.get("accent")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or base not in PALETTES:
+        raise ValueError("Invalid theme name or fallback palette")
+    if not isinstance(accent, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        raise ValueError("Theme accent must be a six-digit hex color")
+    return {"name": name.strip(), "base": base, "accent": accent.lower()}
+
+
+def export_theme(definition, target):
+    manifest = dict(validate_theme(dict(definition, schema=1)), schema=1, images={})
+    for role in ("top_banner", "sidebar"):
+        path = definition.get(role)
+        if not path:
+            continue
+        with open(path, "rb") as stream:
+            raw = stream.read(MAX_IMAGE+1)
+        image = decode_image(raw)
+        buffer = QBuffer(); buffer.open(QIODevice.WriteOnly)
+        if not image.save(buffer, "PNG"):
+            raise ValueError("Theme artwork could not be encoded")
+        data = bytes(buffer.data())
+        if len(data) > MAX_IMAGE:
+            raise ValueError("Normalized theme image is too large")
+        manifest["images"][role] = base64.b64encode(data).decode("ascii")
+    encoded = json.dumps(manifest, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(encoded) > MAX_FILE:
+        raise ValueError("Portable theme is too large")
+    Path(target).write_bytes(encoded)
+
+
+def import_theme(source, directory):
+    with open(source, "rb") as stream:
+        raw = stream.read(MAX_FILE+1)
+    if len(raw) > MAX_FILE:
+        raise ValueError("Portable theme must be at most 24 MB")
+    value = json.loads(raw)
+    definition = validate_theme(value)
+    images = value.get("images", {})
+    if not isinstance(images, dict) or set(images)-{"top_banner", "sidebar"}:
+        raise ValueError("Unsupported theme image fields")
+    decoded = {}
+    for role, encoded in images.items():
+        if not isinstance(encoded, str) or len(encoded) > MAX_IMAGE*4//3+4:
+            raise ValueError("Invalid embedded artwork")
+        decoded[role] = decode_image(base64.b64decode(encoded, validate=True))
+    folder = Path(directory) / "themes"
+    folder.mkdir(parents=True, exist_ok=True)
+    for role, image in decoded.items():
+        digest = hashlib.sha256(bytes(image.constBits())).hexdigest()[:24]
+        target = folder / (digest+".png")
+        if not target.exists() and not image.save(str(target), "PNG"):
+            raise ValueError("Could not save imported artwork")
+        definition[role] = str(target)
+    return definition

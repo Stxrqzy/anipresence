@@ -13,6 +13,7 @@ STAGES = {
     "unmatched": ("Video found · no AniList match", "Use Wrong match? on Overview to correct the title. Failed lookups are retried after five minutes."),
     "match_error": ("Video found · AniList unavailable", "Check your connection and try again later. Detection can continue using the page title."),
     "matched": ("Detection working", "The player and anime title were recognized."),
+    "reading": ("Reading detected", "A focused browser tab matches a saved reading destination. Progress requires confirmation."),
     "manual": ("Manual presence active", "Clear the manual presence to resume automatic detection."),
     "paused": ("Auto detection paused", "Enable auto detection to resume reading your browser."),
     "error": ("Detection poll failed", "Check the extension connection and refresh the watching tab. Details are in the technical log."),

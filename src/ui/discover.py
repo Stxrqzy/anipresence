@@ -1,7 +1,7 @@
 """Seasonal spotlight and editable, account-scoped taste preferences."""
 import webbrowser
 from datetime import datetime
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QListWidget, QListWidgetItem, QDialogButtonBox
 from .details import Hero, text
 
@@ -18,13 +18,19 @@ def save_taste(window,preferences):
 
 
 class TasteDialog(QDialog):
-    def __init__(self,window,genres):
-        super().__init__(window);self.setWindowTitle("Your anime taste");self.resize(550,460)
+    def __init__(self,window,genres,initial=None,title="Your anime taste"):
+        super().__init__(window);self.setWindowTitle(title);self.resize(550,460)
+        owner = window if hasattr(window, "controller") else window.owner
+        self.account_generation = owner.controller._account_generation
+        self.account_timer = QTimer(self); self.account_timer.setInterval(500)
+        self.account_timer.timeout.connect(lambda: self.reject()
+                                          if owner.controller._account_generation != self.account_generation else None)
+        self.account_timer.start()
         body=QVBoxLayout(self)
         body.addWidget(text("Shape your recommendations","cardHeading"))
         body.addWidget(text("Favorite genres strengthen matches. Avoided genres are excluded. Ratings and dropped titles also influence your taste."))
         row=QHBoxLayout();self.lists={}
-        preferences=taste_preferences(window)
+        preferences=taste_preferences(window) if initial is None else initial
         for key,title in (("favorite_genres","Favorites"),("avoid_genres","Avoid")):
             col=QVBoxLayout();col.addWidget(text(title));box=QListWidget()
             for genre in genres:

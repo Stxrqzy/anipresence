@@ -13,6 +13,15 @@ from the page title.
 
 ## Features
 
+### Version 3.4 · Reading, guides & experience expansion
+
+Version 3.4 adds reading tracking, local Guide Studio, private journals,
+credits/music, authenticated browser overlays, combined insights, explainable
+search and experience customization. GitHub publication is a separate manual step.
+Read the [user guide](docs/EXPANSION_USER_GUIDE.md) and
+[implementation/acceptance ledger](docs/EXPANSION.md) for usage, tests, provider
+boundaries and outstanding work.
+
 ### Version 3.3 · Episode reminders & detection diagnostics
 
 **Library → Next airing** shows upcoming episodes from the active account's

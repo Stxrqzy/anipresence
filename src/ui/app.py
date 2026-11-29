@@ -1142,7 +1142,7 @@ class MainWindow(QMainWindow):
             self.quick_search_button.setText("Search" if w<760 else "Search · Ctrl+K")
             self.quick_search_button.setToolTip("Search library, history and AniList · Ctrl+K")
         if hasattr(self, "_sidebar"):
-            narrow = w < 900
+            narrow = self._sidebar_target_width() == 68
             animation=getattr(self,"_sidebar_animation",None)
             if not animation or animation.state()!=QAbstractAnimation.Running:
                 self._sidebar.setFixedWidth(68 if narrow else 220)
@@ -1489,6 +1489,9 @@ class MainWindow(QMainWindow):
         self._analytics = AnalyticsPanel(self.controller, self._cover_cache_path)
         self._analytics.view_all.connect(self._show_all_stats)
         stats_layout.addWidget(self._analytics)
+        insights_button = QPushButton("Anime / Reading / Combined insights & Wrapped")
+        insights_button.clicked.connect(self._open_insights)
+        stats_layout.insertWidget(0, insights_button)
         stats_layout.addWidget(self._stats_classic)
         self._stats_page.setWidget(stats_wrapper)
         self.stack.addWidget(self._stats_page)
@@ -1535,6 +1538,12 @@ class MainWindow(QMainWindow):
         self._details_v3 = CinemaDetails()
         for page in (self._cinema_overview, self._cinema_history, self._cinema_stats, self._details_v3):
             self.stack.addWidget(page)
+        from .reading import ReadingPage
+        self._reading = ReadingPage()
+        self.stack.addWidget(self._reading)
+        from .guides import GuideStudio
+        self._guides = GuideStudio()
+        self.stack.addWidget(self._guides)
 
         self.tabbar.addTab("Main")
         self.tabbar.addTab("Browse")
@@ -1549,6 +1558,10 @@ class MainWindow(QMainWindow):
         self.tabbar.addTab("Log")
         self._log_tab_index = self.tabbar.count() - 1
         self._settings_tab_index = self.tabbar.count() - 2
+        self.tabbar.addTab("Reading")
+        self._reading_tab_index = self.tabbar.count() - 1
+        self.tabbar.addTab("Guides")
+        self._guides_tab_index = self.tabbar.count() - 1
         self.tabbar.currentChanged.connect(self._on_tab_changed)
         self.tabbar.tabBarClicked.connect(lambda index: self._on_tab_changed(index) if self.stack.currentWidget() is self._details else None)
         self._build_navigation_shell(outer)
@@ -1905,11 +1918,12 @@ class MainWindow(QMainWindow):
         nav.setContentsMargins(10, 14, 10, 14)
         nav.setSpacing(12)
         self._nav_buttons = []
-        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log"]
+        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log", "Reading", "Guides"]
         self._page_descriptions = [
             "Your anime, in the moment.", "Discover your next favourite.", "Pick up where you left off.",
             "Your AniList collection, all in one place.", "A little perspective on your watch time.",
-            "Make AniPresence feel like you.", "Connection and detection updates."]
+            "Make AniPresence feel like you.", "Connection and detection updates.", "Your next chapter, all in one place.",
+            "Build a watch-and-read route."]
         for index, name in enumerate(self._page_names):
             if index == self._settings_tab_index:
                 nav.addStretch(1)
@@ -1949,7 +1963,7 @@ class MainWindow(QMainWindow):
         self._cinema_nav.setObjectName("surfaceContent")
         bar = QHBoxLayout(self._cinema_nav); bar.setContentsMargins(8, 0, 8, 8); bar.setSpacing(4)
         self._cinema_nav_buttons = []
-        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity")):
+        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity", "Reading", "Guides")):
             button = QPushButton(name); button.setObjectName("cinemaNav"); button.setCheckable(True)
             button.setToolTip(self._page_names[i])
             button.clicked.connect(lambda checked=False,index=i:self._navigate(index))
@@ -1981,8 +1995,8 @@ class MainWindow(QMainWindow):
             for i, button in enumerate(self._cinema_nav_buttons):
                 button.setChecked(i == index)
                 button.setIcon(navigation_icon(i, "#aaaaaa"))
-                button.setText(("", "", "", "", "", "", "")[i] if self.width()<900 else
-                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity")[i])
+                button.setText("" if self.width()<900 else
+                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity","Reading","Guides")[i])
 
     def _navigate(self, index):
         if self.tabbar.currentIndex() == index:
@@ -2010,15 +2024,20 @@ class MainWindow(QMainWindow):
                 animation.finished.connect(lambda:self._sidebar.setVisible(not self.cfg.data.sidebar_hidden))
             start=self._sidebar.width() if running or not self._sidebar.isHidden() else 0
             self._sidebar.setFixedWidth(start);self._sidebar.show()
-            animation.setStartValue(start);animation.setEndValue((68 if self.width()<900 else 220) if visible else 0)
+            animation.setStartValue(start);animation.setEndValue(self._sidebar_target_width() if visible else 0)
             animation.start()
         else:
-            self._sidebar.setFixedWidth(68 if self.width()<900 else 220)
+            self._sidebar.setFixedWidth(self._sidebar_target_width())
             self._sidebar.setVisible(visible)
         self.sidebar_toggle.setVisible(modern)
         self.sidebar_toggle.setChecked(modern and not self.cfg.data.sidebar_hidden)
         self.sidebar_toggle.setToolTip(("Show" if self.cfg.data.sidebar_hidden else "Hide")+" sidebar · Ctrl+B")
         self.sidebar_toggle.setAccessibleName(self.sidebar_toggle.toolTip())
+
+    def _sidebar_target_width(self):
+        compact = (self.cfg.data.sidebar_mode == "compact" or self.width() < 700
+                   or (self.width() < 900 and self.cfg.data.sidebar_mode != "expanded"))
+        return 68 if compact else 220
 
     def _open_quick_search(self):
         from .quick_search import QuickSearch
@@ -2295,6 +2314,10 @@ class MainWindow(QMainWindow):
             self._library_modern.grid.viewport().update()
         if hasattr(self, "_browse") and self._browse.isVisible():
             self._browse.grid.viewport().update()
+        if hasattr(self, "_reading") and self._reading.isVisible():
+            self._reading.grid.viewport().update()
+            self._reading.cover.update()
+            self._reading.hero.update()
         if hasattr(self,"_quick_search") and self._quick_search.isVisible():
             self._quick_search.results.viewport().update()
         if hasattr(self, "_continue_frame") and self._continue_frame.isVisible():
@@ -3193,20 +3216,43 @@ class MainWindow(QMainWindow):
         companion_layout=QVBoxLayout(companion);companion_layout.setContentsMargins(self._pad,self._pad,self._pad,self._pad)
         self._companion=CompanionPanel(self);companion_layout.addWidget(self._companion)
         from .settings import SettingsSection
+        from .experience import ExperienceSettings
+        experience = ExperienceSettings(self)
         sections = [(appearance, "Appearance & fonts", True), (streaming, "Streaming destination", True),
+                    (experience, "Experience · Sidebar, performance & TV", False),
                     (self._general_settings, "General & privacy", False), (misc, "AniList account & sync", True),
                      (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
                      (companion, "Cloud companion · Phone & web", False),
                     (custom, "Custom detection sites", False), (hotkeys, "Keyboard shortcuts", False),
                      (updates, "Updates", False), (diagnostics, "Detection diagnostics", False)]
         for content, _, _ in sections: layout.removeWidget(content)
+        self.settings_search = QLineEdit()
+        self.settings_search.setPlaceholderText("Search settings…")
+        self.settings_search.setAccessibleName("Search settings")
+        self.settings_search.setClearButtonEnabled(True)
+        layout.insertWidget(0, self.settings_search)
         self._settings_sections = []
         for content, title, expanded in sections:
             section = SettingsSection(title, content, expanded)
             self._settings_sections.append(section); layout.addWidget(section)
             if content is misc: self._account_section = section
             if content is updates: self._updates_section = section
+        self.settings_search.textChanged.connect(self._filter_settings)
         layout.addStretch(1)
+
+    def _filter_settings(self, query):
+        words = query.casefold().split()
+        if words and not hasattr(self, "_settings_expanded_before_search"):
+            self._settings_expanded_before_search = [s.toggle.isChecked() for s in self._settings_sections]
+        for section in self._settings_sections:
+            visible = all(word in section.search_text() for word in words)
+            section.setVisible(visible)
+            if words and visible:
+                section.expand()
+        if not words and hasattr(self, "_settings_expanded_before_search"):
+            for section, expanded in zip(self._settings_sections, self._settings_expanded_before_search):
+                section.toggle.setChecked(expanded)
+            del self._settings_expanded_before_search
 
     def _save_streaming_site(self, *_):
         from ..core.streaming import valid_search_template
@@ -3593,6 +3639,10 @@ class MainWindow(QMainWindow):
     def _open_anime(self, entry):
         if not entry:
             return
+        if entry.get("media_type") == "MANGA":
+            self._navigate(self._reading_tab_index)
+            self._reading.open(entry)
+            return
         from ..core.media_identity import MediaIdentity
         entry = dict(entry)
         recent = self.controller.watchlog.history(self.controller.recent.items(), copy_result=False)
@@ -3619,6 +3669,16 @@ class MainWindow(QMainWindow):
             self._page_description.setText(entry.get("title") or "")
         self._details.open(entry)
         self._scrolling.install()
+
+    def _open_insights(self):
+        from .insights import InsightsDialog
+        dialog = InsightsDialog(self)
+        dialog.exec(); dialog.deleteLater()
+
+    def _open_smart_search(self, kind="ANIME"):
+        from .smart_search import SmartSearchDialog
+        dialog = SmartSearchDialog(self, kind)
+        dialog.exec(); dialog.deleteLater()
 
     def _watch_anime(self, entry):
         from ..core.streaming import anime_url
@@ -4069,6 +4129,12 @@ class MainWindow(QMainWindow):
         self._tab_anim_stop()
         snapshot = self.isVisible() and self.cfg.data.smooth_animations and self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
+        if index == self._reading_tab_index:
+            self.stack.setCurrentWidget(self._reading)
+            self._reading.refresh()
+        if index == self._guides_tab_index:
+            self.stack.setCurrentWidget(self._guides)
+            self._guides.refresh()
         if self.cfg.data.ui_layout == "cinema":
             pages = {0:self._cinema_overview, self._history_tab_index:self._cinema_history,
                      self._stats_tab_index:self._cinema_stats}
@@ -4129,6 +4195,8 @@ class MainWindow(QMainWindow):
         return label
 
     def _connect_signals(self):
+        self.bridge.open_media.connect(lambda payload: self._open_anime(payload["entry"])
+                                       if payload.get("generation") == self.controller._account_generation else None)
         self.bridge.artwork_ready.connect(self._on_artwork_ready)
         self.bridge.chrome_status.connect(self._on_chrome_status)
         self.bridge.discord_status.connect(self._on_discord_status)
@@ -4282,6 +4350,13 @@ class MainWindow(QMainWindow):
         from .cinema import stylesheet as cinema_qss
         from .polish import controls_qss, sidebar_qss
         from .theme_art import atmospheric_qss
+        from .experience import accessibility_qss, apply_profile, apply_navigation
+        apply_profile(self)
+        apply_navigation(self)
+        if not hasattr(self, "_controller_navigation"):
+            from .controller_navigation import ControllerNavigation
+            self._controller_navigation = ControllerNavigation(self)
+        self._controller_navigation.configure()
         QApplication.instance().setStyleSheet(neutral_surfaces(
             build_theme_qss(
                 self._applied_theme,
@@ -4300,6 +4375,7 @@ class MainWindow(QMainWindow):
             + controls_qss(self._applied_theme,self.cfg.data.accent)
             + sidebar_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
             + atmospheric_qss(self._applied_theme,self.cfg.data.accent)
+            + accessibility_qss(self.cfg.data.tv_mode)
         )
         self._page_heading.accent = self.cfg.data.accent
         self._page_heading.light = self._applied_theme == "light"
@@ -4528,6 +4604,12 @@ class MainWindow(QMainWindow):
         """Fill the account dropdown; index 0 is the shared Default profile."""
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
+        if hasattr(self, "_reading") and self._reading.account != active:
+            self._reading.invalidate()
+            self._reading.account = active
+        if hasattr(self, "_guides") and self._guides.account != active:
+            self._guides.invalidate()
+            self._guides.account = active
         if hasattr(self, "_airing_panel"):
             self._sync_airing_account()
             self._render_airing()
@@ -4618,6 +4700,7 @@ class MainWindow(QMainWindow):
         name = self.anilist_combo.itemData(index) or ""
         if name != self.controller.active_anilist_account:
             self.controller.switch_anilist_account(name)
+            self._reading.invalidate()
             self._last_library_payload = None
             self._last_calendar_payload = None
             self._library_modern.reset_filters()

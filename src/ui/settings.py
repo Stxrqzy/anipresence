@@ -1,5 +1,5 @@
 """Compact, keyboard-accessible Settings sections."""
-from PySide6.QtWidgets import QFrame, QPushButton, QVBoxLayout, QStyle
+from PySide6.QtWidgets import QFrame, QPushButton, QVBoxLayout, QStyle, QLabel, QAbstractButton, QComboBox
 
 
 class SettingsSection(QFrame):
@@ -21,3 +21,13 @@ class SettingsSection(QFrame):
 
     def expand(self):
         self.toggle.setChecked(True)
+
+    def search_text(self):
+        # Search labels/options, never credential fields or user-entered values.
+        values = [self.toggle.accessibleName()]
+        for widget in self.content.findChildren(QLabel) + self.content.findChildren(QAbstractButton):
+            values.extend((widget.text(), widget.toolTip(), widget.accessibleName()))
+        for widget in self.content.findChildren(QComboBox):
+            if not widget.isEditable():
+                values.extend(widget.itemText(i) for i in range(widget.count()))
+        return " ".join(values).casefold()

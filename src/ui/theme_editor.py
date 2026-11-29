@@ -80,6 +80,12 @@ class ThemeEditor(QDialog):
         hint = QLabel("PNG, JPEG or WebP. Wide banners and portrait sidebars work best. Images are copied into AniPresence when saved.")
         hint.setWordWrap(True); hint.setObjectName("subLabel"); layout.addWidget(hint)
         self.message = QLabel(); self.message.setWordWrap(True); layout.addWidget(self.message)
+        portable = QHBoxLayout()
+        import_button = QPushButton("Import theme…"); import_button.clicked.connect(self.import_portable)
+        export_button = QPushButton("Export theme…"); export_button.clicked.connect(self.export_portable)
+        portable.addWidget(import_button); portable.addWidget(export_button); layout.addLayout(portable)
+        from .tasks import LatestTask
+        self.portable_task = LatestTask(self); self.portable_task.completed.connect(self.portable_result)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Save && apply")
         buttons.accepted.connect(self.save); buttons.rejected.connect(self.reject)
@@ -97,6 +103,40 @@ class ThemeEditor(QDialog):
             label.setText(Path(self.paths[role]).name if self.paths[role] else "Using " + self.base)
         self.color.setStyleSheet(f"border: 2px solid {self.accent};")
         self.preview.update()
+
+    def import_portable(self):
+        if self.portable_task.running:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import portable theme", "", "AniPresence theme (*.json)")
+        if path:
+            from .theme_portable import import_theme
+            directory = self.owner.cfg.path.parent
+            self.message.setText("Validating theme and artwork…")
+            self.portable_task.submit("import", lambda: import_theme(path, directory))
+
+    def export_portable(self):
+        if self.portable_task.running:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export portable theme", "theme.json", "JSON (*.json)")
+        if path:
+            from .theme_portable import export_theme
+            definition = dict(name=self.name.text(), base=self.base, accent=self.accent, **self.paths)
+            def work():
+                export_theme(definition, path)
+                return {"message": "Theme exported with embedded artwork."}
+            self.portable_task.submit("export", work)
+
+    def portable_result(self, operation, result):
+        if result.get("error"):
+            self.message.setText(result["error"]); return
+        if operation == "import":
+            self.name.setText(result["name"]); self.base = result["base"]; self.accent = result["accent"]
+            self.base_combo.setCurrentText(self.base); self.key = ""
+            self.paths = {role: result.get(role, "") for role in ("top_banner", "sidebar")}
+            self.images = {role: theme_art(self.base, sidebar=role == "sidebar", custom=result) for role in self.paths}
+            self.refresh(); self.message.setText("Theme imported into this draft. Save & apply to use it.")
+        else:
+            self.message.setText(result["message"])
 
     def change_base(self, name):
         self.base = name

@@ -52,6 +52,12 @@ class ImageCache(QObject):
         if path is None:self.failed.clear()
         else:self.failed={key for key in self.failed if key[0]!=str(path)}
 
+    def set_budget(self, budget):
+        self.budget = max(4*1024*1024, int(budget))
+        while self.cache and self.bytes > self.budget:
+            _, (_, removed) = self.cache.popitem(last=False)
+            self.bytes -= removed
+
     def _loaded(self, key, image):
         self.pending.discard(key)
         if image.isNull():
@@ -62,6 +68,7 @@ class ImageCache(QObject):
             while self.cache and self.bytes+cost > self.budget:
                 _, (_, removed) = self.cache.popitem(last=False)
                 self.bytes -= removed
-            self.cache[key] = (pixmap, cost)
-            self.bytes += cost
+            if cost <= self.budget:
+                self.cache[key] = (pixmap, cost)
+                self.bytes += cost
         self.ready.emit()

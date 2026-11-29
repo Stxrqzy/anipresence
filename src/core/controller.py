@@ -35,6 +35,7 @@ from ..anime.titles import (
 from ..browser.cdp import ChromeClient, ChromeError
 from ..browser.detectors import DetectorRegistry, PageContext, VideoState
 from ..browser.extension import ExtensionBridge, ensure_token
+from ..browser.sites import ANIPM_ALLOWED, correction_key, correction_aliases
 from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
 from ..discord.rpc import DiscordClient
@@ -58,11 +59,11 @@ def history_locked(method):
 MISS_TTL = 300.0
 
 # JS evaluated in every page target: real video state + page metadata.
-PAGE_INFO_JS = r"""(() => {
+PAGE_INFO_JS = "(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED)) + r""";
   const v = document.querySelector('video');
   // Keep this reader in sync with browser-extension/content.js.
   function readAniPmEpisode() {
-    if (!/(^|\.)ani\.pm$/i.test(location.hostname)) return null;
+    if (!ANIPM_HOSTS.includes(location.hostname)) return null;
     const ordinal = document.querySelector('.ytw-title__n');
     const heading = document.querySelector('h1.ytw-title');
     const current = document.querySelector(
@@ -79,7 +80,7 @@ PAGE_INFO_JS = r"""(() => {
     return episode > 0 ? episode : null;
   }
   function readAniPmEpisodeTitle() {
-    if (!/(^|\.)ani\.pm$/i.test(location.hostname)) return '';
+    if (!ANIPM_HOSTS.includes(location.hostname)) return '';
     const heading = document.querySelector('h1.ytw-title');
     const ordinal = document.querySelector('.ytw-title__n');
     // ani.pm includes an ordinal only for a named episode. Plain "Episode N"
@@ -161,6 +162,10 @@ class Controller:
         self.vencord = VencordBridge()
         self._history_lock = threading.RLock()
         self._account_generation = 0
+        from .reading_tracker import ReadingTracker
+        self.reading_tracker = ReadingTracker(APP_DIR / "private.sqlite3")
+        self.reading_state = None
+        self._reading_presence_active = False
         self._accounts = list(cfg.data.anilist_accounts or [])
         self._active_account = (cfg.data.anilist_username or "").strip()
         if self._active_account and self._active_account not in self._accounts:
@@ -187,6 +192,12 @@ class Controller:
             port=cfg.data.extension_port, token=cfg.data.extension_token
         )
         self.extension.now_provider = self.now_playing
+        from .overlay import OverlayProtocol
+        self.overlay = OverlayProtocol()
+        from ..anime.skip import SkipService
+        self.skip_service = SkipService()
+        self.extension.overlay_provider = self.overlay.states
+        self.extension.command_provider = self.overlay.submit
 
         self._anilist_miss = {}                  # search key -> last-failed timestamp
         self._anilist_miss_reason = {}
@@ -262,8 +273,7 @@ class Controller:
                 if self.cfg.data.extension_port in (0, None, "") and bound:
                     self.cfg.set(extension_port=bound)
                 self.bridge.log.emit(
-                    f"Browser-extension bridge listening on 127.0.0.1:{bound} "
-                    f"(token: {self.extension.token})."
+                    f"Browser-extension bridge listening on 127.0.0.1:{bound}."
                 )
                 self._provision_extension_config()
             else:
@@ -322,6 +332,8 @@ class Controller:
             self.bridge.log.emit(f"Pre-filled extension settings: {', '.join(written)}")
 
     def _shutdown(self):
+        self.skip_service.close()
+        self.reading_tracker.reset()
         if self._current is not None:
             self._flush_watch(self._current.key)
         self._clear_rpc()
@@ -345,6 +357,16 @@ class Controller:
         self._diagnostic = {"stage": "starting", "at": time.time(),
                             "generation": self._account_generation}
         try:
+            with self._history_lock:
+                reading_account, reading_generation = self._active_account, self._account_generation
+            reading_state = self.reading_tracker.update(
+                self.extension.live_tabs(), reading_account, reading_generation,
+                self.cfg.data.reading_measurement_enabled and self.cfg.data.detection_enabled)
+            with self._history_lock:
+                self.reading_state = reading_state if reading_generation == self._account_generation else None
+            if self._reading_presence_active and (not self.reading_state or not self.cfg.data.reading_presence_enabled):
+                self._clear_rpc()
+                self._reading_presence_active = False
             self._detect_tick()
         except ChromeError:
             self._trace("browser_error")
@@ -354,6 +376,106 @@ class Controller:
             raise
         finally:
             self._diagnostic = dict(self._diagnostic, at=time.time())
+            self._publish_overlay()
+            self.overlay.drain(self._account_generation, self._overlay_command)
+
+    @history_locked
+    def _publish_overlay(self):
+        states = {}
+        if self.cfg.data.browser_overlay_enabled and self.cfg.data.detection_enabled and not self.cfg.data.privacy_mode:
+            for tab, payload in self.extension.live_tabs():
+                url = payload.get("url") or ""
+                try:
+                    host = urlsplit(url).hostname
+                except ValueError:
+                    continue
+                if host in self.cfg.data.browser_overlay_exclusions:
+                    continue
+                reading = self.reading_state
+                if reading and reading.get("url") == url and reading.get("generation") == self._account_generation:
+                    entry = reading["entry"]
+                    if self.cfg.data.hide_adult_content and entry.get("is_adult"):
+                        continue
+                    states[tab] = {"url": url, "media": f"anilist:MANGA:{entry['anilist_id']}",
+                                   "title": entry["title"], "unit": reading["chapter"], "kind": "MANGA",
+                                   "seconds": int(reading["seconds"]), "position": None}
+                elif self._current and self._current.detection.url == url and self._current.media:
+                    media = self._current.media
+                    if (self._current.confidence < self.cfg.data.min_match_score
+                            or self.cfg.data.hide_adult_content and media.is_adult_content()):
+                        continue
+                    data = self._ui_payload()
+                    states[tab] = {"url": url, "media": f"anilist:ANIME:{media.id}", "title": data["title"],
+                                   "unit": str(data.get("episode") or ""), "kind": "ANIME",
+                                   "position": self._current.detection.video.current_time if self._current.detection.video else None}
+                    video = self._current.detection.video
+                    if self.cfg.data.aniskip_enabled and video and video.duration > 0 and self._current.detection.episode:
+                        intervals = self.skip_service.get(media.id, self._current.detection.episode, video.duration)
+                        states[tab]["skip"] = next((i for i in intervals if i["start"] <= video.current_time < i["end"]), None)
+                        states[tab]["autoAllowed"] = media.id not in self.cfg.data.skip_exclusions
+                        states[tab]["autoSkip"] = (self.cfg.data.automatic_skipping
+                                                   and media.id not in self.cfg.data.skip_exclusions)
+                if tab in states:
+                    states[tab]["document"] = str(payload.get("documentID") or "")[:100]
+                    style = self.cfg.data.browser_overlay_styles.get(host) or {}
+                    states[tab]["theme"] = "light" if style.get("theme") == "light" else "dark"
+                    states[tab]["positionSide"] = "left" if style.get("position") == "left" else "right"
+        self.overlay.publish(states, self._account_generation)
+
+    @history_locked
+    def _overlay_command(self, job):
+        from .media import MediaKey
+        state = job["state"]; key = MediaKey.parse(state["media"])
+        if job["binding"][0] != self._account_generation or not self.cfg.data.browser_overlay_enabled:
+            raise ValueError("Overlay account or settings changed")
+        if job["command"] == "togglePause":
+            if key.kind.value != "ANIME":
+                raise ValueError("There is no anime player in this reading session")
+            return {"playerAction": "togglePause"}
+        if job["command"] == "skip":
+            interval = state.get("skip")
+            session = self._current
+            video = session.detection.video if session else None
+            if (not self.cfg.data.aniskip_enabled or key.kind.value != "ANIME" or not interval or not video
+                    or not interval["start"] <= video.current_time < interval["end"]
+                    or abs(video.duration-interval["duration"]) > 2
+                    or job.get("automatic") and (not self.cfg.data.automatic_skipping or key.anilist_id in self.cfg.data.skip_exclusions)):
+                raise ValueError("Skip interval no longer matches this player")
+            return {"playerAction": "seek", "interval": interval}
+        if job["command"] == "autoSkip":
+            if key.kind.value != "ANIME":
+                raise ValueError("Skipping applies to anime only")
+            exclusions = set(self.cfg.data.skip_exclusions)
+            if key.anilist_id in exclusions:
+                exclusions.remove(key.anilist_id)
+            else:
+                exclusions.add(key.anilist_id)
+            self.cfg.set(skip_exclusions=sorted(exclusions))
+        elif job["command"] in ("theme", "position"):
+            host = urlsplit(state["url"]).hostname
+            styles = dict(self.cfg.data.browser_overlay_styles)
+            style = dict(styles.get(host) or {})
+            if job["command"] == "theme":
+                style["theme"] = "light" if style.get("theme") != "light" else "dark"
+            else:
+                style["position"] = "left" if style.get("position") != "left" else "right"
+            styles[host] = style; self.cfg.set(browser_overlay_styles=styles)
+        elif job["command"] == "hide":
+            host = urlsplit(state["url"]).hostname
+            self.cfg.set(browser_overlay_exclusions=list(dict.fromkeys([*self.cfg.data.browser_overlay_exclusions, host])))
+        elif job["command"] == "openDetails":
+            self.bridge.open_media.emit({"generation": self._account_generation,
+                                         "entry": {"anilist_id": key.anilist_id, "media_type": key.kind.value, "title": state["title"]}})
+        elif job["command"] == "bookmark":
+            from .journal import Journal
+            journal = Journal(APP_DIR / "private.sqlite3", self._active_account)
+            previous = journal.get(key, state["unit"]) or {}
+            body = previous.get("body") or {}
+            tags = list(dict.fromkeys([*(body.get("tags") or []), "bookmark"]))
+            journal.save(key, state["unit"], body.get("note") or "", tags,
+                         body.get("rating"), state.get("position"), body.get("spoiler", True),
+                         previous.get("revision", 0))
+        return {"message": "Done"}
 
     def _trace(self, stage, **fields):
         self._diagnostic = dict(self._diagnostic, stage=stage, at=time.time(), **fields)
@@ -407,6 +529,13 @@ class Controller:
         if not self.cfg.data.detection_enabled:
             self._trace("paused")
             self._set_chrome_status(self.chrome.is_available(), "Detection paused")
+            return
+
+        if self.reading_state and self.cfg.data.reading_presence_enabled:
+            self._no_video()
+            self._trace("reading", title=self.reading_state["entry"]["title"], source="Extension",
+                        player="Foreground reading", match="Saved reader association")
+            self._sync_reading_presence()
             return
 
         # Prefer the browser extension: it works with a normally-launched
@@ -555,12 +684,11 @@ class Controller:
     @staticmethod
     def _override_key(url):
         """Stable key for a page: scheme + host + path (no query/fragment)."""
-        parts = urlsplit(url)
-        return f"{parts.scheme}://{parts.netloc}{parts.path}"
+        return correction_key(url)
 
     def _apply_manual_override(self, detection):
         overrides = self.cfg.data.overrides or {}
-        override = overrides.get(self._override_key(detection.url))
+        override = next((overrides[key] for key in correction_aliases(detection.url) if key in overrides), None)
         if not override:
             return
         if override.get("title"):
@@ -678,7 +806,7 @@ class Controller:
             if not self.cfg.data.idle_presence and self.cfg.data.hide_when_no_video:
                 self._clear_rpc()
             self.bridge.detection.emit({"clear": True})
-        elif self.cfg.data.idle_presence:
+        elif self.cfg.data.idle_presence and not (self.reading_state and self.cfg.data.reading_presence_enabled):
             self._send_idle_presence()
 
     def _no_anime(self):
@@ -1155,6 +1283,8 @@ class Controller:
         for key in list(self._watch_accum):
             self._flush_watch(key)
         self._account_generation += 1
+        self.reading_state = None
+        self.overlay.publish({}, self._account_generation)
         self._diagnostic = {"stage": "waiting"}
         self._watch_accum.clear()
         self._watch_progress.clear()
@@ -1793,6 +1923,24 @@ class Controller:
                          payload["start"], payload["end"], payload["buttons"], payload)
         self._last_sent = {"sig": self._signature(payload), "end": payload["end"], "at": time.time()}
 
+    def _sync_reading_presence(self):
+        reading = self.reading_state
+        if not reading or not self.cfg.data.rpc_enabled:
+            return
+        entry = reading["entry"]
+        if self.cfg.data.hide_adult_content and entry.get("is_adult"):
+            self._clear_rpc()
+            return
+        title = "Reading privately" if self.cfg.data.privacy_mode else f"Reading {entry['title']}"
+        state = "Reading" if self.cfg.data.privacy_mode else f"Chapter {reading['chapter'] or 'unknown'}"
+        cover = None if self.cfg.data.privacy_mode else entry.get("cover") or None
+        payload = {"details": title[:128], "state": state[:128], "large_image": cover, "large_text": title[:128],
+                   "buttons": None, "start": None, "end": None, "media_type": "MANGA"}
+        if self._should_send(payload):
+            self._update_rpc(payload["details"], payload["state"], cover, title[:128], None, None, None, payload)
+            self._last_sent = {"sig": self._signature(payload), "end": None, "at": time.time()}
+        self._reading_presence_active = True
+
     def now_playing(self):
         """Snapshot of the current presence for the public share page.
 
@@ -1859,7 +2007,10 @@ class Controller:
         broadcast = self.cfg.data.rpc_broadcast
         if broadcast in ("discord", "both"):
             try:
-                self._send_rpc(details, state, cover, title, start, end, buttons)
+                if payload.get("media_type") == "MANGA":
+                    self._send_rpc(details, state, cover, title, start, end, buttons, activity_type=ActivityType.PLAYING)
+                else:
+                    self._send_rpc(details, state, cover, title, start, end, buttons)
                 self._diagnostic_channels = dict(self._diagnostic_channels,
                     discord={"ok": True, "at": time.time()})
                 self._set_discord_status(True, "Connected")
@@ -1891,8 +2042,8 @@ class Controller:
         timestamps = {k: v for k, v in {"start": start, "end": end}.items() if v is not None}
         vencord_activity = {
             "application_id": self.cfg.data.discord_application_id,
-            "name": "Anime",
-            "type": 3,  # ActivityType.WATCHING
+            "name": "Reading" if payload.get("media_type") == "MANGA" else "Anime",
+            "type": 0 if payload.get("media_type") == "MANGA" else 3,
             "details": details[:128],
             "state": payload.get("state") or "",
             "timestamps": timestamps or None,
@@ -1908,7 +2059,7 @@ class Controller:
         activity = {k: v for k, v in vencord_activity.items() if v is not None}
         return self.vencord.send(activity, self._signature(payload))
 
-    def _send_rpc(self, details, state, cover, title, start, end, buttons):
+    def _send_rpc(self, details, state, cover, title, start, end, buttons, activity_type=ActivityType.WATCHING):
         """Push an activity through the official RPC pipe (owner-only unless the
         application is verified). WATCHING so the status reads "Watching ..."
         instead of the default "Playing ..."."""
@@ -1925,7 +2076,7 @@ class Controller:
         }
         kwargs = {k: v for k, v in payload.items() if v is not None}
         self.discord.update(
-            activity_type=ActivityType.WATCHING,
+            activity_type=activity_type,
             status_display_type=StatusDisplayType.DETAILS,
             **kwargs,
         )
@@ -1997,6 +2148,7 @@ class Controller:
 
     def request_stop(self):
         self.stop_event.set()
+        self.skip_service.close()
         self.artwork.close()
 
 

@@ -78,7 +78,7 @@ class QuickSearch(QDialog):
         self.setWindowTitle("Quick search");self.setObjectName("quickSearchDialog")
         self.setWindowModality(Qt.WindowModal)
         layout=QVBoxLayout(self);layout.setContentsMargins(20,20,20,20);layout.setSpacing(12)
-        self.search=QLineEdit();self.search.setPlaceholderText("Search library, history and AniList…")
+        self.search=QLineEdit();self.search.setPlaceholderText("Search titles, or > for commands…")
         self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
         layout.addWidget(self.search)
         self.results=QListWidget();self.results.setWordWrap(True);layout.addWidget(self.results,1)
@@ -99,6 +99,7 @@ class QuickSearch(QDialog):
 
     def present(self):
         w=self.owner
+        self.account_generation = w.controller._account_generation
         self.index=search_index(w._library_modern.entries,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
         light=w._applied_theme=="light"
         base,panel,ink=("#fafafa","#eeeeee","#141414") if light else ("#101010","#202020","#eeeeee")
@@ -117,6 +118,17 @@ class QuickSearch(QDialog):
     def changed(self):
         self.generation+=1;self.timer.stop();self.task.cancel_pending();self.retry.hide()
         query=self.search.text().strip()
+        if query.startswith(">"):
+            words = query[1:].casefold().split()
+            commands = [(f"page:{i}", f"Go to {name}") for i, name in enumerate(self.owner._page_names)]
+            commands.extend([("insights", "Open activity explorer and Wrapped"),
+                             ("smart", "Find your next story"),
+                             ("sidebar", "Show or hide sidebar"),
+                             ("tv", "Toggle TV / keyboard mode"),
+                             ("dashboard", "Customize dashboard")])
+            self.local = [{"title": title, "command": key, "search_source": "Command"}
+                          for key, title in commands if all(word in title.casefold() for word in words)]
+            self.render(self.local); self.status.setText("Commands · Enter to run"); return
         self.local=local_matches(self.index,query)
         self.render(self.local)
         if len(query)>=2:
@@ -125,13 +137,14 @@ class QuickSearch(QDialog):
 
     def request(self):
         query=self.search.text().strip()
-        if len(query)<2 or not self.isVisible():return
+        if len(query)<2 or query.startswith(">") or not self.isVisible():return
         self.retry.hide();self.status.setText("Searching AniList…")
         filters={"search":query,"adult":False if self.owner.cfg.data.hide_adult_content else None,"sort":["SEARCH_MATCH"]}
         self.task.submit(self.generation,lambda:catalogue(filters,1))
 
     def receive(self,generation,result):
-        if generation!=self.generation or not self.isVisible():return
+        if (generation!=self.generation or not self.isVisible()
+                or self.account_generation != self.owner.controller._account_generation):return
         if result.get("error"):
             self.status.setText("AniList unavailable. Local results are still available.");self.retry.show();return
         ids={media_id(e) for e in self.local if media_id(e)}
@@ -156,7 +169,26 @@ class QuickSearch(QDialog):
 
     def activate(self,item):
         entry=item.data(Qt.UserRole)
-        if entry:self.accept();self.owner._open_anime(entry)
+        if not entry:return
+        if self.account_generation != self.owner.controller._account_generation:
+            self.reject();return
+        self.accept()
+        command = entry.get("command")
+        if not command:
+            self.owner._open_anime(entry)
+        elif command.startswith("page:"):
+            self.owner._navigate(int(command.split(":")[1]))
+        elif command == "insights":
+            self.owner._open_insights()
+        elif command == "smart":
+            self.owner._open_smart_search()
+        elif command == "sidebar":
+            self.owner._toggle_sidebar()
+        elif command == "tv":
+            self.owner.cfg.set(tv_mode=not self.owner.cfg.data.tv_mode)
+            self.owner._apply_stylesheet()
+        elif command == "dashboard":
+            self.owner._cinema_overview.customize()
 
     def closed(self,*_):
         self.generation+=1;self.timer.stop();self.task.cancel_pending()

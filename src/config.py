@@ -47,6 +47,14 @@ class Config:
     rpc_enabled: bool = True
     rpc_broadcast: str = "discord"    # "discord" | "vencord" | "both"
     detection_enabled: bool = True
+    reading_measurement_enabled: bool = False
+    reading_presence_enabled: bool = False
+    browser_overlay_enabled: bool = False
+    browser_overlay_exclusions: list = field(default_factory=list)
+    browser_overlay_styles: dict = field(default_factory=dict)
+    aniskip_enabled: bool = False
+    automatic_skipping: bool = False
+    skip_exclusions: list = field(default_factory=list)
     hide_when_no_video: bool = True
     min_match_score: float = 60.0
     theme: str = "dark"
@@ -59,6 +67,19 @@ class Config:
     navigation_version: int = 2
     ui_layout: str = "cinema"       # V1 classic | V2 modern | V3 cinema
     sidebar_hidden: bool = False
+    sidebar_mode: str = "automatic"
+    sidebar_order: list = field(default_factory=list)
+    sidebar_hidden_pages: list = field(default_factory=list)
+    performance_profile: str = "balanced"
+    tv_mode: bool = False
+    controller_navigation: bool = False
+    dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "reading", "shortcuts"])
+    dashboard_hidden: list = field(default_factory=list)
+    spoiler_protection: bool = False
+    spoiler_synopsis: bool = True
+    spoiler_episode_titles: bool = True
+    spoiler_episode_images: bool = True
+    spoiler_episode_descriptions: bool = True
     taste_profiles: dict = field(default_factory=dict)
     companion_url: str = "https://anipresence-companion.tnahexy.workers.dev"
     companion_sessions: dict = field(default_factory=dict)

@@ -90,6 +90,42 @@ def test_controller_tick_extension_direct(tmp_path, app, monkeypatch):
     assert detection.video.has_video
 
 
+def test_overlay_controller_validates_skips_bookmarks_and_account_boundary(tmp_path, app, monkeypatch):
+    from src.anime.anilist import Media
+    from src.core.journal import Journal
+    from src.core.media import MediaKey
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(browser_overlay_enabled=True, aniskip_enabled=True)
+    media = Media(20, title_english="Example")
+    monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (media, 100))
+    interval = {"start": 1, "end": 90, "duration": 1200, "category": "op",
+                "source": "https://api.aniskip.com/v2/skip-times/20/5", "id": "one"}
+    monkeypatch.setattr(ctrl.skip_service, "get", lambda *args: [interval])
+    payload = dict(_payload(), documentID="document-one", tab="1")
+    ctrl.extension.report(payload)
+    ctrl._tick_extension([("1", payload)])
+    ctrl._publish_overlay()
+    state = ctrl.overlay.states([("1", payload)])["1"]
+    assert state["media"] == "anilist:ANIME:20" and state["skip"] == interval
+    def command(identity, name, **extra):
+        request = dict(id=identity, command=name, tab="1", session=state["session"], **extra)
+        ctrl.overlay.submit(request)
+        ctrl.overlay.drain(ctrl._account_generation, ctrl._overlay_command)
+        return ctrl.overlay.submit(request)
+    assert command("auto-disabled", "skip", automatic=True)["status"] == "error"
+    assert command("manual-skip", "skip")["playerAction"] == "seek"
+    assert command("bookmark", "bookmark")["status"] == "done"
+    record = Journal(tmp_path / "private.sqlite3", "").get(MediaKey("ANIME", 20), "5")
+    assert record["body"]["bookmark"] == 45
+    request = dict(id="stale-bookmark", command="bookmark", tab="1", session=state["session"])
+    ctrl.overlay.submit(request)
+    ctrl.switch_anilist_account("Bob")
+    assert not ctrl.overlay.states([("1", payload)])
+    ctrl.overlay.drain(ctrl._account_generation, ctrl._overlay_command)
+    assert ctrl.overlay.submit(request)["status"] == "error"
+    assert Journal(tmp_path / "private.sqlite3", "Bob").get(MediaKey("ANIME", 20), "5") is None
+
+
 def test_detection_diagnostics_clear_old_player_and_reject_account_race(tmp_path, app, monkeypatch):
     ctrl = make_controller(tmp_path)
     monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (None, 0.0))

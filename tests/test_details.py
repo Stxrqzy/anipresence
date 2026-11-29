@@ -20,7 +20,8 @@ def test_details_identity_relations_and_plain_synopsis(monkeypatch):
     monkeypatch.setattr("src.anime.details.AniListClient", Client)
     result = load_details({"anilist_id": 42, "title": "Alias"})
     assert result["description"] == "Story\nOne & two"
-    assert [e["anilist_id"] for e in result["related"]] == [43]
+    assert [e["anilist_id"] for e in result["related"]] == [43, 44]
+    assert result["related"][1]["media_type"] == "MANGA"
     assert result["related"][0]["relation"] == "Sequel"
     assert closed == [True]
 

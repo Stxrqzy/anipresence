@@ -63,7 +63,10 @@ class BrowsePanel(QWidget):
             self.sort.addItem(title, value)
         self.filters_button = QPushButton("Filters"); self.filters_button.setCheckable(True)
         reset = QPushButton("Reset"); reset.clicked.connect(self.reset)
+        self.smart_search_button = QPushButton("Find a story")
+        self.smart_search_button.clicked.connect(lambda: self.window()._open_smart_search())
         row.addWidget(self.search, 1); row.addWidget(self.sort); row.addWidget(self.filters_button); row.addWidget(reset)
+        row.addWidget(self.smart_search_button)
         layout.addLayout(row)
         self.filter_box = QWidget(); self.filters_layout = QGridLayout(self.filter_box); self.filters_layout.setContentsMargins(0, 0, 0, 0)
         self.controls = {}
@@ -164,9 +167,10 @@ class BrowsePanel(QWidget):
     def edit_taste(self):
         genres=[self.controls["genre"].itemText(i) for i in range(1,self.controls["genre"].count())]
         dialog=TasteDialog(self.window(),genres)
-        if dialog.exec():
+        if dialog.exec() and dialog.account_generation == self.window().controller._account_generation:
             save_taste(self.window(),dialog.preferences(taste_preferences(self.window())))
             self.select_discovery("personal")
+        dialog.deleteLater()
 
     def feedback(self,entry,vote):
         preferences=dict(taste_preferences(self.window()))

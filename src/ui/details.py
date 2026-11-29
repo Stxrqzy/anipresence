@@ -1,10 +1,10 @@
 """In-app details with bounded episode pages and asynchronous metadata/artwork."""
-import threading
 from PySide6.QtCore import Qt, QRectF, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath
 from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QVBoxLayout, QHBoxLayout,
                               QGridLayout, QLabel, QPushButton, QComboBox, QSizePolicy, QAbstractButton)
 from ..anime.details import load_details
+from .tasks import LatestTask
 from .poster import draw_filled_pixmap
 
 
@@ -196,7 +196,21 @@ class DetailsPage(QScrollArea):
         self.franchise = QPushButton("Franchise")
         self.franchise.clicked.connect(self.open_franchise)
         bar.addWidget(self.franchise)
+        self.people = QPushButton("People")
+        self.people.clicked.connect(self.open_people); bar.addWidget(self.people)
+        self.journal = QPushButton("Journal")
+        self.journal.clicked.connect(self.open_journal); bar.addWidget(self.journal)
         self.body.addLayout(bar)
+        extras = QHBoxLayout()
+        for widget in (self.people, self.journal):
+            bar.removeWidget(widget); extras.addWidget(widget)
+        self.music = QPushButton("Music"); self.music.clicked.connect(self.open_music)
+        self.spoiler_reveal = QPushButton("Reveal spoilers"); self.spoiler_reveal.setCheckable(True)
+        self.spoiler_reveal.toggled.connect(self.refresh_spoilers)
+        extras.addWidget(self.music); extras.addWidget(self.spoiler_reveal); extras.addStretch()
+        self.body.addLayout(extras)
+        self.evidence = QPushButton("Episode evidence & adaptation map")
+        self.evidence.clicked.connect(self.open_evidence); self.body.addWidget(self.evidence)
         self.hero = Hero()
         hero_layout = QHBoxLayout(self.hero); hero_layout.setContentsMargins(24, 28, 24, 28); hero_layout.setSpacing(28)
         self.poster = Artwork(); self.poster.setFixedSize(180, 270); hero_layout.addWidget(self.poster, 0, Qt.AlignTop)
@@ -227,6 +241,8 @@ class DetailsPage(QScrollArea):
         self.related_layout = QGridLayout(self.related_host); self.body.addWidget(self.related_host)
         self.body.addStretch()
         self.result_ready.connect(self.receive)
+        self.task = LatestTask(self)
+        self.task.completed.connect(self.receive)
         self.edit_feedback=QFrame();self.edit_feedback.setObjectName("card")
         feedback=QHBoxLayout(self.edit_feedback);feedback.setContentsMargins(12,10,12,10)
         self.edit_message=text();feedback.addWidget(self.edit_message,1)
@@ -236,10 +252,14 @@ class DetailsPage(QScrollArea):
         self._episode_undo=None
 
     def open(self, entry, remember=True):
+        if entry.get("media_type") == "MANGA":
+            self.window()._open_anime(entry)
+            return
         if remember and self.entry:
             self.history.append(dict(self.entry))
             self.history = self.history[-20:]
         self.entry = dict(entry)
+        self.spoiler_reveal.blockSignals(True); self.spoiler_reveal.setChecked(False); self.spoiler_reveal.blockSignals(False)
         self.edit_feedback.hide();self._episode_undo=None
         self.generation += 1
         generation = self.generation
@@ -247,18 +267,38 @@ class DetailsPage(QScrollArea):
         self.notice.setText("Loading anime details…"); self.retry.hide()
         self.render()
         self.verticalScrollBar().setValue(0)
-        signal = self.result_ready
         hide_adult = self.window().cfg.data.hide_adult_content
-        def run():
-            try:
-                result = load_details(entry, hide_adult)
-            except Exception:
-                result = {"error": "Could not load details. Check your connection and retry."}
-            try:
-                signal.emit(generation, result)
-            except RuntimeError:
-                pass
-        threading.Thread(target=run, daemon=True, name="anime-details").start()
+        self.task.submit(generation, lambda: load_details(dict(entry), hide_adult))
+
+    def open_people(self):
+        from .people import PeopleDialog
+        dialog = PeopleDialog(self.window(), self.entry)
+        dialog.exec(); dialog.deleteLater()
+
+    def open_music(self):
+        from ..core.media_identity import media_id
+        if not media_id(self.entry):
+            self.notice.setText("Match this title with AniList to load music metadata."); return
+        from .music import MusicDialog
+        dialog = MusicDialog(self.window(), self.entry)
+        dialog.exec(); dialog.deleteLater()
+
+    def open_evidence(self):
+        from ..core.media_identity import media_id
+        if not media_id(self.entry):
+            self.notice.setText("Match this title with AniList before adding evidence."); return
+        from .evidence import EvidenceDialog
+        dialog = EvidenceDialog(self.window(), self.entry)
+        dialog.exec(); dialog.deleteLater()
+
+    def open_journal(self):
+        from ..core.media_identity import media_id
+        if not media_id(self.entry):
+            self.notice.setText("Match this title with AniList to use its journal.")
+            return
+        from .journal import JournalDialog
+        dialog = JournalDialog(self.window(), self.entry)
+        dialog.exec(); dialog.deleteLater()
 
     def open_franchise(self):
         from .franchise import FranchiseDialog
@@ -318,6 +358,9 @@ class DetailsPage(QScrollArea):
                 item.widget().deleteLater()
 
     def render_synopsis(self):
+        if self.window().cfg.data.spoiler_protection and self.window().cfg.data.spoiler_synopsis and not self.spoiler_reveal.isChecked():
+            self.synopsis.setText("Synopsis hidden by spoiler protection.")
+            self.expand.hide(); return
         description = self.entry.get("description") or "Synopsis unavailable."
         self.synopsis.setText(description if self.expanded else description[:420] + ("…" if len(description) > 420 else ""))
         self.expand.setVisible(len(description) > 420)
@@ -326,6 +369,10 @@ class DetailsPage(QScrollArea):
     def toggle_synopsis(self):
         self.expanded = not self.expanded
         self.render_synopsis()
+
+    def refresh_spoilers(self):
+        if self.entry:
+            self.render_synopsis(); self.refresh_artwork()
 
     def render_episodes(self):
         self.clear_layout(self.episodes_layout); self.cards = []
@@ -420,12 +467,19 @@ class DetailsPage(QScrollArea):
         self.logo.url = e.get("title_logo") or ""
         has_logo = bool(self.logo.url) and not self.logo.pixmap().isNull()
         self.logo.setVisible(has_logo); self.title.setVisible(not has_logo)
+        cfg = self.window().cfg.data
+        protected = cfg.spoiler_protection and not self.spoiler_reveal.isChecked()
+        state = self.episode_state() if protected else {}
         for number, art, title, description, card in self.cards:
             request=self.window().cfg.data.ui_layout!="cinema" or (self.isVisible() and not art.visibleRegion().isEmpty())
             row = self.window()._artwork.enrich(dict(self.entry, episode=number, episode_title=""), episode=True, priority=1,request=request)
-            art.url = row.get("episode_art") or ""
-            title.setText(f"{number}. {row.get('episode_title') or 'Episode '+str(number)}")
-            desc = row.get("episode_description") or "Description unavailable."
+            hidden = protected and not (state.get("episodes", {}).get(number, {}).get("watched")
+                                         or number <= state.get("progress", 0))
+            art.url = "" if hidden and cfg.spoiler_episode_images else row.get("episode_art") or ""
+            title.setText(f"Episode {number}" if hidden and cfg.spoiler_episode_titles
+                          else f"{number}. {row.get('episode_title') or 'Episode '+str(number)}")
+            desc = ("Description hidden by spoiler protection." if hidden and cfg.spoiler_episode_descriptions
+                    else row.get("episode_description") or "Description unavailable.")
             description.setText(desc[:150] + ("…" if len(desc) > 150 else ""))
             card.setToolTip(desc)
         self.hero.update()

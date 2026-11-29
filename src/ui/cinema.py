@@ -1,5 +1,6 @@
 """V3: full-width, artwork-first pages with compact, neutral chrome."""
 import math
+import time
 from datetime import datetime
 from PySide6.QtCore import Qt, QRectF, QSize, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QLinearGradient, QPen
@@ -118,19 +119,81 @@ class Overview(Page):
         self.button = action("Discover anime", self.activate, "cinemaPrimary")
         self.button.setMaximumWidth(290)
         for widget in (self.eyebrow, self.logo, self.title, self.subtitle, self.button): body.addWidget(widget)
-        body.addStretch(); self.body.addWidget(self.hero)
+        body.addStretch()
+        self.sections = {"hero": self.hero}
+        self.customize_button = action("Customize dashboard", self.customize, "ghost")
+        self.body.addWidget(self.customize_button, 0, Qt.AlignRight)
+        watching = QWidget(); watch_body = QVBoxLayout(watching); watch_body.setContentsMargins(0, 0, 0, 0)
+        self.sections["watching"] = watching
         row = QHBoxLayout(); row.addWidget(text("Continue Watching", "cinemaHeading"), 1)
         row.addWidget(action("View all ›", lambda: self.window()._navigate(self.window()._history_tab_index), "ghost"))
-        self.body.addLayout(row)
-        self.grid = QGridLayout(); self.grid.setSpacing(14); self.body.addLayout(self.grid)
-        self.empty = text("Your next episode will be waiting here.", "cinemaMuted"); self.body.addWidget(self.empty)
-        self.body.addWidget(text("Your space", "cinemaHeading"))
-        links = QHBoxLayout()
-        for caption, index in (("Browse anime", 1), ("Watchlist", 3), ("Watch time", 4)):
-            links.addWidget(action(caption, lambda checked=False, i=index: self.window()._navigate(i)))
-        self.body.addLayout(links); self.body.addStretch()
+        watch_body.addLayout(row)
+        self.grid = QGridLayout(); self.grid.setSpacing(14); watch_body.addLayout(self.grid)
+        self.empty = text("Your next episode will be waiting here.", "cinemaMuted"); watch_body.addWidget(self.empty)
+        reading = QWidget(); reading_body = QVBoxLayout(reading); reading_body.setContentsMargins(0, 0, 0, 0)
+        self.sections["reading"] = reading
+        reading_body.addWidget(text("Continue Reading", "cinemaHeading"))
+        self.reading_links = QVBoxLayout(); reading_body.addLayout(self.reading_links)
+        self.reading_empty = text("Save a title in Reading to continue it here.", "cinemaMuted")
+        reading_body.addWidget(self.reading_empty)
+        shortcuts = QWidget(); shortcut_body = QVBoxLayout(shortcuts); shortcut_body.setContentsMargins(0, 0, 0, 0)
+        self.sections["shortcuts"] = shortcuts
+        shortcut_body.addWidget(text("Your space", "cinemaHeading"))
+        links = QGridLayout()
+        for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3), ("Reading", 7), ("Guides", 8))):
+            links.addWidget(action(caption, lambda checked=False, i=index: self.window()._navigate(i)), position//2, position%2)
+        shortcut_body.addLayout(links)
+        for section in self.sections.values():
+            self.body.addWidget(section)
+        self.body.addStretch()
         self.cards = []
         self.payload = {}
+        from .tasks import LatestTask
+        self.reading_task = LatestTask(self); self.reading_task.completed.connect(self.reading_loaded)
+        self.reading_generation = None; self.reading_at = 0
+
+    def customize(self):
+        from .dashboard import DashboardEditor
+        dialog = DashboardEditor(self.window())
+        if dialog.exec():
+            self.apply_sections()
+        dialog.deleteLater()
+
+    def apply_sections(self):
+        from .dashboard import section_order
+        cfg = self.window().cfg.data
+        for index, key in enumerate(section_order(cfg), 1):
+            section = self.sections[key]
+            self.body.removeWidget(section); self.body.insertWidget(index, section)
+            section.setVisible(key not in cfg.dashboard_hidden)
+
+    def load_reading(self):
+        w = self.window(); generation = w.controller._account_generation
+        if generation != self.reading_generation:
+            clear(self.reading_links); self.reading_empty.show()
+            self.reading_at = 0; self.reading_generation = generation
+        if time.monotonic()-self.reading_at < 30 or "reading" in w.cfg.data.dashboard_hidden:
+            return
+        self.reading_at = time.monotonic()
+        path, account, hide_adult = w.controller.reading_tracker.path, w.controller.active_anilist_account, w.cfg.data.hide_adult_content
+        def work():
+            from ..core.reading import ReadingLibrary
+            rows = [e for e in ReadingLibrary(path, account).all_entries()
+                    if e.get("list_status") in {"CURRENT", "REPEATING"} and not (hide_adult and e.get("is_adult"))]
+            rows.sort(key=lambda e: e.get("local_updated", 0), reverse=True)
+            return {"entries": rows[:4]}
+        self.reading_task.submit(generation, work)
+
+    def reading_loaded(self, generation, result):
+        if generation != self.window().controller._account_generation:
+            return
+        clear(self.reading_links)
+        entries = result.get("entries") or []
+        self.reading_empty.setVisible(not entries)
+        self.reading_empty.setText(result.get("error") or "Save a title in Reading to continue it here.")
+        for entry in entries:
+            label = f"{entry['title']} · Chapter {entry.get('chapter') or '—'}"
+            self.reading_links.addWidget(action(label, lambda checked=False, e=entry: self.window()._open_anime(e)))
 
     def activate(self):
         if self.payload:
@@ -140,6 +203,7 @@ class Overview(Page):
 
     def refresh(self, refresh_cards=True):
         w = self.window(); e = w._current_payload or {}
+        self.apply_sections(); self.load_reading()
         self.payload = e
         self.hero.url = e.get("backdrop") or e.get("banner_url") or e.get("cover_url") or e.get("cover") or ""
         self.logo.url = e.get("title_logo") or ""

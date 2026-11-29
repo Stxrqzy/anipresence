@@ -40,12 +40,18 @@ class CinemaDetails(DetailsPage):
         old=self.takeWidget()
         host=Scene()
         for widget in (self.notice,self.retry,self.poster,self.logo,self.title,self.metadata,self.synopsis,self.expand,
-                       self.watch,self.ranges,self.episode_note,self.edit_feedback,self.franchise):
+                       self.watch,self.ranges,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.evidence):
             widget.setParent(host)
         self.setWidget(host);self.hero=host
         self.body=QVBoxLayout(host);self.body.setContentsMargins(30,24,30,30);self.body.setSpacing(24)
         top=QHBoxLayout();top.addWidget(action("← Back",self.go_back,"ghost"));top.addWidget(self.notice,1);top.addWidget(self.retry);top.addWidget(self.franchise)
         self.body.addLayout(top)
+        extras = QHBoxLayout()
+        for widget in (self.people, self.journal, self.music, self.spoiler_reveal):
+            extras.addWidget(widget)
+        extras.addStretch()
+        self.body.addLayout(extras)
+        self.body.addWidget(self.evidence)
         self.body.addWidget(self.edit_feedback)
         self.split=QGridLayout();self.split.setHorizontalSpacing(36);self.body.addLayout(self.split)
         self.rail=QWidget();self.rail.setObjectName("surfaceContent");left=QVBoxLayout(self.rail);left.setContentsMargins(0,0,0,0);left.setSpacing(20)

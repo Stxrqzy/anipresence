@@ -9,6 +9,8 @@ Set-Location $repo
 $match = Select-String -Path "src\__init__.py" -Pattern '__version__\s*=\s*"([^"]+)"'
 if (-not $match) { throw "Could not find __version__ in src\__init__.py" }
 $version = $match.Matches[0].Groups[1].Value
+python scripts/sync_sites.py --check
+if ($LASTEXITCODE -ne 0) { throw "Extension site registry is out of date" }
 Write-Host ">> Building version $version"
 
 python -m PyInstaller --noconfirm AniPresence.spec

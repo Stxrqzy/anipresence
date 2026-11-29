@@ -21,9 +21,9 @@ def profile(library, preferences=None):
     return weights
 
 
-def rank_candidates(entries,library,preferences=None):
+def rank_candidates(entries,library,preferences=None,include_listed=False):
     preferences=preferences or {};weights=profile(library,preferences)
-    excluded={media_id(e) for e in library}
+    excluded=set() if include_listed else {media_id(e) for e in library}
     feedback=preferences.get("feedback") or {};ranked=[]
     for entry in entries:
         identity=media_id(entry);vote=feedback.get(str(identity),{}).get("vote")
@@ -37,6 +37,7 @@ def rank_candidates(entries,library,preferences=None):
         favorites=sorted((g for g in genres if weights[g]>0),key=lambda g:weights[g],reverse=True)[:2]
         if favorites:reasons.insert(0,"Matches your taste in "+" & ".join(favorites))
         if vote=="like":score+=4;reasons.insert(0,"You liked this recommendation")
+        elif vote=="dislike":score-=4;reasons.insert(0,"Ranked lower because of your feedback")
         if not reasons:reasons=["Popular pick to help explore your taste"]
         ranked.append(dict(entry,affinity=round(score,2),taste_reasons=reasons,
                            suggestion_reason=" · ".join(reasons[:2])))

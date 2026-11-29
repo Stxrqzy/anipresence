@@ -38,9 +38,9 @@ def story_order(nodes, edges):
     return result
 
 
-def load_franchise(root, hide_adult=True, limit=24):
+def load_franchise(root, hide_adult=True, limit=24, include_reading=False):
     root = int(root)
-    key = (root, bool(hide_adult), limit)
+    key = (root, bool(hide_adult), limit, bool(include_reading))
     with _lock:
         cached = _cache.get(key)
         if cached and time.monotonic()-cached[0] < 600:
@@ -51,7 +51,7 @@ def load_franchise(root, hide_adult=True, limit=24):
     def add(media):
         nonlocal truncated
         identity = media["id"]
-        if media.get("type") != "ANIME" or hide_adult and media.get("isAdult"):
+        if media.get("type") not in (("ANIME", "MANGA") if include_reading else ("ANIME",)) or hide_adult and media.get("isAdult"):
             return False
         if identity not in nodes and len(nodes) >= limit:
             truncated = True; return False
@@ -63,7 +63,7 @@ def load_franchise(root, hide_adult=True, limit=24):
             del pending[:4]
             if not batch:continue
             document = "query {" + "\n".join(
-                f"m{i}: Media(id:{identity},type:ANIME) {{ {FIELDS} relations {{ edges {{ relationType node {{ {FIELDS} }} }} }} }}"
+                f"m{i}: Media(id:{identity}{'' if include_reading else ',type:ANIME'}) {{ {FIELDS} relations {{ edges {{ relationType node {{ {FIELDS} }} }} }} }}"
                 for i, identity in enumerate(batch)) + "}"
             data = client._query(document, {})
             for index, identity in enumerate(batch):
@@ -72,7 +72,8 @@ def load_franchise(root, hide_adult=True, limit=24):
                 if not media or not add(media):continue
                 for edge in (media.get("relations") or {}).get("edges") or []:
                     relation, related = edge.get("relationType"), edge.get("node") or {}
-                    if relation not in RELATIONS or not related.get("id") or not add(related):continue
+                    allowed = RELATIONS | ({"SOURCE", "ADAPTATION", "CHARACTER"} if include_reading else set())
+                    if relation not in allowed or not related.get("id") or not add(related):continue
                     edges.add((identity,related["id"],relation))
                     if related["id"] not in fetched and related["id"] not in pending:pending.append(related["id"])
         if root not in nodes:raise ValueError("This anime is unavailable or hidden by your content settings.")

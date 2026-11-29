@@ -1,11 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
 
-
+# Do not let development bridge credentials enter even intermediate build output.
+extension_data = [(str(path), "extension") for path in Path("browser-extension").iterdir()
+                  if path.is_file() and path.name != "settings.json"]
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('browser-extension', 'extension'), ('assets/logo_256.png', 'assets'),
+    datas=extension_data + [('assets/logo_256.png', 'assets'),
            ('assets/wordmark.png', 'assets'), ('assets/theme-atlas.webp', 'assets'),
            ('assets/themes', 'assets/themes'),
            ('assets/chevron-dark.svg', 'assets'), ('assets/chevron-light.svg', 'assets')],

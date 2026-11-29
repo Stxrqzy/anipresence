@@ -143,7 +143,8 @@ class PosterDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         window = self.parent().window()
-        entry = window._artwork.enrich(index.data(Qt.UserRole), priority=5)
+        raw = index.data(Qt.UserRole)
+        entry = raw if raw.get("media_type") == "MANGA" else window._artwork.enrich(raw, priority=5)
         area = QRectF(option.rect).adjusted(7, 5, -7, -33)
         cover = entry.get("cover") or ""
         dpr = painter.device().devicePixelRatioF()
@@ -208,6 +209,9 @@ class PosterDelegate(QStyledItemDelegate):
         text = f"{count} eps" if count else "Episodes TBA"
         if cinema and entry.get("genres"):
             text = f"{entry['genres'][0][:9]} · {count or '—'} eps"
+        if entry.get("media_type") == "MANGA":
+            count = entry.get("chapters")
+            text = f"{count} chapters" if count else "Chapter total unknown"
         p.setPen(QColor("#f5d976") if score else QColor("#dad6e1"))
         meta = area.adjusted(8, area.height()-34, -8, -10)
         if score:

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
 from ..anime.titles import clean_slug, parse_episode, strip_trailing_season
+from .sites import ANIPM_ALLOWED, ANIPM_LABEL, anipm_host
 
 logger = logging.getLogger("anipresence.detectors")
 
@@ -459,12 +460,15 @@ class AniPmDetector(BaseDetector):
     route embeds the AniList ID, so
     those detections skip the fuzzy title search.
     """
-    name = "ani.pm"
-    hosts = [re.compile(r"(?:^|\.)ani\.pm$")]
+    name = ANIPM_LABEL
+    hosts = [re.compile(r"^" + re.escape(host) + r"$") for host in sorted(ANIPM_ALLOWED)]
+
+    def matches(self, url):
+        return bool(anipm_host(url))
 
     _EPISODE_PATH = re.compile(r"/episode-(?P<ep>\d{1,4})/?$", re.I)
     _ANI_ROUTE = re.compile(
-        r"^/ani/(?P<slug>.+)-(?P<id>\d{1,8})(?:-[A-Za-z0-9]+)?/?$"
+        r"^/ani/(?P<slug>[^/]+)-(?P<id>\d{1,8})(?:-[A-Za-z0-9]+)?/?$", re.I
     )
 
     @classmethod
@@ -505,18 +509,19 @@ class AniPmDetector(BaseDetector):
         t = (page_title or "").strip()
         if not re.match(r"^(?:Watch|Watching)\s+", t, re.I):
             return None, None
-        t = re.sub(r"\s*[·|]\s*ani\.pm\s*$", "", t, flags=re.I).strip()
+        branding = "|".join(re.escape(host) for host in ANIPM_ALLOWED)
+        t = re.sub(r"\s*[·|\-–—]\s*(?:" + branding + r"|AniPM)\s*$", "", t, flags=re.I).strip()
         t = re.sub(r"^(?:Watch|Watching)\s+", "", t, flags=re.I)
         t = re.sub(
             r"\s+(?:English|Japanese)\s+(?:Sub|Dub)(?:bed)?(?:\s*&\s*Dub)?"
-            r"(?:\s+Online)?\s+Free\s*$",
+            r"(?:\s+Online)?(?:\s+Free)?\s*$",
             "", t, flags=re.I,
         )
         episode = parse_episode(t)
         m = re.search(r"\s*\b(?:Episode|EP)\.?\s*\d{1,4}\b.*$", t, re.I)
         if m:
             t = t[:m.start()]
-        return (t.strip(" -–|·") or None), episode
+        return (t.strip(" -–—|·") or None), episode
 
     def detect(self, ctx):
         path = ctx.path.rstrip("/") or "/"
@@ -539,9 +544,11 @@ class AniPmDetector(BaseDetector):
             title = clean_slug(m.group("slug")) or None
             source = "url"
         else:
-            m = re.match(r"^/anime/(?P<slug>[^/]+)/?$", route_path)
+            m = re.match(r"^/anime/(?P<slug>[^/]+)/?$", route_path, re.I)
             if m:
                 title = self._slug_title(m.group("slug"))
+            else:
+                return None
 
         page_title, page_episode = self._from_page_title(ctx.document_title)
         if page_title:
@@ -610,210 +617,8 @@ def _generic_detect(ctx, site_name):
                      cleaned_title=title, episode=ep, source=source)
 
 
-class AniPmPkDetector(BaseDetector):
-    """anipm.pk anime and episode detector.
-
-    Supported routes:
-        /anime/<slug>-<id>[-<token>]
-        /ani/<slug>-<anilistId>-<token>
-
-    Episode selection:
-        /episode-<n>
-        ?ep=<opaque_token>
-    """
-
-    name = "anipm.pk"
-    hosts = [re.compile(r"(?:^|\.)anipm\.pk$", re.I)]
-
-    _EPISODE_PATH = re.compile(
-        r"/episode-(?P<ep>\d{1,4})/?$", re.I
-    )
-
-    _ANI_ROUTE = re.compile(
-        r"^/ani/(?P<slug>[^/]+)-(?P<id>\d{1,8})"
-        r"(?:-[A-Za-z0-9]+)?/?$",
-        re.I,
-    )
-
-    @classmethod
-    def _episode_from_path(cls, path):
-        m = cls._EPISODE_PATH.search(path.rstrip("/"))
-        return int(m.group("ep")) if m else None
-
-    @staticmethod
-    def _has_episode_query(ctx):
-        params = parse_qs(ctx.query)
-        return bool(params.get("ep") and params["ep"][0])
-
-    def is_navigation(self, ctx):
-        return (
-            self._episode_from_path(ctx.path) is None
-            and not self._has_episode_query(ctx)
-        )
-
-    @staticmethod
-    def _slug_title(slug):
-        """Remove internal IDs and share tokens from title slugs."""
-
-        slug = re.sub(
-            r"-\d{1,8}-[A-Za-z0-9]{4,}$", "", slug
-        )
-        slug = re.sub(r"-\d{1,8}$", "", slug)
-
-        return clean_slug(slug) or None
-
-    @staticmethod
-    def _from_page_title(page_title):
-        """Extract the anime title and episode from the document title."""
-
-        t = (page_title or "").strip()
-
-        if not re.match(r"^(?:Watch|Watching)\s+", t, re.I):
-            return None, None
-
-        # Remove website branding.
-        t = re.sub(
-            r"\s*[·|\-–—]\s*(?:anipm\.pk|ani\.pm|AniPM)\s*$",
-            "",
-            t,
-            flags=re.I,
-        ).strip()
-
-        # Remove Watch/Watching prefix.
-        t = re.sub(
-            r"^(?:Watch|Watching)\s+",
-            "",
-            t,
-            flags=re.I,
-        )
-
-        # Remove streaming and language suffixes.
-        t = re.sub(
-            r"\s+(?:English|Japanese)\s+"
-            r"(?:Sub|Dub)(?:bed)?"
-            r"(?:\s*&\s*Dub)?"
-            r"(?:\s+Online)?"
-            r"(?:\s+Free)?\s*$",
-            "",
-            t,
-            flags=re.I,
-        )
-
-        episode = parse_episode(t)
-
-        m = re.search(
-            r"\s*\b(?:Episode|EP)\.?\s*\d{1,4}\b.*$",
-            t,
-            re.I,
-        )
-
-        if m:
-            t = t[:m.start()]
-
-        return t.strip(" -–—|·") or None, episode
-
-    def detect(self, ctx):
-        path = ctx.path.rstrip("/") or "/"
-
-        path_episode = self._episode_from_path(path)
-        has_episode_query = self._has_episode_query(ctx)
-
-        # Ignore title pages and trailers.
-        if path_episode is None and not has_episode_query:
-            return None
-
-        route_path = re.sub(
-            r"/episode-\d{1,4}/?$",
-            "",
-            path,
-            flags=re.I,
-        ) or "/"
-
-        anilist_id = None
-        title = None
-        source = "slug"
-
-        # Newer route containing an AniList ID.
-        m = self._ANI_ROUTE.match(route_path)
-
-        if m:
-            anilist_id = int(m.group("id"))
-            title = clean_slug(m.group("slug")) or None
-            source = "url"
-
-        else:
-            # Legacy anime route.
-            m = re.match(
-                r"^/anime/(?P<slug>[^/]+)/?$",
-                route_path,
-                re.I,
-            )
-
-            if m:
-                title = self._slug_title(m.group("slug"))
-
-        # Prefer the human-readable document title.
-        page_title, page_episode = self._from_page_title(
-            ctx.document_title
-        )
-
-        if page_title:
-            title = page_title
-            source = "page"
-
-        # Validate live DOM episode metadata.
-        dom_episode = ctx.episode
-
-        if (
-            isinstance(dom_episode, bool)
-            or not isinstance(dom_episode, (int, str))
-            or not re.fullmatch(r"[0-9]{1,4}", str(dom_episode))
-            or int(dom_episode) <= 0
-        ):
-            dom_episode = None
-        else:
-            dom_episode = int(dom_episode)
-
-        # Priority: URL path > live DOM > document title.
-        # Never interpret the opaque ?ep= token as an episode number.
-        episode = (
-            path_episode
-            if path_episode is not None
-            else (dom_episode or page_episode)
-        )
-
-        episode_title = ""
-
-        if (
-            dom_episode is not None
-            and dom_episode == episode
-            and isinstance(ctx.episode_title, str)
-        ):
-            episode_title = " ".join(
-                ctx.episode_title.split()
-            )[:128]
-
-            # Ignore generic episode labels.
-            if re.fullmatch(
-                r"(?:Episode|EP)\.?\s*\d+",
-                episode_title,
-                re.I,
-            ):
-                episode_title = ""
-
-        if not title and anilist_id is None:
-            return None
-
-        return Detection(
-            self.name,
-            ctx.url,
-            raw_title=ctx.document_title,
-            cleaned_title=title,
-            episode=episode,
-            source=source,
-            anilist_id=anilist_id,
-            episode_title=episode_title,
-        )
+class AniPmPkDetector(AniPmDetector):
+    """Compatibility name for the former standalone adapter."""
 
 
 class GenericKnownSiteDetector(BaseDetector):
