@@ -13,9 +13,30 @@ from the page title.
 
 ## Features
 
+### Version 3.5 · The Intelligent Experience
+
+Smart Queue and session budgets, Smart Collections, backlog decisions, a five-view
+bulk library editor, account Home layouts, Notification Center and scoped Command
+Palette extend the existing watching/reading workflow. A floating mini companion,
+account Spoiler Shield, independent scene bookmarks, cinematic Rewind and
+credential-free backup/restore complete the workspace.
+
+The redesigned sidebar has centered compact icons, grouped expanded labels and
+bottom-pinned Settings/Activity log controls. The account flyout shows avatars,
+connection states and account actions. Guide Studio has been removed in 3.5;
+previous guide records remain preserved as archived data.
+
+Windows credentials use current-user DPAPI. Automatic anime progress and explicit
+bulk edits use durable account-bound synchronization with conflict review.
+
+See the [3.5 user guide](docs/INTELLIGENT_EXPERIENCE_USER_GUIDE.md),
+[changelog](CHANGELOG.md) and [acceptance ledger](docs/INTELLIGENT_EXPERIENCE.md)
+for shortcuts, migrations, measurements, known boundaries and packaging status.
+Publication remains manual.
+
 ### Version 3.4 · Reading, guides & experience expansion
 
-Version 3.4 adds reading tracking, local Guide Studio, private journals,
+Version 3.4 introduced reading tracking, local Guide Studio (removed in 3.5), private journals,
 credits/music, authenticated browser overlays, combined insights, explainable
 search and experience customization. GitHub publication is a separate manual step.
 Read the [user guide](docs/EXPANSION_USER_GUIDE.md) and
@@ -409,7 +430,7 @@ with episode progress and scores, and reorganized Settings cards.
   while something plays, and the tooltip shows title · episode · elapsed.
 - **Global hotkeys** — `Ctrl+Alt+A` toggles the window, `Ctrl+Alt+P` pauses/
   resumes detection, `Ctrl+Alt+X` clears the presence, `Ctrl+Alt+N` opens the
-  next episode. All four are **reassignable** from the Settings tab (click a
+  next episode, and `Ctrl+Alt+M` captures a scene bookmark. All five are **reassignable** from the Settings tab (click a
   shortcut, press the new combination; Esc cancels; Reset restores the defaults).
 - **Settings tab** — a dedicated page for global-hotkey assignment, the Discord
   application ID, broadcast method, browser selection and poll interval, plus

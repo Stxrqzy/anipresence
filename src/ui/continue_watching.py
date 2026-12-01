@@ -43,6 +43,8 @@ class ContinueCard(QAbstractButton):
     def paintEvent(self, event):
         window = self.window()
         self.entry = window._artwork.enrich(self.entry, episode=True, priority=2)
+        from .spoilers import present
+        self.entry = present(window, self.entry)
         light = window._applied_theme == "light"
         accent = QColor(window.cfg.data.accent)
         ink = QColor("#241b37" if light else "#f5f5f5")

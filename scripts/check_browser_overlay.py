@@ -29,6 +29,7 @@ from src.browser.extension import ExtensionBridge
 from src.core.overlay import OverlayProtocol
 from src.core.reading import ReadingLibrary
 from src.core.reading_tracker import ReadingTracker
+from src.core.player_commands import PlayerCommands
 
 
 def main():
@@ -82,6 +83,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{page.server_address[1]}/fixture"
     protocol = OverlayProtocol(); commands = []
+    desktop = PlayerCommands()
+    binding = (1, 20, 1)
     bridge = ExtensionBridge(0, secrets.token_hex(32))
     interval = {"start": 1, "end": 10, "duration": 120, "category": "op", "id": "fixture", "source": url}
 
@@ -101,9 +104,18 @@ def main():
         return {"message": "Fixture acknowledged"}
 
     def command(request):
+        if request.get("command") == "desktopConfirm":
+            return desktop.confirm(request["id"], binding, desktop_targets())
+        if request.get("command") == "desktopResult":
+            return desktop.finish(request["id"], request.get("status"), request.get("error", ""))
         protocol.submit(request); protocol.drain(1, perform)
         return protocol.submit(request)
 
+    def desktop_targets():
+        return [{"tab": str(tab), "url": payload["url"], "document": payload["documentID"],
+                 "playerDocument": payload["playerDocument"], "playerURL": payload["playerURL"]}
+                for tab, payload in bridge.live_tabs() if payload.get("url") == url and payload.get("playerDocument")]
+    bridge.desktop_actions_provider = lambda: desktop.pending(binding, desktop_targets())
     bridge.overlay_provider = states; bridge.command_provider = command; bridge.start()
     process = None; sockets = []; counter = 0; extension_id = None
 
@@ -214,6 +226,15 @@ def main():
                      "fixture seek before interval command")
                 click(ws, "Skip interval")
                 wait(lambda: evaluate(player_ws, "document.querySelector('video').currentTime>=10"), "validated interval seek")
+                target = wait(lambda: next(iter(desktop_targets()), None), "desktop player capability")
+                identity = desktop.submit(binding, target, "seekTo", 35, 120)
+                wait(lambda: desktop.result(identity)["status"] in {"done", "error"}, "desktop timestamp acknowledgement")
+                assert desktop.result(identity)["status"] == "done", desktop.result(identity)
+                assert evaluate(player_ws, "Math.abs(document.querySelector('video').currentTime-35)<2")
+                identity = desktop.submit(binding, target, "togglePause")
+                wait(lambda: desktop.result(identity)["status"] in {"done", "error"}, "desktop play acknowledgement")
+                assert desktop.result(identity)["status"] == "done", desktop.result(identity)
+                assert not evaluate(player_ws, "document.querySelector('video').paused")
                 evaluate(ws, "document.documentElement.requestFullscreen().then(()=>true)")
                 wait(lambda: evaluate(ws, "!!document.fullscreenElement"), "document fullscreen")
                 click(ws, "Bookmark")
@@ -222,7 +243,7 @@ def main():
                 (args.output / "overlay-fullscreen.png").write_bytes(base64.b64decode(screenshot))
                 print(json.dumps({"browser": Path(args.browser).name, "commands": commands,
                                   "iframe_playback": True, "validated_seek": True, "document_fullscreen": True,
-                                  "foreground_reading": True}))
+                                   "foreground_reading": True, "desktop_timestamp_restore": True, "desktop_playback": True}))
             except Exception:
                 print(json.dumps({"commands": commands, "video_reports": [p.get("video") for _, p in bridge.live_tabs()]}))
                 if "port" in locals():

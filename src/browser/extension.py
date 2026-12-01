@@ -245,6 +245,9 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             self.bridge.report(body)
             provider = self.bridge.overlay_provider
             response = {"overlays": provider(self.bridge.live_tabs()) if callable(provider) else {}}
+            actions = getattr(self.bridge, "desktop_actions_provider", None)
+            if callable(actions):
+                response["desktopActions"] = actions()
         encoded = json.dumps(response).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -382,7 +385,7 @@ class ExtensionBridge:
                 'running': self.running, 'port': self.bound_port,
                 'connected': bool(self._last_report and now - self._last_report <= 90),
                 'last_report': self._last_report, 'version': self._extension_version,
-                'expected': '1.8.0', 'readers': readers,
+                'expected': '1.9.0', 'readers': readers,
                 'rejected': self._notified_reject > self._last_report,
             }
 

@@ -21,6 +21,7 @@ class UiBridge(QObject):
     account_avatar = Signal(str, str)     # (username, avatar URL) — "" URL when none
     library_loaded = Signal(dict)         # {"username", "sections", "message"}
     library_changed = Signal(dict)        # account, media_id, status, loading, result/error
+    library_batch = Signal(dict)          # account-bound durable bulk progress/results
     anilist_synced = Signal(dict)         # {"account", "titles", "message"} two-way sync result
     anilist_sync_status = Signal(dict)    # account, last_success, pending, error, activity
     anilist_login = Signal(dict)          # verified OAuth result (never logged)
@@ -37,7 +38,8 @@ class QtLogHandler(logging.Handler):
     def __init__(self, bridge, level=logging.INFO):
         super().__init__(level)
         self.bridge = bridge
-        fmt = logging.Formatter("%(levelname).1s %(name)s: %(message)s")
+        from ..logger import SafeFormatter
+        fmt = SafeFormatter("%(levelname).1s %(name)s: %(message)s")
         self.setFormatter(fmt)
 
     def emit(self, record):

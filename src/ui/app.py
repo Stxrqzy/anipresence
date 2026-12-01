@@ -983,6 +983,8 @@ class MainWindow(QMainWindow):
         self._populate_anilist_accounts()
         self._load_toggles_from_config()
         self._build_tray()
+        from .notification_service import NotificationService
+        self._notifications = NotificationService(self)
         self.show_placeholder()
         self._apply_stylesheet()
         self._install_resize_filter()
@@ -1137,17 +1139,25 @@ class MainWindow(QMainWindow):
 
     def _update_header_for_width(self):
         """Tuck header elements away on narrow windows so nothing gets clipped."""
+        narrow = self._sidebar_target_width() == 80
+        for label in getattr(self, "_navigation_groups", []):
+            label.setVisible(not narrow and self.height() >= 850)
         w = self.width()
         if hasattr(self,"quick_search_button"):
             self.quick_search_button.setText("Search" if w<760 else "Search · Ctrl+K")
             self.quick_search_button.setToolTip("Search library, history and AniList · Ctrl+K")
         if hasattr(self, "_sidebar"):
-            narrow = self._sidebar_target_width() == 68
             animation=getattr(self,"_sidebar_animation",None)
             if not animation or animation.state()!=QAbstractAnimation.Running:
-                self._sidebar.setFixedWidth(68 if narrow else 220)
+                self._sidebar.setFixedWidth(self._sidebar_target_width())
             for button, name in zip(self._nav_buttons, self._page_names):
-                button.setText("" if narrow else name)
+                button.compact = narrow
+                button.setText(name)
+                button.setFixedHeight(32 if self.height()<650 else 38 if self.height()<800 else 46)
+                button.update()
+            self._sidebar_account.compact = narrow
+            self._sidebar_account.setFixedHeight(52 if self.height()<800 else 64)
+            self._sidebar_layout.setSpacing(6 if self.height()<800 else 8)
             self._reflow_controls()
             self._update_layout_spacing()
         if w < 820 and not self._header_hid_chips:
@@ -1161,11 +1171,9 @@ class MainWindow(QMainWindow):
         self._sidebar_account.setVisible(self.cfg.data.ui_layout != "classic")
         if hasattr(self,"_cinema_nav_buttons"):
             self._sync_navigation(self.tabbar.currentIndex())
-        if w < 900:
-            self._sidebar_account.setText("")
-        else:
-            active = self.controller.active_anilist_account
-            self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
+        active = self.controller.active_anilist_account
+        self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
+        self._sidebar_account.setAccessibleName(f"{active or 'Default profile'} · Switch accounts")
 
     def _install_resize_filter(self):
         """Enable native edge-resize for the borderless window (Windows only)."""
@@ -1179,18 +1187,21 @@ class MainWindow(QMainWindow):
     _HOTKEY_PAUSE_ID = 0xAF02    # toggle detection
     _HOTKEY_CLEAR_ID = 0xAF03    # clear presence
     _HOTKEY_NEXT_ID = 0xAF04     # next episode
+    _HOTKEY_BOOKMARK_ID = 0xAF05
     # hotkey_id -> config field holding its spec string.
     _HOTKEY_CONFIG = {
         _HOTKEY_ID: "hotkey_toggle",
         _HOTKEY_PAUSE_ID: "hotkey_pause",
         _HOTKEY_CLEAR_ID: "hotkey_clear",
         _HOTKEY_NEXT_ID: "hotkey_next",
+        _HOTKEY_BOOKMARK_ID: "hotkey_bookmark",
     }
     _HOTKEY_LABELS = {
         _HOTKEY_ID: "Show / hide window",
         _HOTKEY_PAUSE_ID: "Pause / resume detection",
         _HOTKEY_CLEAR_ID: "Clear presence",
         _HOTKEY_NEXT_ID: "Next episode",
+        _HOTKEY_BOOKMARK_ID: "Bookmark current scene",
     }
 
     def _register_hotkey(self):
@@ -1246,6 +1257,8 @@ class MainWindow(QMainWindow):
             self._notify("AniPresence", "Presence cleared.")
         elif hotkey_id == self._HOTKEY_NEXT_ID and self._current_payload:
             self._next_episode()
+        elif hotkey_id == self._HOTKEY_BOOKMARK_ID:
+            self._bookmark_current()
 
     def _toggle_detection(self):
         """Flip the auto-detection toggle (used by the pause hotkey)."""
@@ -1348,7 +1361,8 @@ class MainWindow(QMainWindow):
             header.addWidget(btn)
 
         from ..logo import OrbitWordmark
-        self._brand = OrbitWordmark(compact_icon=True)
+        from .sidebar import SidebarBrand
+        self._brand = SidebarBrand(self)
         self._brand.setToolTip(f"AniPresence {__version__} · About")
         self._brand.setCursor(Qt.PointingHandCursor)
         self._brand.mousePressEvent = lambda _event: self._on_about()
@@ -1362,6 +1376,11 @@ class MainWindow(QMainWindow):
         self.quick_search_button.setObjectName("ghost")
         self.quick_search_button.clicked.connect(self._open_quick_search)
         header.addWidget(self.quick_search_button)
+        self.notifications_button = QPushButton("Inbox")
+        self.notifications_button.setObjectName("ghost")
+        self.notifications_button.setAccessibleName("Open Notifications")
+        self.notifications_button.clicked.connect(self._open_notifications)
+        header.addWidget(self.notifications_button)
 
         self.chrome_chip = QLabel(
             f"{BROWSER_NAMES.get(self.cfg.data.browser, 'Chrome')} · …"
@@ -1541,9 +1560,6 @@ class MainWindow(QMainWindow):
         from .reading import ReadingPage
         self._reading = ReadingPage()
         self.stack.addWidget(self._reading)
-        from .guides import GuideStudio
-        self._guides = GuideStudio()
-        self.stack.addWidget(self._guides)
 
         self.tabbar.addTab("Main")
         self.tabbar.addTab("Browse")
@@ -1560,8 +1576,6 @@ class MainWindow(QMainWindow):
         self._settings_tab_index = self.tabbar.count() - 2
         self.tabbar.addTab("Reading")
         self._reading_tab_index = self.tabbar.count() - 1
-        self.tabbar.addTab("Guides")
-        self._guides_tab_index = self.tabbar.count() - 1
         self.tabbar.currentChanged.connect(self._on_tab_changed)
         self.tabbar.tabBarClicked.connect(lambda index: self._on_tab_changed(index) if self.stack.currentWidget() is self._details else None)
         self._build_navigation_shell(outer)
@@ -1907,6 +1921,7 @@ class MainWindow(QMainWindow):
         self._apply_ui_layout()
 
     def _build_navigation_shell(self, outer):
+        from .sidebar import SidebarButton
         body = QHBoxLayout()
         self._body_layout = body
         body.setContentsMargins(0, 0, 0, 0)
@@ -1915,20 +1930,18 @@ class MainWindow(QMainWindow):
         self._sidebar.setObjectName("sidebar")
         nav = QVBoxLayout(self._sidebar)
         self._sidebar_layout = nav
-        nav.setContentsMargins(10, 14, 10, 14)
-        nav.setSpacing(12)
+        nav.setContentsMargins(10, 12, 10, 12)
+        nav.setSpacing(8)
         self._nav_buttons = []
-        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log", "Reading", "Guides"]
+        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log", "Reading"]
         self._page_descriptions = [
             "Your anime, in the moment.", "Discover your next favourite.", "Pick up where you left off.",
             "Your AniList collection, all in one place.", "A little perspective on your watch time.",
-            "Make AniPresence feel like you.", "Connection and detection updates.", "Your next chapter, all in one place.",
-            "Build a watch-and-read route."]
+            "Make AniPresence feel like you.", "Connection and detection updates.", "Your next chapter, all in one place."]
         for index, name in enumerate(self._page_names):
             if index == self._settings_tab_index:
                 nav.addStretch(1)
-            button = QPushButton(name)
-            button.setObjectName("navButton")
+            button = SidebarButton(name, self)
             button.setCheckable(True)
             button.setAutoExclusive(True)
             button.setIconSize(QSize(18, 18))
@@ -1937,8 +1950,7 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked=False, i=index: self._navigate(i))
             nav.addWidget(button)
             self._nav_buttons.append(button)
-        self._sidebar_account = QPushButton("Default profile\nAniList · Add an account")
-        self._sidebar_account.setObjectName("profileButton")
+        self._sidebar_account = SidebarButton("Default profile\nAniList · Accounts", self, profile=True)
         self._sidebar_account.setIconSize(QSize(34, 34))
         self._sidebar_account.clicked.connect(self._show_account_menu)
         nav.addSpacing(14)
@@ -1963,7 +1975,7 @@ class MainWindow(QMainWindow):
         self._cinema_nav.setObjectName("surfaceContent")
         bar = QHBoxLayout(self._cinema_nav); bar.setContentsMargins(8, 0, 8, 8); bar.setSpacing(4)
         self._cinema_nav_buttons = []
-        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity", "Reading", "Guides")):
+        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity", "Reading")):
             button = QPushButton(name); button.setObjectName("cinemaNav"); button.setCheckable(True)
             button.setToolTip(self._page_names[i])
             button.clicked.connect(lambda checked=False,index=i:self._navigate(index))
@@ -1982,7 +1994,8 @@ class MainWindow(QMainWindow):
         from .modern import navigation_icon
         for i, button in enumerate(self._nav_buttons):
             button.setChecked(i == index)
-            color = "#ffffff" if i == index else ("#657086" if self._applied_theme == "light" else "#a4aec3")
+            color = ("#504263" if self._applied_theme == "light" else "#ffffff") if i == index else (
+                "#706581" if self._applied_theme == "light" else "#b9b0cf")
             button.setIcon(navigation_icon(i, color))
         self._page_title.setText(self._page_names[index])
         self._page_description.setText(self._page_descriptions[index])
@@ -1996,7 +2009,7 @@ class MainWindow(QMainWindow):
                 button.setChecked(i == index)
                 button.setIcon(navigation_icon(i, "#aaaaaa"))
                 button.setText("" if self.width()<900 else
-                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity","Reading","Guides")[i])
+                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity","Reading")[i])
 
     def _navigate(self, index):
         if self.tabbar.currentIndex() == index:
@@ -2037,28 +2050,29 @@ class MainWindow(QMainWindow):
     def _sidebar_target_width(self):
         compact = (self.cfg.data.sidebar_mode == "compact" or self.width() < 700
                    or (self.width() < 900 and self.cfg.data.sidebar_mode != "expanded"))
-        return 68 if compact else 220
+        return 80 if compact else 252
 
     def _open_quick_search(self):
         from .quick_search import QuickSearch
         if not hasattr(self,"_quick_search"):self._quick_search=QuickSearch(self)
         self._quick_search.present()
 
+    def _open_notifications(self):
+        from .notifications import NotificationDialog
+        dialog = NotificationDialog(self)
+        dialog.exec(); dialog.deleteLater()
+        self._notifications.last_poll = 0
+        self._notifications.refresh()
+
     def _show_account_menu(self):
-        menu = QMenu(self)
+        from .sidebar import AccountPopup
+        if getattr(self, "_account_menu", None):
+            self._account_menu.close()
+        menu = AccountPopup(self)
         self._account_menu = menu
-        active = self.controller.active_anilist_account
-        for account in ["", *self.controller.anilist_accounts]:
-            connected = bool(self.cfg.data.anilist_sessions.get(account.casefold())) or bool(
-                account and self.cfg.data.anilist_access_token and self.cfg.data.anilist_sync_account.casefold() == account.casefold())
-            action = menu.addAction((account or "Default profile") + (" · Connected" if connected else " · Public" if account else ""))
-            action.setCheckable(True); action.setChecked(account == active)
-            action.triggered.connect(lambda checked=False, name=account: self._switch_account_menu(name))
-        menu.addSeparator()
-        menu.addAction("Add / connect account…", self._connect_account_menu)
-        menu.addAction("Account settings", self._show_account_settings)
-        anchor = self._sidebar_account
-        menu.popup(anchor.mapToGlobal(QPoint(0, anchor.height())))
+        menu.destroyed.connect(lambda: setattr(self, "_account_menu", None)
+                               if getattr(self, "_account_menu", None) is menu else None)
+        menu.present(self._sidebar_account if self._sidebar_account.isVisible() else self.account_avatar)
 
     def _switch_account_menu(self, name):
         index = self.anilist_combo.findData(name)
@@ -2217,7 +2231,7 @@ class MainWindow(QMainWindow):
         self._header_layout.setContentsMargins(inset if modern else 16, 8, inset if modern else 16, 0 if modern else 2)
         if modern:
             self._page_heading.setFixedHeight(112)
-            self._brand.setFixedHeight(112 - self._sidebar_layout.contentsMargins().top())
+            self._brand.setFixedHeight(52 if self.height()<800 else 80)
         self.theme_combo.setFixedWidth(120 if modern else 88)
         self.accent_combo.setFixedWidth(180 if modern else 150)
         if modern and hasattr(self,"_modern_actions"):
@@ -2297,6 +2311,9 @@ class MainWindow(QMainWindow):
     def _repaint_artwork(self):
         if self._quitting:
             return
+        menu = getattr(self, "_account_menu", None)
+        if menu is not None and menu.isVisible():
+            menu.update_rows()
         if self.cfg.data.ui_layout == "cinema":
             from .details import Artwork
             if self._cinema_overview.isVisible(): self._cinema_overview.refresh(refresh_cards=False)
@@ -2515,6 +2532,8 @@ class MainWindow(QMainWindow):
 
     def _set_airing_preferences(self, enabled, minutes):
         self._airing_reminders.configure(enabled, minutes)
+        if hasattr(self, "_notifications"):
+            self._notifications.configure_airing(enabled)
         self._airing_tick()
 
     def _refresh_airing(self):
@@ -2531,6 +2550,8 @@ class MainWindow(QMainWindow):
         if self._airing_panel.isVisible():
             self._render_airing()
         self._maybe_notify_airing()
+        if self._cinema_overview.isVisible():
+            self._cinema_overview.refresh()
         if time.time() - self._airing_refresh_at >= 15 * 60:
             self._refresh_airing()
 
@@ -2807,8 +2828,7 @@ class MainWindow(QMainWindow):
         hk.addWidget(hint)
 
         self._hotkey_buttons = {}
-        for hotkey_id in (self._HOTKEY_ID, self._HOTKEY_PAUSE_ID,
-                          self._HOTKEY_CLEAR_ID, self._HOTKEY_NEXT_ID):
+        for hotkey_id in self._HOTKEY_CONFIG:
             row = QHBoxLayout()
             row.setSpacing(8)
             label = QLabel(self._HOTKEY_LABELS[hotkey_id])
@@ -3073,6 +3093,10 @@ class MainWindow(QMainWindow):
         self.anilist_retry_btn.clicked.connect(self.controller.retry_anilist_sync)
         login_row.addWidget(self.anilist_retry_btn)
         mm.addLayout(login_row)
+        from .sync_queue import open_sync_queue
+        pending_button = QPushButton("Review pending episode updates…")
+        pending_button.clicked.connect(lambda: open_sync_queue(self))
+        mm.addWidget(pending_button)
         self.anilist_client_edit = QLineEdit(self.cfg.data.anilist_client_id)
         self.anilist_client_edit.setPlaceholderText("AniList OAuth client ID (one-time setup)")
         self.anilist_client_edit.editingFinished.connect(
@@ -3331,6 +3355,7 @@ class MainWindow(QMainWindow):
             self._HOTKEY_PAUSE_ID: "Ctrl+Alt+P",
             self._HOTKEY_CLEAR_ID: "Ctrl+Alt+X",
             self._HOTKEY_NEXT_ID: "Ctrl+Alt+N",
+            self._HOTKEY_BOOKMARK_ID: "Ctrl+Alt+M",
         }
         for hotkey_id, spec in defaults.items():
             field = self._HOTKEY_CONFIG[hotkey_id]
@@ -3412,6 +3437,8 @@ class MainWindow(QMainWindow):
         self.anilist_login_btn.setText("Connect AniList")
         if result.get('message'):
             self.anilist_login_status.setText(result['message'])
+            self._notifications.add("account", str(int(time.time()//3600)), "AniList connection needs attention",
+                                    result["message"], "account")
             return
         token, account = result['token'], result['account']
         sessions = dict(self.cfg.data.anilist_sessions)
@@ -3680,6 +3707,58 @@ class MainWindow(QMainWindow):
         dialog = SmartSearchDialog(self, kind)
         dialog.exec(); dialog.deleteLater()
 
+    def _open_organization(self, page="Queue", entry=None, collection_id=None):
+        from .organization import OrganizationDialog
+        dialog = OrganizationDialog(self, page, entry)
+        dialog.requested_collection = collection_id
+        dialog.exec(); dialog.deleteLater()
+
+    def _open_library_editor(self):
+        from .library_editor import LibraryEditorDialog
+        dialog = LibraryEditorDialog(self)
+        dialog.exec(); dialog.deleteLater()
+
+    def _open_bookmarks(self, entry=None, identity=None):
+        from .bookmarks import BookmarkDialog
+        dialog = BookmarkDialog(self, entry, identity)
+        dialog.exec(); dialog.deleteLater()
+
+    def _bookmark_current(self):
+        from .tasks import LatestTask
+        if not hasattr(self, "_bookmark_writer"):
+            self._bookmark_writer = LatestTask(self)
+            def saved(generation, result):
+                if generation == self.controller._account_generation:
+                    self._notify("Scene bookmark", result.get("error") or "Saved privately. Progress is unchanged.")
+                    if hasattr(self, "_mini_companion"):
+                        self._mini_companion.notice.setText(result.get("error") or "Scene saved privately.")
+            self._bookmark_writer.completed.connect(saved)
+        if self._bookmark_writer.running:
+            return
+        snapshot = self.controller.bookmark_snapshot()
+        if not snapshot:
+            self._notify("Scene bookmark", "No supported active watching or reading session.")
+            return
+        from ..core.bookmarks import Bookmarks
+        from ..core.private_store import PrivateStore
+        path = self.controller.reading_tracker.path
+        self._bookmark_writer.submit(snapshot["generation"], lambda: Bookmarks(
+            PrivateStore(path, snapshot["account"])).save(snapshot["body"]))
+
+    def _open_mini_companion(self):
+        from .mini_companion import MiniCompanion
+        if not hasattr(self, "_mini_companion"):
+            self._mini_companion = MiniCompanion(self)
+        self._mini_companion.show(); self._mini_companion.raise_()
+
+    def _open_backup(self):
+        from .backup import BackupDialog
+        dialog = BackupDialog(self); dialog.exec(); dialog.deleteLater()
+
+    def _open_rewind(self, snapshot=None):
+        from .rewind import RewindDialog
+        dialog = RewindDialog(self, snapshot); dialog.exec(); dialog.deleteLater()
+
     def _watch_anime(self, entry):
         from ..core.streaming import anime_url
         if entry:
@@ -3865,20 +3944,10 @@ class MainWindow(QMainWindow):
         self._filter_list_items(self._calendar_list, query)
 
     def _maybe_notify_airing(self, sections=None):
-        """Opt-in, account-scoped delivery with restart-safe episode deduplication."""
-        if not self._tray or not self._tray.isVisible() or not QSystemTrayIcon.supportsMessages():
-            return
+        """The inbox consumes the existing schedule even without a system tray."""
         self._sync_airing_account()
-        due = self._airing_reminders.due()
-        if not due:
-            return
-        from ..core.airing import countdown
-        names = [f'{e.get("title") or "Unknown"} · Ep {e["next_airing_episode"]} · '
-                 f'{countdown(e["next_airing_at"])}' for e in due[:3]]
-        if len(due) > 3:
-            names.append(f"+{len(due) - 3} more · Open Library → Next airing")
-        self._notify("Episode reminder", "\n".join(names))
-        self._airing_reminders.acknowledge(due)
+        if hasattr(self, "_notifications"):
+            self._notifications.refresh()
 
     def _on_calendar_loaded(self, payload):
         """Fill the Calendar sub-tab from a background seasonal fetch."""
@@ -4132,9 +4201,6 @@ class MainWindow(QMainWindow):
         if index == self._reading_tab_index:
             self.stack.setCurrentWidget(self._reading)
             self._reading.refresh()
-        if index == self._guides_tab_index:
-            self.stack.setCurrentWidget(self._guides)
-            self._guides.refresh()
         if self.cfg.data.ui_layout == "cinema":
             pages = {0:self._cinema_overview, self._history_tab_index:self._cinema_history,
                      self._stats_tab_index:self._cinema_stats}
@@ -4602,14 +4668,14 @@ class MainWindow(QMainWindow):
 
     def _populate_anilist_accounts(self):
         """Fill the account dropdown; index 0 is the shared Default profile."""
+        menu = getattr(self, "_account_menu", None)
+        if menu is not None:
+            menu.close()
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
         if hasattr(self, "_reading") and self._reading.account != active:
             self._reading.invalidate()
             self._reading.account = active
-        if hasattr(self, "_guides") and self._guides.account != active:
-            self._guides.invalidate()
-            self._guides.account = active
         if hasattr(self, "_airing_panel"):
             self._sync_airing_account()
             self._render_airing()
@@ -4627,8 +4693,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_history_modern"):
             self._on_recent(self.controller.recent.items())
         if hasattr(self,"_sidebar_account"):
-            connected=bool(self.cfg.data.anilist_access_token and self.cfg.data.anilist_sync_account==active)
-            self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · {'Connected' if connected else 'Public' if active else 'Add account'}" if self.width() >= 900 else "")
+            self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
             self._sidebar_account.setToolTip(f"{active or 'Default profile'} · Switch or connect accounts")
 
     def _load_account_avatar(self):
@@ -4646,11 +4711,8 @@ class MainWindow(QMainWindow):
         pixmap.fill(Qt.transparent)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(self.cfg.data.accent))
-        painter.drawEllipse(0, 0, 34, 34)
-        painter.setPen(Qt.white)
-        painter.drawText(pixmap.rect(), Qt.AlignCenter, name[:1].upper() or "A")
+        from .sidebar import avatar, colors
+        avatar(painter, QRectF(0, 0, 34, 34), QIcon(), colors(self))
         painter.end()
         self.account_avatar.setPixmap(pixmap)
         if hasattr(self, "_sidebar_account"):
@@ -4776,6 +4838,8 @@ class MainWindow(QMainWindow):
             self._notify("AniPresence", "Connected to the browser.")
         elif not connected and prev is True:
             self._notify("AniPresence", "Lost connection to the browser.")
+            self._notifications.add("extension", str(int(time.time()//3600)), "Browser connection lost",
+                                    "Open detection diagnostics to review the current connection.", "diagnostics")
 
     def _render_browser_chip(self):
         """Paint the connection chip with the currently selected browser's name."""
@@ -4806,6 +4870,8 @@ class MainWindow(QMainWindow):
             return
         self._raw_detection_payload = payload
         payload = self._artwork.enrich(payload, episode=True, priority=0)
+        from .spoilers import present
+        payload = present(self, payload)
         previous = self._current_payload or {}
         self._current_payload = payload
         self._load_banner(payload.get("banner_url") or "")
@@ -5232,6 +5298,8 @@ class MainWindow(QMainWindow):
             if self._cinema_history.isVisible():self._cinema_history.refresh()
             return
         entries = self.controller.watchlog.history(entries, copy_result=False)
+        from .spoilers import present
+        entries = [present(self, entry) for entry in entries]
         self._history_modern.set_entries(entries, ordered=True)
         if self.cfg.data.ui_layout == "cinema" and self._cinema_history.isVisible():
             self._cinema_history.refresh()
@@ -5402,7 +5470,8 @@ class MainWindow(QMainWindow):
             self._update_busy = False
         self._render_update_status()
         if result.get('stage') == 'available':
-            self._notify('AniPresence update', result['message'] + ' Download it in Settings → App updates.')
+            self._notifications.add("updates", result.get("version") or result["message"][:250],
+                                    "AniPresence update available", result["message"], "updates")
 
     def _render_update_status(self):
         state = self._update_state
@@ -5452,6 +5521,8 @@ class MainWindow(QMainWindow):
 
     def _on_log(self, line):
         from ..core.activity import classify_message
+        from ..credentials import redact_credentials
+        line = redact_credentials(line)
         text = redact_urls(line) if self.cfg.data.privacy_mode else line
         self.log_view.appendPlainText(text)
         self._record_activity(classify_message(text), text)

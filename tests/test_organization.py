@@ -1,0 +1,131 @@
+import pytest
+
+from src.core.organization import (Organization, backlog, generate_queue, library_snapshot,
+                                   normalize, plan_session, queue_rules)
+from src.core.private_store import PrivateStore
+from src.core.collections import Collections, collection_entries, validate_collection, validate_rule
+from src.core.decision import decide
+
+
+def anime(identity=1, **values):
+    return normalize(dict({"anilist_id": identity, "title": f"Title {identity}", "media_type": "ANIME",
+        "status": "CURRENT", "progress": 2, "episodes": 12, "duration": 24,
+        "genres": ["Action"], "mean_score": 80}, **values))
+
+
+def manga(identity=1, **values):
+    return normalize(dict({"anilist_id": identity, "title": f"Read {identity}", "media_type": "MANGA",
+        "list_status": "CURRENT", "chapter": "12.50", "progress": 12, "chapters": 30}, **values))
+
+
+def test_queue_resume_known_runtime_airing_and_duplicates():
+    entry = anime()
+    history = [{"anilist_id": 1, "episode": 3, "current_time": 600, "duration": 1440, "last_watched": 100}]
+    queue = generate_queue([entry, entry], history, now=200)
+    assert len(queue) == 1
+    assert queue[0]["unit"] == "3"
+    assert queue[0]["minutes"] == 14
+    assert queue[0]["reasons"][0] == "Resume a partially watched episode"
+    assert not generate_queue([anime(next_airing_episode=3, next_airing_at=300)], now=200)
+    released = generate_queue([anime(next_airing_episode=3, next_airing_at=150)], now=200)
+    assert "has aired" in released[0]["reasons"][0]
+    assert not generate_queue([anime(progress=12)], now=200)
+    assert not generate_queue([anime(status="COMPLETED")])
+    assert generate_queue([anime(status="COMPLETED")], rules={"rewatch": True})[0]["unit"] == "1"
+
+
+def test_reading_exact_labels_and_explicit_completion():
+    assert generate_queue([manga()])[0]["unit"] == "12.50"
+    assert generate_queue([manga()])[0]["time_estimated"]
+    assert not generate_queue([manga(chapter_completed=True)])  # no invented successor for decimal/special
+    assert generate_queue([manga(chapter="12", chapter_completed=True)])[0]["unit"] == "13"
+    assert not generate_queue([manga(chapter="30", chapter_completed=True)])
+    rows = library_snapshot([anime()], [manga()])
+    assert len(rows) == 2 and rows[0]["media_key"] != rows[1]["media_key"]
+
+
+def test_manual_queue_controls_account_restart_and_session_plan(tmp_path):
+    path = tmp_path / "private.sqlite3"
+    service = Organization(PrivateStore(path, "Alice"))
+    identity = service.add(anime(), "3")
+    service.store.put("workspace", "queue", queue_rules({"mode": "manual"}))
+    service.control(identity, pinned=True, priority=3)
+    reopened = Organization(PrivateStore(path, "Alice"))
+    rows = generate_queue([anime()], manual=list(reopened.mapping("queue").values()),
+                          rules=reopened.rules(), controls=reopened.mapping("queue_controls"))
+    assert len(rows) == 1 and rows[0]["pinned"] and not rows[0]["automatic"]
+    assert not Organization(PrivateStore(path, "Bob")).mapping("queue")
+    assert plan_session(rows, 30)["minutes"] == 24
+    assert not plan_session(rows, 15)["entries"]
+    service.control(identity, done=True)
+    assert not generate_queue([anime()], controls=service.mapping("queue_controls"))
+    service.add(anime(), "3")
+    assert generate_queue([anime()], controls=service.mapping("queue_controls"))
+
+
+def test_order_snooze_and_unknown_estimates(tmp_path):
+    service = Organization(PrivateStore(tmp_path / "p.db", "Alice"))
+    entries = [anime(1), anime(2), manga(3)]
+    rows = generate_queue(entries)
+    service.reorder([rows[2]["queue_id"], rows[0]["queue_id"], rows[1]["queue_id"]])
+    reordered = generate_queue(entries, controls=service.mapping("queue_controls"))
+    assert reordered[0]["queue_id"] == rows[2]["queue_id"]
+    service.control(reordered[0]["queue_id"], snoozed_until=500)
+    assert len(generate_queue(entries, controls=service.mapping("queue_controls"), now=200)) == 2
+    assert len(generate_queue(entries, controls=service.mapping("queue_controls"), now=501)) == 3
+    reading = next(row for row in rows if row["media_type"] == "MANGA")
+    plan = plan_session([dict(rows[0], minutes=None), reading], 15)
+    assert plan["unknown"] == 1 and plan["estimated"] and plan["minutes"] == 10
+    with pytest.raises(ValueError):
+        plan_session(rows, float("nan"))
+
+
+def test_backlog_is_read_only_and_uses_known_activity():
+    entries = [anime(progress=11, last_activity=100), anime(2, status="PLANNING", progress=0, last_activity=None),
+               anime(3, status="PAUSED", snoozed_until=100*86400), anime(4, excluded=True)]
+    rows = backlog(entries, now=40*86400)
+    assert len(rows) == 1
+    assert rows[0]["backlog_reasons"][0] == "Close to completion"
+    assert entries[0]["status"] == "CURRENT"
+
+
+def test_collections_boolean_exclusions_unknowns_and_live_membership(tmp_path):
+    rule = {"group": "all", "rules": [
+        {"group": "any", "rules": [{"field": "genres", "op": "contains", "value": "action"},
+                                  {"field": "score", "op": "gte", "value": 90}]},
+        {"group": "not", "rules": [{"field": "status", "op": "eq", "value": "COMPLETED"}]},
+        {"field": "remaining_minutes", "op": "lte", "value": 60}]}
+    body = validate_collection({"name": "Tonight", "rule": rule, "pinned": True, "color": "#7c5cff"})
+    entries = [anime(1, progress=11), anime(2, duration=None), anime(3, status="COMPLETED")]
+    assert [e["anilist_id"] for e in collection_entries(body, entries)] == [1]
+    entries[0]["status"] = "COMPLETED"
+    assert not collection_entries(body, entries)
+    store = PrivateStore(tmp_path / "p.db", "a")
+    identity = Collections(store).save(body)
+    assert store.get("collections", identity)["body"]["pinned"]
+    with pytest.raises(ValueError):
+        validate_rule({"field": "__class__", "op": "eq", "value": "unsafe"})
+    with pytest.raises(ValueError):
+        validate_rule({"field": "score", "op": "gte", "value": float("inf")})
+    assert collection_entries({"name": "Manual", "mode": "manual", "members": [entries[1]["media_key"]]}, entries) == [entries[1]]
+
+
+def test_decision_filters_feedback_mood_and_deterministic_surprise():
+    library = [anime(9, status="COMPLETED", score=90)]
+    pool = [anime(1), anime(2, duration=60), anime(3, duration=None), anime(4, genres=["Drama"], mean_score=95)]
+    result = decide(pool, library, kind="ANIME", minutes=30, mood="Exciting", minimum_score=80)
+    assert [e["anilist_id"] for e in result] == [1, 4]
+    assert result[0]["decision_reasons"][0] == "Mood match: Action"
+    assert decide(pool, library, surprise="same") == decide(pool, library, surprise="same")
+    assert not decide(pool, library, year_from=2000)
+    reading = decide([manga()], [], kind="MANGA", minutes=15, reading_minutes=12)
+    assert reading[0]["time_estimated"] and reading[0]["commitment_minutes"] == 12
+
+
+def test_saved_franchise_continuation_requires_resolved_completed_prefix():
+    completed, next_entry = anime(1, status="COMPLETED"), anime(2, status="PLANNING", progress=0)
+    rules = {"planned": False, "continue": False, "neglected": False}
+    queue = generate_queue([completed], rules=rules, franchise=[[completed, next_entry]])
+    assert len(queue) == 1 and queue[0]["anilist_id"] == 2
+    assert "saved franchise" in queue[0]["reasons"][0]
+    assert not generate_queue([completed], rules=rules, franchise=[[None, next_entry]])

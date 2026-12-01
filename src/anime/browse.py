@@ -70,7 +70,7 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
           seasonYear: $year, season: $season, format: $format, status: $status,
           countryOfOrigin: $country, averageScore_greater: $score, isAdult: $adult) {
       id title { english romaji native } synonyms coverImage { extraLarge large }
-      episodes meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false)
+      episodes duration meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false)
       studios(isMain:true) { nodes { name } } tags { name isAdult }
       trailer { id site } nextAiringEpisode { episode airingAt }
     }

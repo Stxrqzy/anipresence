@@ -16,7 +16,8 @@ class ActivityJournal:
             self.entries = []
 
     def add(self, kind, message, **context):
-        entry = dict(context, time=time.time(), type=kind, message=str(message))
+        from ..credentials import redact_credentials
+        entry = dict(context, time=time.time(), type=kind, message=redact_credentials(message))
         self.entries.append(entry)
         del self.entries[:-self.LIMIT]
         self.save()

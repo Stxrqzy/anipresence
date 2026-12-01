@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .media import MediaKey
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_DOCUMENT_BYTES = 512_000
 
 
@@ -55,7 +55,12 @@ class PrivateStore:
                     PRIMARY KEY(owner, identity));
                 CREATE TABLE IF NOT EXISTS sync_leases (
                     owner TEXT PRIMARY KEY, token TEXT NOT NULL, expires REAL NOT NULL);
-                PRAGMA user_version=2;
+                CREATE TABLE IF NOT EXISTS anime_sync (
+                    owner TEXT NOT NULL, identity INTEGER NOT NULL, revision INTEGER NOT NULL,
+                    body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0,
+                    error TEXT NOT NULL DEFAULT '', PRIMARY KEY(owner, identity));
+                PRAGMA user_version=3;
             """)
 
     @contextmanager
@@ -133,10 +138,13 @@ class PrivateStore:
             if not result.rowcount:
                 raise RevisionConflict("This record changed. Reload before deleting.")
 
-    def pending(self, now=None):
+    def pending(self, now=None, prefix=None):
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM outbox WHERE owner=? AND retry_at<=? ORDER BY retry_at LIMIT 20",
-                              (self.owner, time.time() if now is None else now)).fetchall()
+            rows = db.execute("SELECT * FROM outbox WHERE owner=? AND retry_at<=?"+
+                              (" AND substr(identity,1,?)=?" if prefix is not None else "")+
+                              " ORDER BY retry_at LIMIT 20",
+                              (self.owner, time.time() if now is None else now,
+                               *((len(prefix), prefix) if prefix is not None else ()))).fetchall()
             return [dict(r, body=json.loads(r["body"])) for r in rows]
 
     def acquire_sync(self):

@@ -60,6 +60,8 @@ class LandscapeCard(QAbstractButton):
     def paintEvent(self, event):
         w = self.window()
         e = w._artwork.enrich(self.entry, episode=True, priority=2)
+        from .spoilers import present
+        e = present(w, e)
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect().adjusted(1, 1, -1, -1))
         clip = QPainterPath(); clip.addRoundedRect(rect, 22, 22); p.setClipPath(clip)
@@ -140,8 +142,12 @@ class Overview(Page):
         self.sections["shortcuts"] = shortcuts
         shortcut_body.addWidget(text("Your space", "cinemaHeading"))
         links = QGridLayout()
-        for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3), ("Reading", 7), ("Guides", 8))):
+        for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3), ("Reading", 7))):
             links.addWidget(action(caption, lambda checked=False, i=index: self.window()._navigate(i)), position//2, position%2)
+        links.addWidget(action("Smart Queue", lambda: self.window()._open_organization()), 2, 0)
+        links.addWidget(action("Collections & backlog", lambda: self.window()._open_organization("Collections")), 2, 1)
+        links.addWidget(action("Rewind", lambda: self.window()._open_rewind()), 3, 0)
+        links.addWidget(action("Mini companion", lambda: self.window()._open_mini_companion()), 3, 1)
         shortcut_body.addLayout(links)
         for section in self.sections.values():
             self.body.addWidget(section)
@@ -151,37 +157,47 @@ class Overview(Page):
         from .tasks import LatestTask
         self.reading_task = LatestTask(self); self.reading_task.completed.connect(self.reading_loaded)
         self.reading_generation = None; self.reading_at = 0
+        from .home_sections import HomeSections
+        self.dashboard_profile = {"hidden": [], "sizes": {}, "densities": {}}
+        self.workspace = HomeSections(self)
 
     def customize(self):
         from .dashboard import DashboardEditor
         dialog = DashboardEditor(self.window())
         if dialog.exec():
-            self.apply_sections()
+            self.reading_at = 0
+            self.refresh()
         dialog.deleteLater()
 
     def apply_sections(self):
-        from .dashboard import section_order
-        cfg = self.window().cfg.data
-        for index, key in enumerate(section_order(cfg), 1):
+        from ..core.dashboard import layout_for
+        owner = self.window()
+        profile = layout_for(owner.cfg, owner.controller.active_anilist_account)
+        self.dashboard_profile = profile
+        order = [key for key in profile["order"] if key in profile["pinned"]]+[
+            key for key in profile["order"] if key not in profile["pinned"]]
+        for index, key in enumerate(order, 1):
             section = self.sections[key]
             self.body.removeWidget(section); self.body.insertWidget(index, section)
-            section.setVisible(key not in cfg.dashboard_hidden)
+            section.setVisible(key not in profile["hidden"])
+        self.hero.setMinimumHeight({"small": 240, "medium": 350, "large": 440}[profile["sizes"].get("hero", "medium")])
 
     def load_reading(self):
         w = self.window(); generation = w.controller._account_generation
         if generation != self.reading_generation:
             clear(self.reading_links); self.reading_empty.show()
             self.reading_at = 0; self.reading_generation = generation
-        if time.monotonic()-self.reading_at < 30 or "reading" in w.cfg.data.dashboard_hidden:
+        if (not self.isVisible() or w.isMinimized() or time.monotonic()-self.reading_at < 30
+                or "reading" in self.dashboard_profile["hidden"]):
             return
         self.reading_at = time.monotonic()
         path, account, hide_adult = w.controller.reading_tracker.path, w.controller.active_anilist_account, w.cfg.data.hide_adult_content
         def work():
             from ..core.reading import ReadingLibrary
-            rows = [e for e in ReadingLibrary(path, account).all_entries()
+            rows = [dict(e, media_type="MANGA") for e in ReadingLibrary(path, account).all_entries()
                     if e.get("list_status") in {"CURRENT", "REPEATING"} and not (hide_adult and e.get("is_adult"))]
             rows.sort(key=lambda e: e.get("local_updated", 0), reverse=True)
-            return {"entries": rows[:4]}
+            return {"entries": rows[:6]}
         self.reading_task.submit(generation, work)
 
     def reading_loaded(self, generation, result):
@@ -191,7 +207,8 @@ class Overview(Page):
         entries = result.get("entries") or []
         self.reading_empty.setVisible(not entries)
         self.reading_empty.setText(result.get("error") or "Save a title in Reading to continue it here.")
-        for entry in entries:
+        limit = {"small": 2, "medium": 4, "large": 6}[self.dashboard_profile["sizes"].get("reading", "medium")]
+        for entry in entries[:limit]:
             label = f"{entry['title']} · Chapter {entry.get('chapter') or '—'}"
             self.reading_links.addWidget(action(label, lambda checked=False, e=entry: self.window()._open_anime(e)))
 
@@ -203,8 +220,11 @@ class Overview(Page):
 
     def refresh(self, refresh_cards=True):
         w = self.window(); e = w._current_payload or {}
-        self.apply_sections(); self.load_reading()
         self.payload = e
+        self.apply_sections(); self.load_reading()
+        self.workspace.refresh()
+        if not self.isVisible() or w.isMinimized():
+            return
         self.hero.url = e.get("backdrop") or e.get("banner_url") or e.get("cover_url") or e.get("cover") or ""
         self.logo.url = e.get("title_logo") or ""
         show_logo = bool(w.cfg.data.overview_title_logo and self.logo.url) and not self.logo.pixmap().isNull()
@@ -214,7 +234,10 @@ class Overview(Page):
         self.subtitle.setText(f"Episode {e.get('episode') or '—'} · {e.get('website') or 'Playing in your browser'}" if e else
                               "Start watching in your browser. Your anime and progress appear here.")
         self.button.setText("Continue watching" if e else "Discover anime")
-        state=(id(w.controller.watchlog),w.controller.watchlog.revision,w._continue_frame.entries)
+        if "watching" in self.dashboard_profile["hidden"]:
+            return
+        state=(id(w.controller.watchlog),w.controller.watchlog.revision,w._continue_frame.entries,
+               repr(self.dashboard_profile))
         if not refresh_cards or state==getattr(self,"_continue_state",None):
             self.hero.update();self.logo.update()
             for card in self.cards:card.update()
@@ -224,7 +247,9 @@ class Overview(Page):
         history=w.controller.watchlog.history(w.controller.recent.items(),copy_result=False)
         library=w._library_modern.entries
         from ..core.media_identity import media_id
-        entries=[resume_entry(e,playback_state(e,history,library,w.controller.watchlog.progress_edit(media_id(e)))) for e in w._continue_frame.entries]
+        limit = {"small": 2, "medium": 4, "large": 6}[self.dashboard_profile["sizes"].get("watching", "medium")]
+        entries=[resume_entry(e,playback_state(e,history,library,w.controller.watchlog.progress_edit(media_id(e))))
+                 for e in w._continue_frame.entries[:limit]]
         if entries != [c.entry for c in self.cards]:
             clear(self.grid); self.cards = []
             for entry in entries:
@@ -238,12 +263,22 @@ class Overview(Page):
         columns = max(1, min(4, self.viewport().width()//290))
         for i, card in enumerate(self.cards):
             self.grid.addWidget(card, i//columns, i%columns)
-            card.setFixedHeight(200)
+            card.setFixedHeight(160 if self.dashboard_profile["densities"].get("watching") == "compact" else 200)
         for i in range(4):self.grid.setColumnStretch(i,1 if i<columns else 0)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.reflow()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.reading_task.cancel_pending()
+        self.workspace.task.cancel_pending(); self.workspace.remote.cancel_pending()
+        self.workspace.signature = None
 
 
 class History(Page):

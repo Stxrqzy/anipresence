@@ -96,19 +96,14 @@ class IllustratedHeader(QWidget):
 
 class IllustratedSidebar(QFrame):
     def paintEvent(self,event):
-        super().paintEvent(event)
         window=self.window()
         if not hasattr(window,"cfg") or window.cfg.data.ui_layout=="classic":return
         painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
-        clip=QPainterPath();clip.addRoundedRect(QRectF(self.rect().adjusted(1,1,-1,-1)),15,15);painter.setClipPath(clip)
-        from .theme_art import theme_art, theme_definition
-        art = theme_art(window.cfg.data.artwork_theme, sidebar=True, custom=theme_definition(window.cfg.data))
-        key = (self.size(), self.devicePixelRatioF(), window.cfg.data.artwork_theme, window.cfg.data.accent, window._applied_theme, art.cacheKey())
-        if key != getattr(self, "_art_key", None):
-            self._art_key = key
-            self._rendered = illustrated_surface(self.size(), self.devicePixelRatioF(), window.cfg.data.artwork_theme,
-                                                 window.cfg.data.accent, window._applied_theme, art, sidebar=True)
-        painter.drawPixmap(0,0,self._rendered)
+        from .sidebar import colors
+        palette = colors(window)
+        painter.setBrush(palette["background"])
+        painter.setPen(QPen(palette["edge"], 1.2))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1,1,-1,-1),18,18)
 
 
 def illustrated_surface(size, dpr, scene, accent, theme, art, sidebar=False):

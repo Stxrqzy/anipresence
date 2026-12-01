@@ -73,7 +73,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     videoFrame: hasVideo ? sender.frameId : existing?.videoFrame,
     videoDocument: hasVideo ? msg.documentID : existing?.videoDocument,
     videoURL: hasVideo ? msg.url : existing?.videoURL,
-    payload: { ...merged, tab: tabKey } });
+    payload: { ...merged, tab: tabKey, playerVersion: 1,
+      playerDocument: hasVideo ? msg.documentID : retainVideo ? existing.videoDocument : "",
+      playerURL: hasVideo ? msg.url : retainVideo ? existing.videoURL : "" } });
   if (lastPerTab.size > 256) lastPerTab.delete(lastPerTab.keys().next().value);
 
   scheduleSend();
@@ -171,12 +173,50 @@ async function flush() {
       chrome.tabs.sendMessage(Number(tabKey), {type: "overlay-state",
         document: entry.payload.documentID, state: valid ? state : null}, {frameId: 0}).catch(() => {});
     }
+    for (const action of (result.desktopActions || []).slice(0, 16)) {
+      await runDesktopAction(action, config);
+    }
   }
   } catch (_) {
     // Desktop app not running (or the port is closed). Nothing to do here;
     // the next content-script message will re-attempt.
   } finally {
     flushing = false;
+  }
+}
+
+async function runDesktopAction(action, config) {
+  const post = async body => {
+    const response = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/command`, {
+      method: "POST", headers: {"Content-Type": "application/json", "X-AniPresence-Token": config.bridgeToken || ""},
+      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("Desktop command rejected");
+    return response.json();
+  };
+  try {
+    if (!["togglePause", "seekTo"].includes(action.command) || typeof action.id !== "string") return;
+    const target = lastPerTab.get(action.tab);
+    if (!target || target.payload.url !== action.url || target.payload.documentID !== action.document ||
+        target.videoDocument !== action.playerDocument || target.videoURL !== action.playerURL ||
+        Date.now()-target.videoAt > 15000) return;
+    const confirmation = await post({id: action.id, command: "desktopConfirm"});
+    if (confirmation.status !== "ready") return;
+    const valid = await chrome.tabs.sendMessage(Number(action.tab), {type: "validate-document",
+      document: action.document, url: action.url}, {frameId: 0});
+    const current = lastPerTab.get(action.tab);
+    if (!valid?.valid || !current || current.payload.documentID !== action.document ||
+        current.videoDocument !== action.playerDocument || current.videoURL !== action.playerURL) {
+      throw new Error("Browser document changed");
+    }
+    const result = await chrome.tabs.sendMessage(Number(action.tab), {type: "player-command",
+      document: action.playerDocument, url: action.playerURL, command: action.command,
+      position: action.position, duration: action.duration}, {frameId: current.videoFrame});
+    await post({id: action.id, command: "desktopResult", status: result?.status === "done" ? "done" : "error",
+      error: result?.error || ""});
+  } catch (error) {
+    try { await post({id: action.id, command: "desktopResult", status: "error", error: String(error.message || error)}); }
+    catch (_) { /* An unacknowledged action expires; it is never replayed. */ }
   }
 }
 

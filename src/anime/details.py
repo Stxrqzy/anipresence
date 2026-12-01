@@ -41,7 +41,7 @@ def entry_from_media(media):
             "aliases": [*filter(None, titles.values()), *(media.get("synonyms") or [])],
             "cover": (media.get("coverImage") or {}).get("extraLarge") or (media.get("coverImage") or {}).get("large") or "",
             "banner_url": media.get("bannerImage") or "",
-            "episodes": media.get("episodes"), "season_year": media.get("seasonYear"),
+            "episodes": media.get("episodes"), "duration": media.get("duration"), "season_year": media.get("seasonYear"),
             "mean_score": media.get("meanScore"), "genres": media.get("genres") or [], "format": media.get("format"),
             "media_status": media.get("status"), "season": media.get("season"),
             "description": plain_description(media.get("description")),

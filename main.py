@@ -26,12 +26,7 @@ def main():
     setup_logging(APP_DIR / "logs", debug=args.debug)
 
     cfg = ConfigManager(args.config)
-    if args.port:
-        raw = dict(cfg.raw)
-        raw["chrome_debugging_port"] = args.port
-        cfg.save(raw)
-
-    if cfg.data.start_windows:
+    if cfg.data.start_windows and not cfg.credential_error:
         from src.startup import enable_startup
         enable_startup()  # keep the registry entry in sync (e.g. moved exe)
 
@@ -57,6 +52,12 @@ def main():
     configure_taskbar_identity()
     app = QApplication(sys.argv)
     app.setApplicationName("AniPresence")
+    if cfg.credential_error:
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, "AniPresence · Credentials unavailable", cfg.credential_error)
+        return 1
+    if args.port:
+        cfg.set(chrome_debugging_port=args.port)
     from src.logo import logo_icon
     app.setWindowIcon(logo_icon())
     from src.fonts import register_fonts

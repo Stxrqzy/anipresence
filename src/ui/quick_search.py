@@ -7,6 +7,7 @@ from ..core.media_identity import MediaIdentity, media_id, normalized_title
 from .tasks import LatestTask
 from .details import artwork_placeholder
 from .poster import draw_filled_pixmap
+from ..core.palette import parse_query
 
 
 class SearchResultDelegate(QStyledItemDelegate):
@@ -14,7 +15,7 @@ class SearchResultDelegate(QStyledItemDelegate):
         super().__init__(dialog.results);self.dialog=dialog
 
     def sizeHint(self,option,index):
-        return QSize(260,96)
+        return QSize(260,getattr(self.dialog, "row_height", 96))
 
     def paint(self,p,option,index):
         entry=index.data(Qt.UserRole) or {};w=self.dialog.owner
@@ -23,7 +24,8 @@ class SearchResultDelegate(QStyledItemDelegate):
         rect=QRectF(option.rect).adjusted(2,3,-2,-3)
         p.setPen(Qt.NoPen);p.setBrush(QColor(w.cfg.data.accent if selected else "#f2f2f2" if light else "#1b1b1b"))
         p.drawRoundedRect(rect,12,12)
-        art=QRectF(rect.left()+10,rect.top()+8,48,72)
+        height = min(72, max(40, rect.height()-16))
+        art=QRectF(rect.left()+10,rect.top()+8,height*2/3,height)
         url=entry.get("cover") or entry.get("cover_url") or entry.get("anilist_cover") or ""
         artwork_placeholder(p,art,light)
         if url:
@@ -75,10 +77,11 @@ class QuickSearch(QDialog):
     def __init__(self,window):
         super().__init__(window)
         self.owner=window;self.generation=0;self.index=[];self.local=[]
-        self.setWindowTitle("Quick search");self.setObjectName("quickSearchDialog")
+        self.workspace_index=[]; self.recent_commands=[]
+        self.setWindowTitle("Command Palette");self.setObjectName("quickSearchDialog")
         self.setWindowModality(Qt.WindowModal)
         layout=QVBoxLayout(self);layout.setContentsMargins(20,20,20,20);layout.setSpacing(12)
-        self.search=QLineEdit();self.search.setPlaceholderText("Search titles, or > for commands…")
+        self.search=QLineEdit();self.search.setPlaceholderText("Search workspace · > commands · @reading, @queue, @settings…")
         self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
         layout.addWidget(self.search)
         self.results=QListWidget();self.results.setWordWrap(True);layout.addWidget(self.results,1)
@@ -91,16 +94,32 @@ class QuickSearch(QDialog):
         hint=QLabel("↑ ↓ to select · Enter to open details · Esc to close");layout.addWidget(hint)
         self.timer=QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(350);self.timer.timeout.connect(self.request)
         self.task=LatestTask(self);self.task.completed.connect(self.receive)
+        self.workspace_task=LatestTask(self);self.workspace_task.completed.connect(self.workspace_loaded)
+        self.history_task=LatestTask(self)
         self.search.textChanged.connect(self.changed)
         self.search.returnPressed.connect(self.activate_current)
         self.results.itemActivated.connect(self.activate)
         self.results.itemClicked.connect(self.activate)
         self.finished.connect(self.closed)
+        window.bridge.recent.connect(self.account_changed)
+
+    def account_changed(self, *_):
+        if self.isVisible() and getattr(self, "account_generation", None) != self.owner.controller._account_generation:
+            self.index=[]; self.workspace_index=[]; self.results.clear(); self.reject()
 
     def present(self):
         w=self.owner
         self.account_generation = w.controller._account_generation
+        self.workspace_index=[]; self.recent_commands=[]
         self.index=search_index(w._library_modern.entries,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
+        account, path = w.controller.active_anilist_account, w.controller.reading_tracker.path
+        anime, hide_adult = [dict(e) for e in w._library_modern.entries], w.cfg.data.hide_adult_content
+        def work():
+            from ..core.private_store import PrivateStore
+            from ..core.palette import workspace_entries, recent_commands
+            store = PrivateStore(path, account)
+            return {"entries": workspace_entries(store, anime, hide_adult), "recent": recent_commands(store)}
+        self.workspace_task.submit(self.account_generation, work)
         light=w._applied_theme=="light"
         base,panel,ink=("#fafafa","#eeeeee","#141414") if light else ("#101010","#202020","#eeeeee")
         from .polish import controls_qss
@@ -115,6 +134,13 @@ class QuickSearch(QDialog):
         self.show();self.raise_();self.activateWindow();self.search.setFocus();self.search.selectAll()
         self.changed()
 
+    def workspace_loaded(self, generation, result):
+        if generation != self.owner.controller._account_generation or not self.isVisible():
+            return
+        self.workspace_index = [(normalized_title(e.get("title") or ""), e) for e in result.get("entries", [])]
+        self.recent_commands = result.get("recent", [])
+        self.changed()
+
     def changed(self):
         self.generation+=1;self.timer.stop();self.task.cancel_pending();self.retry.hide()
         query=self.search.text().strip()
@@ -126,18 +152,30 @@ class QuickSearch(QDialog):
                              ("sidebar", "Show or hide sidebar"),
                              ("tv", "Toggle TV / keyboard mode"),
                              ("dashboard", "Customize dashboard")])
+            commands.extend([("queue", "Open Smart Queue"), ("collections", "Open Smart Collections"),
+                             ("backlog", "Choose between my backlog"), ("notifications", "Open Notifications"),
+                             ("editor", "Open advanced library editor"), ("sync", "Review pending anime updates"),
+                             ("library_sync", "Review pending library changes"), ("diagnostics", "Open detection diagnostics"),
+                             ("account", "Open account and sync settings")])
+            commands.extend([("mini", "Open floating mini companion"), ("bookmarks", "Open Scene Bookmarks"),
+                             ("bookmark_current", "Bookmark current scene"), ("rewind", "Open cinematic Rewind"),
+                             ("backup", "Backup and restore private data")])
+            commands.sort(key=lambda pair: self.recent_commands.index(pair[0]) if pair[0] in self.recent_commands else 100)
             self.local = [{"title": title, "command": key, "search_source": "Command"}
                           for key, title in commands if all(word in title.casefold() for word in words)]
             self.render(self.local); self.status.setText("Commands · Enter to run"); return
-        self.local=local_matches(self.index,query)
+        scope, term = parse_query(query)
+        index = [(text, e) for text, e in [*self.index, *self.workspace_index]
+                 if not scope or e.get("search_scope", "anime") == scope]
+        self.local=local_matches(index,term,40)
         self.render(self.local)
-        if len(query)>=2:
+        if not scope and len(query)>=2:
             self.status.setText("Local matches ready · Searching AniList…");self.timer.start()
         else:self.status.setText("Type at least two characters to search AniList." if self.local else "Search by title or an alternate title.")
 
     def request(self):
         query=self.search.text().strip()
-        if len(query)<2 or query.startswith(">") or not self.isVisible():return
+        if len(query)<2 or query.startswith(">") or parse_query(query)[0] or not self.isVisible():return
         self.retry.hide();self.status.setText("Searching AniList…")
         filters={"search":query,"adult":False if self.owner.cfg.data.hide_adult_content else None,"sort":["SEARCH_MATCH"]}
         self.task.submit(self.generation,lambda:catalogue(filters,1))
@@ -147,7 +185,7 @@ class QuickSearch(QDialog):
                 or self.account_generation != self.owner.controller._account_generation):return
         if result.get("error"):
             self.status.setText("AniList unavailable. Local results are still available.");self.retry.show();return
-        ids={media_id(e) for e in self.local if media_id(e)}
+        ids={media_id(e) for e in self.local if media_id(e) and e.get("media_type", "ANIME") == "ANIME"}
         names={normalized_title(e.get("title")) for e in self.local}
         remote=[dict(e,search_source="AniList") for e in result.get("entries",[])
                 if media_id(e) not in ids and normalized_title(e.get("title")) not in names][:15]
@@ -174,7 +212,23 @@ class QuickSearch(QDialog):
             self.reject();return
         self.accept()
         command = entry.get("command")
-        if not command:
+        if command:
+            from ..core.palette import remember_command
+            from ..core.private_store import PrivateStore
+            path, account = self.owner.controller.reading_tracker.path, self.owner.controller.active_anilist_account
+            self.history_task.submit(self.account_generation, lambda: remember_command(PrivateStore(path, account), command))
+        kind = entry.get("workspace_kind")
+        if kind in {"collections", "queue"}:
+            self.owner._open_organization("Collections" if kind == "collections" else "Queue",
+                                          collection_id=entry["workspace_id"] if kind == "collections" else None)
+        elif kind == "bookmarks":
+            self.owner._open_bookmarks(identity=entry["workspace_id"])
+        elif kind == "journals":
+            from .journal import JournalDialog
+            key = "chapter" if entry.get("media_type") == "MANGA" else "episode"
+            dialog = JournalDialog(self.owner, dict(entry, **{key: entry.get("unit", "")}))
+            dialog.exec(); dialog.deleteLater()
+        elif not command:
             self.owner._open_anime(entry)
         elif command.startswith("page:"):
             self.owner._navigate(int(command.split(":")[1]))
@@ -189,9 +243,36 @@ class QuickSearch(QDialog):
             self.owner._apply_stylesheet()
         elif command == "dashboard":
             self.owner._cinema_overview.customize()
+        elif command in {"queue", "collections", "backlog"}:
+            self.owner._open_organization({"queue": "Queue", "collections": "Collections", "backlog": "Backlog"}[command])
+        elif command == "notifications":
+            self.owner._open_notifications()
+        elif command == "mini":
+            self.owner._open_mini_companion()
+        elif command == "bookmarks":
+            self.owner._open_bookmarks()
+        elif command == "bookmark_current":
+            self.owner._bookmark_current()
+        elif command == "rewind":
+            self.owner._open_rewind()
+        elif command == "backup":
+            self.owner._open_backup()
+        elif command == "diagnostics":
+            self.owner._open_detection_diagnostics()
+        elif command == "account":
+            self.owner._navigate(self.owner._settings_tab_index)
+        elif command == "sync":
+            from .sync_queue import open_sync_queue
+            open_sync_queue(self.owner)
+        elif command in {"editor", "library_sync"}:
+            from .library_editor import LibraryEditorDialog
+            from .library_pending import LibraryPendingDialog
+            dialog = (LibraryEditorDialog if command == "editor" else LibraryPendingDialog)(self.owner)
+            dialog.exec(); dialog.deleteLater()
 
     def closed(self,*_):
         self.generation+=1;self.timer.stop();self.task.cancel_pending()
+        self.workspace_task.cancel_pending()
 
     def eventFilter(self,watched,event):
         if watched is self.search and event.type()==QEvent.KeyPress and event.key() in (Qt.Key_Down,Qt.Key_Up):

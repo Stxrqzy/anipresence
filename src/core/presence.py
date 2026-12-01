@@ -37,6 +37,9 @@ def render_template(template, values):
 
 
 def build_presence(data, config, design=None, now=None, mode=None):
+    from .spoilers import SpoilerPolicy
+    policy = SpoilerPolicy(config)
+    data = policy.sanitize(data)
     now = int(time.time() if now is None else now)
     design = config.presence_design if design is None else design
     design = design or {}
@@ -88,5 +91,9 @@ def build_presence(data, config, design=None, now=None, mode=None):
         override = (design.get("artwork") or {}).get(str(data.get("anilist_id")), "")
         if not spoiler and config.presence_cover_art and artwork_url(override):
             cover = override
+    if policy.level == "strict":
+        details, state = title, "Paused · Spoiler-free" if paused else "Watching · Spoiler-free"
+        cover = start = end = None
+        buttons = [b for b in buttons if b["label"] == "Open AniList"]
     return dict(details=details[:128], state=state[:128], large_image=cover or None, large_text=title[:128],
                 start=start, end=end, buttons=buttons)

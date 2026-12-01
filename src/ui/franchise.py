@@ -185,6 +185,13 @@ class FranchiseDialog(QDialog):
         orders=dict(self.owner.cfg.data.franchise_orders)
         orders[self.order_key()]=[self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
         self.owner.cfg.set(franchise_orders=orders);self.notice.setText("Watch order saved for this account and title.")
+        from ..core.private_store import PrivateStore
+        # Keep only the chosen route's public display metadata alongside its user-owned order.
+        entries = [{key: self.graph["nodes"][identity].get(key) for key in
+                    ("anilist_id", "media_type", "title", "cover", "episodes", "chapters", "duration", "is_adult")}
+                   for identity in orders[self.order_key()] if identity in self.graph["nodes"]]
+        PrivateStore(self.owner.controller.reading_tracker.path, self.account).put(
+            "franchise_routes", str(self.root), {"entries": entries})
 
     def open_title(self, identity):
         entry=self.graph["nodes"].get(identity)

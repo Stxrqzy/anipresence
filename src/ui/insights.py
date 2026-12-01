@@ -175,6 +175,7 @@ class InsightsDialog(QDialog):
                                              ("Wrapped PNG", "PNG"), ("Chart PNG", "Chart PNG"))):
             row.addWidget(action(label, lambda checked=False, k=kind: self.export(k)), 1+index//2, index%2)
         body.addLayout(row)
+        body.addWidget(action("Open cinematic Rewind", lambda: self.owner._open_rewind(self.snapshot)))
         self.task = LatestTask(self); self.task.completed.connect(self.receive)
         self.export_task = LatestTask(self); self.export_task.completed.connect(self.exported)
         self.period.currentIndexChanged.connect(self.range_changed)

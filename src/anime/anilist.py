@@ -84,6 +84,8 @@ query ($name: String) {
           siteUrl
           episodes
           duration
+          status
+          studios(isMain:true) { nodes { name } }
           season
           seasonYear
           nextAiringEpisode { airingAt episode }
@@ -117,6 +119,8 @@ query ($userId: Int) {
           siteUrl
           episodes
           duration
+          status
+          studios(isMain:true) { nodes { name } }
           season
           seasonYear
           nextAiringEpisode { airingAt episode }
@@ -192,6 +196,10 @@ class AniListError(Exception):
     """Raised when the AniList API rejects a request."""
 
 
+class AniListConflict(AniListError):
+    """A durable intent needs review because the server changed after observation."""
+
+
 @dataclass
 class Media:
     """A normalized AniList anime entry."""
@@ -215,6 +223,8 @@ class Media:
     tags: list = field(default_factory=list)
     banner_url: str = ""
     duration: Optional[int] = None
+    studios: list = field(default_factory=list)
+    media_status: str = ""
 
     @classmethod
     def from_dict(cls, d):
@@ -257,6 +267,9 @@ class Media:
             tags=list(d.get("tags") or []),
             banner_url=d.get("bannerImage") or d.get("banner_url") or "",
             duration=d.get("duration"),
+            studios=(list(d.get("studios") or []) if flat else
+                     [studio.get("name", "") for studio in (d.get("studios") or {}).get("nodes") or []]),
+            media_status=d.get("media_status") or d.get("status") or "",
         )
 
     def display_title(self):
@@ -452,7 +465,8 @@ class AniListClient:
         data = self._query(_VIEWER_LIST_QUERY, {"userId": int(user_id)})
         return self._parse_list_collection(data), (viewer.get("name") or "")
 
-    def sync_progress(self, media_id, episode, total_episodes=None):
+    def sync_progress(self, media_id, episode, total_episodes=None, *, account=None,
+                      observed_at=None, expected=None, current=lambda: True):
         """Advance an authenticated user's AniList progress without regressing it.
 
         Returns ``True`` when the list was updated and ``False`` when it was
@@ -469,10 +483,10 @@ class AniListClient:
         data = self._query(
             """
             query ($mediaId: Int) {
-              Viewer { id }
+              Viewer { id name }
               Media(id: $mediaId, type: ANIME) {
                 episodes
-                mediaListEntry { progress status }
+                mediaListEntry { progress status updatedAt }
               }
             }
             """,
@@ -480,28 +494,45 @@ class AniListClient:
         )
         if not (data.get("Viewer") or {}).get("id"):
             raise AniListError("AniList token did not authenticate an account")
+        if account and (data["Viewer"].get("name") or "").casefold() != account.casefold():
+            raise AniListConflict("The connected AniList account differs from the pending update's owner.")
         media = data.get("Media")
         if not media:
             raise AniListError("Anime not found on AniList")
         total_episodes = media.get("episodes") or total_episodes
         if total_episodes and episode > int(total_episodes):
             raise AniListError("Detected episode exceeds the AniList episode count")
-        current = media.get("mediaListEntry") or {}
-        if int(current.get("progress") or 0) >= episode:
+        remote = media.get("mediaListEntry") or {}
+        self.last_progress_snapshot = dict(remote)
+        if int(remote.get("progress") or 0) >= episode:
             return False
+        if observed_at is not None:
+            updated = int(remote.get("updatedAt") or 0)
+            # An external rewind/status edit wins over old offline playback. A
+            # missing timestamp on an existing entry cannot be reconciled safely.
+            if ((not expected and remote and (not updated or updated >= observed_at))
+                    or expected and (not remote or any(remote.get(k) != v for k, v in expected.items()))):
+                raise AniListConflict("AniList changed since playback. Refresh and review this pending update.")
+        if not current():
+            raise AniListError("Synchronization deferred because the account or pending update changed.")
 
         status = "COMPLETED" if total_episodes and episode >= int(total_episodes) else "CURRENT"
-        self._query(
+        result = self._query(
             """
             mutation ($mediaId: Int, $progress: Int, $status: MediaListStatus) {
               SaveMediaListEntry(mediaId: $mediaId, progress: $progress, status: $status) {
                 progress
                 status
+                updatedAt
               }
             }
             """,
             {"mediaId": media_id, "progress": episode, "status": status},
         )
+        saved = result.get("SaveMediaListEntry") or {}
+        if saved.get("progress") != episode or saved.get("status") != status:
+            raise AniListError("AniList did not confirm the progress update")
+        self.last_progress_snapshot = dict(saved)
         return True
 
     def change_episode_progress(self, media_id, episode, watched, account, restore=None):

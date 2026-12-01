@@ -74,7 +74,7 @@ class ReadingLibrary:
         previous = self.store.get("reading", key.key)
         body = dict(previous["body"] if previous else entry)
         body.pop("revision", None)
-        body.update(chapter=position.chapter, volume=position.volume, list_status=status,
+        body.update(media_type="MANGA", chapter=position.chapter, volume=position.volume, list_status=status,
                     note=note, url=url, queued=bool(queued), local_updated=time.time())
         intent = None
         if sync:
@@ -131,7 +131,7 @@ class ReadingLibrary:
         synced, errors = 0, []
         try:
             client = ReadingClient(access_token=token)
-            for operation in self.store.pending():
+            for operation in self.store.pending(prefix="anilist:MANGA:"):
                 if not current():
                     break
                 key = MediaKey.parse(operation["identity"])

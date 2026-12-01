@@ -1,5 +1,12 @@
 # AniPresence 3.4 expansion guide
 
+For 3.5 organization, Home, notifications, mini companion, Spoiler Shield,
+scene bookmarks, Rewind and backup/restore, use the
+[Intelligent Experience guide](INTELLIGENT_EXPERIENCE_USER_GUIDE.md).
+Its SQLite-v3/DPAPI migration notes supersede the older upgrade notes below.
+Guide Studio was removed in 3.5. The Guides instructions below describe only 3.4;
+previous guide records remain archived and are preserved by data backups.
+
 See [the acceptance ledger](EXPANSION.md) for release verification, publication
 status and incomplete areas.
 

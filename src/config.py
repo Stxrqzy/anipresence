@@ -8,8 +8,11 @@ import json
 import os
 import re
 import threading
+import tempfile
+import copy
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+from .credentials import SECRET_FIELDS, CredentialError, seal, unseal, system_protector, remember_credentials
 
 APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AniPresence"
 
@@ -31,7 +34,7 @@ class Config:
     browser: str = "chrome"
     chrome_path: str = ""
     anilist_cache_ttl_days: int = 7
-    tmdb_credential: str = ""
+    tmdb_credential: str = field(default="", repr=False)
     cover_source: str = "tmdb"       # TMDB posters with AniList fallback, or AniList posters
     overview_title_logo: bool = False
     show_paused_presence: bool = True
@@ -75,14 +78,19 @@ class Config:
     controller_navigation: bool = False
     dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "reading", "shortcuts"])
     dashboard_hidden: list = field(default_factory=list)
+    dashboard_layouts: dict = field(default_factory=dict)
+    dashboard_migrated: bool = False
     spoiler_protection: bool = False
     spoiler_synopsis: bool = True
     spoiler_episode_titles: bool = True
     spoiler_episode_images: bool = True
     spoiler_episode_descriptions: bool = True
+    spoiler_profiles: dict = field(default_factory=dict)
+    mini_companion: dict = field(default_factory=dict)
+    hotkey_bookmark: str = "Ctrl+Alt+M"
     taste_profiles: dict = field(default_factory=dict)
     companion_url: str = "https://anipresence-companion.tnahexy.workers.dev"
-    companion_sessions: dict = field(default_factory=dict)
+    companion_sessions: dict = field(default_factory=dict, repr=False)
     glass_effects: bool = True
     smooth_animations: bool = True
     accent: str = "#7c5cff"
@@ -101,12 +109,12 @@ class Config:
     overrides: dict = field(default_factory=dict)
     extension_enabled: bool = True
     extension_port: int = 8793
-    extension_token: str = ""
+    extension_token: str = field(default="", repr=False)
     anilist_username: str = ""
     anilist_accounts: list = field(default_factory=list)
-    anilist_sessions: dict = field(default_factory=dict)
+    anilist_sessions: dict = field(default_factory=dict, repr=False)
     anilist_sync_enabled: bool = False
-    anilist_access_token: str = ""
+    anilist_access_token: str = field(default="", repr=False)
     anilist_client_id: str = ""
     anilist_sync_account: str = ""
     anilist_last_sync: float = 0.0
@@ -125,10 +133,13 @@ class ConfigManager:
     """Load/save the :class:`Config` dataclass as JSON, thread-safely."""
 
     def __init__(self, path=None):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.path = Path(path) if path else (APP_DIR / "config.json")
         self.data = Config()
+        self._protector = system_protector()
+        self.credential_error = ""
         self.load()
+        remember_credentials(self.data)
 
     def load(self):
         """Read config from disk; silently ignore corrupt/missing files."""
@@ -136,6 +147,16 @@ class ConfigManager:
             return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            if "protected_credentials" in raw:
+                try:
+                    secrets = unseal(raw["protected_credentials"], self._protector)
+                    raw.update(secrets)
+                except CredentialError as exc:
+                    self.credential_error = str(exc)
+                    # Never treat plaintext fields beside an envelope as a fallback.
+                    raw.update(SECRET_FIELDS)
             valid = {f.name: raw[f.name] for f in fields(Config) if f.name in raw}
             self.data = Config(**valid)
         except (json.JSONDecodeError, TypeError, ValueError):
@@ -173,20 +194,51 @@ class ConfigManager:
             if self.data.anilist_username.casefold() != self.data.anilist_sync_account.casefold():
                 self.data.anilist_access_token = self.data.anilist_sessions.get(self.data.anilist_username.casefold(), "")
                 self.data.anilist_sync_account = self.data.anilist_username if self.data.anilist_access_token else ""
+        if (self._protector and "protected_credentials" not in raw
+                and any(raw.get(key) for key in SECRET_FIELDS)):
+            # Atomic replacement: failed encryption/write leaves the original intact.
+            try:
+                self.save()
+            except (OSError, CredentialError):
+                self.credential_error = "Credential migration could not be saved; the original configuration is retained."
 
     def save(self):
         with self._lock:
+            if self.credential_error:
+                raise CredentialError(self.credential_error)
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
-                json.dumps(asdict(self.data), indent=2), encoding="utf-8"
-            )
+            snapshot = asdict(self.data)
+            if self._protector:
+                secrets = {key: snapshot.pop(key) for key in SECRET_FIELDS}
+                snapshot["protected_credentials"] = seal(secrets, self._protector)
+            encoded = json.dumps(snapshot, indent=2)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
+                                                 prefix=self.path.name+".", suffix=".tmp", delete=False) as stream:
+                    temporary = Path(stream.name)
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, self.path)
+            finally:
+                if temporary:
+                    temporary.unlink(missing_ok=True)
 
     def set(self, **kwargs):
         """Update one or more fields and persist only if something changed."""
-        changed = False
-        for key, value in kwargs.items():
-            if key in {f.name for f in fields(Config)} and getattr(self.data, key) != value:
-                setattr(self.data, key, value)
-                changed = True
-        if changed:
-            self.save()
+        with self._lock:
+            valid = {f.name for f in fields(Config)}
+            previous = {}
+            for key, value in kwargs.items():
+                if key in valid and getattr(self.data, key) != value:
+                    previous[key] = getattr(self.data, key)
+                    setattr(self.data, key, copy.deepcopy(value))
+            if previous:
+                remember_credentials(self.data)
+                try:
+                    self.save()
+                except Exception:
+                    for key, value in previous.items():
+                        setattr(self.data, key, value)
+                    raise

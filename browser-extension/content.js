@@ -9,7 +9,7 @@
   const REPORT_INTERVAL = 3000;
   const MAX_URL = 2000;
   // Captured in this script, so old tabs are detectable after an extension update.
-  const READER_VERSION = "1.8.0";
+  const READER_VERSION = "1.9.0";
 
   function runtime() {
     if (typeof browser !== "undefined" && browser.runtime) return browser.runtime;
@@ -173,21 +173,26 @@
   }
   runtime().onMessage?.addListener((msg, sender, respond) => {
     if (!msg || msg.document !== documentID) return false;
+    if (msg.type === "validate-document") {
+      respond({valid: msg.url === location.href}); return false;
+    }
     if (msg.type === "validate-overlay") {
       respond({valid: msg.url === location.href && msg.session === overlayState?.session});
       return false;
     }
-    if (msg.type === "player-command" && ["togglePause", "seek"].includes(msg.command)) {
+    if (msg.type === "player-command" && ["togglePause", "seek", "seekTo"].includes(msg.command)) {
       if (msg.url !== location.href) { respond({status: "error", error: "Player page changed"}); return false; }
       const video = document.querySelector("video");
       if (!video) { respond({status: "error", error: "Player unavailable"}); return false; }
-      if (msg.command === "seek") {
-        const range = msg.interval;
+      if (msg.command === "seek" || msg.command === "seekTo") {
+        const restore = msg.command === "seekTo";
+        const range = restore ? {start: 0, end: msg.position, duration: msg.duration} : msg.interval;
         if (!range || ![range.start, range.end, range.duration, video.duration].every(Number.isFinite) ||
-            range.start < 0 || range.end <= range.start || range.end > video.duration ||
-            range.end - range.start > 300 || Math.abs(range.duration - video.duration) > 2 ||
-            video.currentTime < range.start || video.currentTime >= range.end) {
-          respond({status: "error", error: "AniSkip interval no longer matches this video"}); return false;
+            range.start < 0 || range.end < 0 || (restore ? range.end >= video.duration : range.end > video.duration) ||
+            Math.abs(range.duration - video.duration) > 2 ||
+            (!restore && (range.end <= range.start || range.end-range.start > 300 ||
+                          video.currentTime < range.start || video.currentTime >= range.end))) {
+          respond({status: "error", error: "Requested position no longer matches this video"}); return false;
         }
         let seekable = false;
         for (let i = 0; i < video.seekable.length; i++) {

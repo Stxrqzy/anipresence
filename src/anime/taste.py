@@ -44,7 +44,7 @@ def rank_candidates(entries,library,preferences=None,include_listed=False):
     ranked.sort(key=lambda e:(e["affinity"],e.get("mean_score") or 0),reverse=True)
     # Avoid filling the first screen with one genre when there are comparable alternatives.
     result=[];seen=Counter()
-    while ranked:
+    while ranked and len(result) < 40:
         best=max(range(len(ranked)),key=lambda i:ranked[i]["affinity"]-.6*sum(seen[g] for g in (ranked[i].get("genres") or [])[:2]))
         entry=ranked.pop(best);result.append(entry);seen.update((entry.get("genres") or [])[:2])
     return result[:40]

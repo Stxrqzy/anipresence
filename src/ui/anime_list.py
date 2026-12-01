@@ -29,6 +29,8 @@ class AnimeDelegate(QStyledItemDelegate):
         window = self.parent().window()
         if hasattr(window, "_artwork"):
             entry = window._artwork.enrich(entry, episode=self.parent().property("variant") == "history", priority=5)
+            from .spoilers import present
+            entry = present(window, entry)
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         icon = QIcon(opt.icon)
@@ -125,6 +127,9 @@ class AnimeDelegate(QStyledItemDelegate):
         font.setPixelSize(12); font.setWeight(QFont.Normal); painter.setFont(font)
         painter.setPen(QColor("#716681" if light else "#b1b1b1"))
         detail=index.data(DETAIL_ROLE) or ""
+        old_title = (index.data(Qt.UserRole + 1) or {}).get("episode_title")
+        if old_title and not entry.get("episode_title"):
+            detail = detail.replace(old_title, "")
         if self.parent().property("variant") == "history" and entry.get("episode_title"):
             old = (index.data(Qt.UserRole + 1) or {}).get("episode_title")
             if old:

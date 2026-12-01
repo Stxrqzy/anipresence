@@ -7,6 +7,15 @@ PROFILES = {
     "low": {"budget": 32, "workers": 1},
     "quality": {"budget": 192, "workers": 2},
 }
+NAVIGATION_GROUPS = {"Explore": (0, 1), "Activity": (2,), "Library": (3, 7), "Statistics": (4,)}
+
+
+def navigation_order(cfg):
+    defaults = [i for group in NAVIGATION_GROUPS.values() for i in group]
+    saved = cfg.sidebar_order
+    if saved in (list(range(8)), list(range(9)), [0,1,3,7,8,2,4,6,5]):
+        saved = []
+    return list(dict.fromkeys([*(i for i in saved if type(i) is int and i in defaults), *defaults]))
 
 
 def accessibility_qss(enabled):
@@ -29,9 +38,10 @@ def apply_profile(owner):
 
 def apply_navigation(owner):
     cfg = owner.cfg.data
-    order = list(dict.fromkeys([*(i for i in cfg.sidebar_order if type(i) is int and 0 <= i < len(owner._nav_buttons)),
-                               *range(len(owner._nav_buttons))]))
-    hidden = {i for i in cfg.sidebar_hidden_pages if type(i) is int and i != owner._settings_tab_index}
+    defaults = [i for group in NAVIGATION_GROUPS.values() for i in group]
+    order = navigation_order(cfg)
+    bottom = (owner._settings_tab_index, owner._log_tab_index)
+    hidden = {i for i in cfg.sidebar_hidden_pages if type(i) is int and i in defaults}
     signature = tuple(order), tuple(sorted(hidden))
     if signature == getattr(owner, "_sidebar_custom_signature", None):
         return
@@ -43,20 +53,32 @@ def apply_navigation(owner):
         layout.takeAt(0)
     if keep_brand:
         layout.addWidget(brand)
+    for label in getattr(owner, "_navigation_groups", []):
+        label.deleteLater()
+    owner._navigation_groups = []
+    previous = None
     for i in order:
-        if not cfg.sidebar_order and i == owner._settings_tab_index:
-            layout.addStretch(1)
+        group = next(name for name, indices in NAVIGATION_GROUPS.items() if i in indices)
+        if group != previous and i not in hidden:
+            from .sidebar import SidebarGroup
+            label = SidebarGroup(group, owner); label.setObjectName("navigationGroup")
+            layout.addWidget(label); owner._navigation_groups.append(label)
+            label.setVisible(owner._sidebar_target_width() != 80 and owner.height() >= 850)
+            previous = group
         button = owner._nav_buttons[i]
         layout.addWidget(button); button.setVisible(i not in hidden)
-    if cfg.sidebar_order:
-        layout.addStretch(1)
-    layout.addSpacing(14); layout.addWidget(owner._sidebar_account)
+    layout.addStretch(1)
+    for i in bottom:
+        layout.addWidget(owner._nav_buttons[i])
+        owner._nav_buttons[i].show()
+    layout.addSpacing(6); layout.addWidget(owner._sidebar_account)
     bar = owner._cinema_nav.layout()
     for button in owner._cinema_nav_buttons:
         bar.removeWidget(button)
-    for position, i in enumerate(order):
+    for position, i in enumerate([*order, *bottom]):
         button = owner._cinema_nav_buttons[i]
         bar.insertWidget(position, button); button.setVisible(i not in hidden)
+    owner._update_header_for_width()
 
 
 class ExperienceSettings(QWidget):
@@ -100,8 +122,33 @@ class ExperienceSettings(QWidget):
         dashboard = QPushButton("Customize V3 dashboard…")
         dashboard.clicked.connect(lambda: owner._cinema_overview.customize())
         body.addWidget(dashboard)
-        for field, label in (("spoiler_protection", "Protect unwatched episode spoilers"),
-                             ("spoiler_synopsis", "Hide title synopses"),
+        mini = QPushButton("Open floating mini companion"); mini.clicked.connect(owner._open_mini_companion)
+        body.addWidget(mini)
+        bookmarks = QPushButton("Scene bookmarks"); bookmarks.clicked.connect(lambda: owner._open_bookmarks())
+        body.addWidget(bookmarks)
+        backup = QPushButton("Backup & Restore"); backup.clicked.connect(owner._open_backup)
+        body.addWidget(backup)
+        from ..core.spoilers import level_for, set_level, LEVELS
+        body.addWidget(QLabel("Spoiler Shield · active account"))
+        self.spoiler_level = QComboBox()
+        for level in LEVELS:
+            self.spoiler_level.addItem(level.title(), level)
+        def refresh_level(*_):
+            with QSignalBlocker(self.spoiler_level):
+                self.spoiler_level.setCurrentIndex(LEVELS.index(level_for(owner.cfg.data, owner.controller.active_anilist_account)))
+        refresh_level()
+        owner.bridge.recent.connect(refresh_level)
+        def change_level():
+            set_level(owner.cfg, owner.controller.active_anilist_account, self.spoiler_level.currentData())
+            owner._details.refresh_spoilers()
+            owner._history_state = None
+            owner._on_recent(owner.controller.recent.items())
+            if getattr(owner, "_raw_detection_payload", None):
+                owner._on_detection(owner._raw_detection_payload)
+            owner.update()
+        self.spoiler_level.currentIndexChanged.connect(change_level)
+        body.addWidget(self.spoiler_level)
+        for field, label in (("spoiler_synopsis", "Standard: hide title synopses"),
                              ("spoiler_episode_titles", "Hide unwatched episode titles"),
                              ("spoiler_episode_images", "Hide unwatched episode artwork"),
                              ("spoiler_episode_descriptions", "Hide unwatched episode descriptions")):

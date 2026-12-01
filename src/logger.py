@@ -7,6 +7,12 @@ by the controller worker thread.
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from .credentials import redact_credentials
+
+
+class SafeFormatter(logging.Formatter):
+    def format(self, record):
+        return redact_credentials(super().format(record))
 
 
 def setup_logging(log_dir=None, debug=False):
@@ -17,7 +23,7 @@ def setup_logging(log_dir=None, debug=False):
         return root
 
     root.setLevel(logging.DEBUG if debug else logging.INFO)
-    fmt = logging.Formatter(
+    fmt = SafeFormatter(
         "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )

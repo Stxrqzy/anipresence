@@ -192,12 +192,15 @@ class Controller:
             port=cfg.data.extension_port, token=cfg.data.extension_token
         )
         self.extension.now_provider = self.now_playing
+        from .player_commands import PlayerCommands
+        self.player_commands = PlayerCommands()
+        self.extension.desktop_actions_provider = self.desktop_actions
         from .overlay import OverlayProtocol
         self.overlay = OverlayProtocol()
         from ..anime.skip import SkipService
         self.skip_service = SkipService()
         self.extension.overlay_provider = self.overlay.states
-        self.extension.command_provider = self.overlay.submit
+        self.extension.command_provider = self.desktop_command
 
         self._anilist_miss = {}                  # search key -> last-failed timestamp
         self._anilist_miss_reason = {}
@@ -220,13 +223,8 @@ class Controller:
         self._watch_accum = {}                     # key -> seconds since last flush
         self._watch_progress = {}                  # key -> last video.current_time
         self._watch_meta = {}                      # key -> (title, episode, website, url, cover)
-        self._anilist_sync_inflight = set()
-        self._anilist_synced = set()
-        self._anilist_sync_retry = {}
         self._anilist_sync_lock = threading.Lock()
         self._anilist_status_lock = threading.RLock()
-        self._anilist_pending = {}
-        self._anilist_pending_errors = {}
         self._anilist_pull_inflight = False
         self._anilist_pull_token = None
         self._anilist_pull_again = False
@@ -238,6 +236,8 @@ class Controller:
         self._diagnostic = {"stage": "waiting"}
         self._diagnostic_channels = {}
         self._library_fetches = set()
+        self._durable_sync_running = False
+        self._library_sync_running = False
 
     def set_custom_sites(self, sites):
         """Replace the user-defined anime-site list and sync the detectors.
@@ -357,6 +357,7 @@ class Controller:
         self._diagnostic = {"stage": "starting", "at": time.time(),
                             "generation": self._account_generation}
         try:
+            self.retry_library_mutations()
             with self._history_lock:
                 reading_account, reading_generation = self._active_account, self._account_generation
             reading_state = self.reading_tracker.update(
@@ -467,15 +468,82 @@ class Controller:
             self.bridge.open_media.emit({"generation": self._account_generation,
                                          "entry": {"anilist_id": key.anilist_id, "media_type": key.kind.value, "title": state["title"]}})
         elif job["command"] == "bookmark":
-            from .journal import Journal
-            journal = Journal(APP_DIR / "private.sqlite3", self._active_account)
-            previous = journal.get(key, state["unit"]) or {}
-            body = previous.get("body") or {}
-            tags = list(dict.fromkeys([*(body.get("tags") or []), "bookmark"]))
-            journal.save(key, state["unit"], body.get("note") or "", tags,
-                         body.get("rating"), state.get("position"), body.get("spoiler", True),
-                         previous.get("revision", 0))
+            from .bookmarks import Bookmarks
+            from .private_store import PrivateStore
+            Bookmarks(PrivateStore(self.reading_tracker.path, self._active_account)).save({
+                "media": key.key, "title": state["title"], "unit": state["unit"],
+                "timestamp": state.get("position"), "url": state["url"], "spoiler": True})
         return {"message": "Done"}
+
+    @history_locked
+    def bookmark_snapshot(self):
+        """Capture the shared controller once; no second detection or tracking loop."""
+        if not self.cfg.data.detection_enabled:
+            return None
+        reading = self.reading_state
+        if reading and reading.get("generation") == self._account_generation:
+            entry = reading["entry"]
+            body = {"media": f"anilist:MANGA:{entry['anilist_id']}", "title": entry["title"],
+                    "unit": reading["chapter"], "volume": reading.get("volume", ""), "url": reading["url"]}
+        elif self._current and self._current.media and self._current.confidence >= self.cfg.data.min_match_score:
+            data = self._ui_payload()
+            body = {"media": f"anilist:ANIME:{self._current.media.id}", "title": data["title"],
+                    "unit": str(data.get("episode") or ""), "url": data.get("url") or "",
+                    "timestamp": data.get("current_time")}
+        else:
+            return None
+        return {"generation": self._account_generation, "account": self._active_account, "body": body}
+
+    def _player_targets(self):
+        if not self._current or not self.cfg.data.detection_enabled:
+            return []
+        return [{"tab": str(tab), "url": payload["url"], "document": payload["documentID"],
+                 "playerDocument": payload["playerDocument"], "playerURL": payload["playerURL"]}
+                for tab, payload in self.extension.live_tabs()
+                if payload.get("url") == self._current.detection.url and payload.get("playerVersion") == 1
+                and payload.get("documentID") and payload.get("playerDocument") and payload.get("playerURL")
+                and (payload.get("video") or {}).get("hasVideo")]
+
+    def _player_binding(self):
+        current = self._current
+        return (self._account_generation, current.media.id if current and current.media else None,
+                current.detection.episode if current else None)
+
+    @history_locked
+    def desktop_actions(self):
+        return self.player_commands.pending(self._player_binding(), self._player_targets())
+
+    @history_locked
+    def request_player_action(self, action, generation, bookmark=None):
+        if generation != self._account_generation:
+            raise ValueError("Account changed")
+        targets = self._player_targets()
+        if len(targets) != 1:
+            raise ValueError("Requires one matching active player in the updated browser extension")
+        video = self._current.detection.video
+        if not video:
+            raise ValueError("Active video is unavailable")
+        position = None
+        if bookmark:
+            media = f"anilist:ANIME:{self._current.media.id}" if self._current.media else ""
+            if (bookmark["media"] != media or bookmark["unit"] != str(self._current.detection.episode)
+                    or bookmark.get("url") != self._current.detection.url):
+                raise ValueError("Open the bookmark's exact episode before restoring its timestamp")
+            position = bookmark.get("timestamp")
+        return self.player_commands.submit(self._player_binding(), targets[0], action, position, video.duration)
+
+    @history_locked
+    def desktop_command(self, request):
+        if not isinstance(request, dict):
+            raise ValueError("Invalid command")
+        if request.get("command") in {"desktopConfirm", "desktopResult"} and (
+                not isinstance(request.get("id"), str) or len(request["id"]) != 32):
+            raise ValueError("Invalid desktop command identity")
+        if request.get("command") == "desktopConfirm":
+            return self.player_commands.confirm(request.get("id"), self._player_binding(), self._player_targets())
+        if request.get("command") == "desktopResult":
+            return self.player_commands.finish(request.get("id"), request.get("status"), request.get("error", ""))
+        return self.overlay.submit(request)
 
     def _trace(self, stage, **fields):
         self._diagnostic = dict(self._diagnostic, stage=stage, at=time.time(), **fields)
@@ -919,77 +987,27 @@ class Controller:
         correction=self.watchlog.progress_edit(session.media.id)
         if correction and episode>correction["progress"] and session.session_start<=correction["at"]:
             return  # An explicit correction wins over the already-playing episode.
-        import hashlib
-        token = self.cfg.data.anilist_access_token.strip()
-        sync_key = (hashlib.sha256(token.encode()).hexdigest(), session.media.id, episode)
-        with self._anilist_status_lock:
-            if sync_key in self._anilist_synced or sync_key in self._anilist_sync_inflight:
-                return
-            if time.monotonic() < self._anilist_sync_retry.get(sync_key, 0):
-                return
-            self._anilist_sync_inflight.add(sync_key)
-            self._anilist_pending[sync_key] = session
-        self._emit_sync_status(activity=f"Updating episode {episode}…")
-        media_id = session.media.id
-        total = session.media.episodes
-
-        def _run():
-            try:
-                # Serialize read/update pairs and retain the token captured for
-                # this episode even if Settings changes while work is queued.
-                with self._anilist_sync_lock:
-                    if (not self.cfg.data.anilist_sync_enabled or self.stop_event.is_set()
-                            or token != self.cfg.data.anilist_access_token.strip()):
-                        return
-                    correction=self.watchlog.progress_edit(media_id)
-                    if correction and episode>correction["progress"] and session.session_start<=correction["at"]:
-                        with self._anilist_status_lock:
-                            self._anilist_pending.pop(sync_key,None)
-                            self._anilist_pending_errors.pop(sync_key,None)
-                            self._anilist_sync_retry.pop(sync_key,None)
-                        return
-                    client = AniListClient(access_token=token)
-                    try:
-                        updated = client.sync_progress(media_id, episode, total)
-                    finally:
-                        client._session.close()
-                if updated:
-                    self.bridge.log.emit(
-                        f"AniList progress updated: {session.media.display_title()} "
-                        f"episode {episode}."
-                    )
-                with self._anilist_status_lock:
-                    self._anilist_synced.add(sync_key)
-                    self._anilist_pending.pop(sync_key, None)
-                    self._anilist_pending_errors.pop(sync_key, None)
-                    self._anilist_sync_retry.pop(sync_key, None)
-                if token == self.cfg.data.anilist_access_token.strip():
-                    self.cfg.set(anilist_last_sync=time.time())
-                    self._emit_sync_status(error="", activity=f"Episode {episode} is up to date")
-            except Exception as exc:  # noqa: BLE001 - syncing must never stop detection
-                with self._anilist_status_lock:
-                    self._anilist_sync_retry[sync_key] = time.monotonic() + 60
-                    self._anilist_pending_errors[sync_key] = str(exc)
-                if token == self.cfg.data.anilist_access_token.strip():
-                    self._emit_sync_status(error=str(exc), activity=f"Episode {episode} needs retry")
-                self.bridge.log.emit(f"AniList sync failed for episode {episode}: {exc}")
-            finally:
-                with self._anilist_status_lock:
-                    self._anilist_sync_inflight.discard(sync_key)
-                    if sync_key in self._anilist_pending:
-                        self._anilist_sync_retry.setdefault(sync_key, time.monotonic() + 60)
-                self._emit_sync_status()
-
-        threading.Thread(target=_run, daemon=True).start()
+        account = self._active_account
+        if not account or account.casefold() != self.cfg.data.anilist_sync_account.casefold():
+            return
+        from .anime_sync import AnimeSyncQueue
+        from .media_identity import media_id
+        baseline = next((entry for rows in self.watchlog.anilist_sections().values() for entry in rows
+                         if media_id(entry) == session.media.id), None)
+        expected = ({"progress": baseline.get("progress", 0), "status": baseline.get("status"),
+                     "updatedAt": baseline["updated_at"]} if baseline and baseline.get("updated_at") else None)
+        queue = AnimeSyncQueue(self.reading_tracker.path, account)
+        queue.enqueue(session.media.id, episode, session.media.episodes, session.media.display_title(),
+                      time.time(), session.session_start, expected)
+        self._retry_pending_episodes()
 
     def sync_status(self):
-        import hashlib
-        token_key = hashlib.sha256(self.cfg.data.anilist_access_token.strip().encode()).hexdigest()
+        from .anime_sync import AnimeSyncQueue
+        rows = (AnimeSyncQueue(self.reading_tracker.path, self._active_account).rows()
+                if self._active_account else [])
         with self._anilist_status_lock:
-            pending = [f"{session.media.display_title()} · Episode {key[2]}"
-                       for key, session in self._anilist_pending.items() if key[0] == token_key]
-            errors = list(dict.fromkeys(error for key, error in self._anilist_pending_errors.items()
-                                        if key[0] == token_key))
+            pending = [f"{row['body']['title']} · Episode {row['body']['episode']}" for row in rows]
+            errors = list(dict.fromkeys(row["error"] for row in rows if row["error"]))
             return {'account': self.cfg.data.anilist_sync_account,
                     'last_success': self.cfg.data.anilist_last_sync,
                     'pending': pending, 'error': '; '.join(errors) or self._anilist_sync_error,
@@ -1010,19 +1028,87 @@ class Controller:
         self.sync_anilist()
 
     def _retry_pending_episodes(self, force=False):
-        import hashlib
         if (not self.cfg.data.anilist_sync_enabled or not self.cfg.data.detection_enabled
                 or self._manual or self.stop_event.is_set()):
             return
-        token_key = hashlib.sha256(self.cfg.data.anilist_access_token.strip().encode()).hexdigest()
+        from .anime_sync import AnimeSyncQueue
+        from ..anime.anilist import AniListConflict
+        account, generation, token = self._active_account, self._account_generation, self.cfg.data.anilist_access_token.strip()
+        if not account or not token or account.casefold() != self.cfg.data.anilist_sync_account.casefold():
+            return
         with self._anilist_status_lock:
-            jobs = [(key, session) for key, session in self._anilist_pending.items()
-                    if key[0] == token_key and key not in self._anilist_sync_inflight
-                    and (force or time.monotonic() >= self._anilist_sync_retry.get(key, float('inf')))]
-            for key, _ in jobs:
-                self._anilist_sync_retry.pop(key, None)
-        for _, session in jobs:
-            self._maybe_sync_anilist(session, session.detection.video)
+            if self._durable_sync_running:
+                return
+            queue = AnimeSyncQueue(self.reading_tracker.path, account)
+            jobs = [row for row in queue.rows(due=not force) if row["state"] == "pending"][:20]
+            if not jobs:
+                return
+            self._durable_sync_running = True
+        log = self.watchlog
+
+        def active():
+            return (not self.stop_event.is_set() and generation == self._account_generation
+                    and token == self.cfg.data.anilist_access_token.strip()
+                    and account == self._active_account and self.cfg.data.anilist_sync_enabled
+                    and self.cfg.data.detection_enabled and not self._manual)
+
+        def run():
+            lease = None
+            try:
+                with self._anilist_sync_lock:
+                    if not active():
+                        return
+                    lease = queue.store.acquire_sync()
+                    if not lease:
+                        return
+                    client = AniListClient(access_token=token)
+                    try:
+                        for index, operation in enumerate(jobs):
+                            if index and self.stop_event.wait(3):
+                                break
+                            if not active():
+                                break
+                            body = operation["body"]
+                            correction = log.progress_edit(operation["identity"])
+                            if (correction and body["episode"] > correction["progress"]
+                                    and body["session_start"] <= correction["at"]):
+                                queue.finish(operation, "cancelled")
+                                continue
+                            valid = lambda: active() and queue.current(operation, lease)
+                            if not valid():
+                                continue
+                            try:
+                                client.sync_progress(operation["identity"], body["episode"], body["total"],
+                                    account=account, observed_at=body["observed_at"],
+                                    expected=body.get("expected"), current=valid)
+                                remote = getattr(client, "last_progress_snapshot", None)
+                                queue.finish(operation, remote=remote)
+                                if remote and remote.get("updatedAt"):
+                                    from .media_identity import media_id
+                                    sections = log.anilist_sections()
+                                    for entries in sections.values():
+                                        for entry in entries:
+                                            if media_id(entry) == operation["identity"]:
+                                                entry.update(progress=remote["progress"], status=remote["status"],
+                                                             updated_at=remote["updatedAt"])
+                                    log.set_anilist_sections(sections)
+                                if active():
+                                    self.cfg.set(anilist_last_sync=time.time())
+                                    self._emit_sync_status(error="", activity=f"Episode {body['episode']} is up to date")
+                            except AniListConflict:
+                                queue.finish(operation, "conflict", "AniList changed; refresh and review the pending update.")
+                            except Exception:
+                                queue.retry(operation)
+                    finally:
+                        client._session.close()
+            finally:
+                if lease:
+                    queue.store.release_sync(lease)
+                with self._anilist_status_lock:
+                    self._durable_sync_running = False
+                self._emit_sync_status()
+
+        threading.Thread(target=run, daemon=True, name="anime-sync").start()
 
     @history_locked
     def _flush_watch(self, key):
@@ -1308,6 +1394,33 @@ class Controller:
         label = f"AniList account {username}" if username else "default profile"
         self.bridge.log.emit(f"Switched to {label}.")
 
+    @history_locked
+    def export_backup(self, target):
+        from .backup import create_backup
+        for key in list(self._watch_accum):
+            self._flush_watch(key)
+        self.reading_tracker.flush()
+        return create_backup(self.cfg, APP_DIR, target)
+
+    @history_locked
+    def restore_backup(self, manifest, preferences=True):
+        from .backup import restore_backup
+        for key in list(self._watch_accum):
+            self._flush_watch(key)
+        self.reading_tracker.reset()
+        result = restore_backup(self.cfg, APP_DIR, manifest, preferences)
+        self._account_generation += 1
+        self.reading_state = None; self.reading_tracker.loaded = 0
+        self.overlay.publish({}, self._account_generation)
+        self._watch_accum.clear(); self._watch_progress.clear(); self._watch_meta.clear()
+        self._last_recent_key = None; self._current = None
+        self._accounts = list(self.cfg.data.anilist_accounts)
+        self.watchlog = self._make_watchlog()
+        self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR))
+        self.bridge.detection.emit({"clear": True})
+        self.bridge.recent.emit(self.recent.items())
+        return result
+
     def remove_anilist_account(self, username):
         """Remove *username* from the account list (its save file is kept)."""
         username = (username or "").strip()
@@ -1568,6 +1681,46 @@ class Controller:
     def change_episode_progress(self, entry, episode, watched, restore=None):
         self.change_library_status(entry, "EPISODE", {"episode": episode, "watched": watched, "restore": restore})
 
+    def retry_library_mutations(self):
+        """Explicit edits remain eligible even when automatic detection is paused."""
+        from .library_editor import LibraryEditor
+        from .private_store import PrivateStore
+        account, generation = self._active_account, self._account_generation
+        token = self.cfg.data.anilist_access_token.strip()
+        if (not account or not token or self.stop_event.is_set()
+                or self.cfg.data.anilist_sync_account.casefold() != account.casefold()):
+            return
+        with self._anilist_status_lock:
+            if self._library_sync_running:
+                return
+            editor = LibraryEditor(PrivateStore(self.reading_tracker.path, account), account)
+            if not editor.store.pending(prefix="library:"):
+                return
+            self._library_sync_running = True
+        def current():
+            return (not self.stop_event.is_set() and generation == self._account_generation
+                    and token == self.cfg.data.anilist_access_token.strip())
+        def run():
+            result = {}
+            try:
+                with self._anilist_sync_lock:
+                    if not current():
+                        return
+                    client = AniListClient(access_token=token)
+                    try:
+                        result = editor.sync(client, current, self.stop_event.wait)
+                    finally:
+                        client._session.close()
+                if current() and result.get("done"):
+                    self.refresh_library()
+            except Exception:
+                result = {"error": "Library synchronization is unavailable; pending changes are retained."}
+            finally:
+                with self._anilist_status_lock:
+                    self._library_sync_running = False
+                self.bridge.library_batch.emit(dict(result, account=account, generation=generation))
+        threading.Thread(target=run, daemon=True, name="library-batch-sync").start()
+
     def change_library_status(self, entry, status, episode_edit=None):
         from .media_identity import media_id
         identity = media_id(entry)
@@ -1605,22 +1758,14 @@ class Controller:
                         restore = episode_edit.get("restore")
                         log.set_progress_edit(identity, restore.get("local") if restore else
                                               {"at": time.time(), "progress": confirmed["progress"]})
-                        import hashlib
-                        token_key=hashlib.sha256(token.encode()).hexdigest()
-                        with self._anilist_status_lock:
-                            self._anilist_synced={key for key in self._anilist_synced
-                                if key[:2]!=(token_key,identity) or key[2]<=confirmed["progress"]}
-                            for pending_key in list(self._anilist_pending):
-                                if pending_key[:2]==(token_key,identity):
-                                    self._anilist_pending.pop(pending_key,None)
-                                    self._anilist_pending_errors.pop(pending_key,None)
-                                    self._anilist_sync_retry.pop(pending_key,None)
                         if not restore:
                             result["undo"] = {"previous": confirmed["previous"],
                                               "expected": {"progress": confirmed["progress"], "status": target_status},
                                               "local": prior_edit}
                     else:
                         result["result"] = client.change_list_status(identity, status, account)
+                    from .anime_sync import AnimeSyncQueue
+                    AnimeSyncQueue(self.reading_tracker.path, account).cancel(identity)
                     sections = log.anilist_sections()
                     saved = next((e for rows in sections.values() for e in rows if media_id(e) == identity), entry)
                     sections = {label: [e for e in rows if media_id(e) != identity] for label, rows in sections.items()}
@@ -1749,6 +1894,12 @@ class Controller:
                 "progress": progress,
                 "score": item.get("score") or 0,
                 "episodes": media.episodes,
+                "duration": media.duration,
+                "season": media.season,
+                "studios": list(media.studios),
+                "media_status": media.media_status,
+                "tags": list(media.tags),
+                "is_adult": media.is_adult_content(),
                 "mean_score": media.mean_score,
                 "genres": list(media.genres),
                 "next_airing_at": media.next_airing_at,
@@ -1788,6 +1939,12 @@ class Controller:
             "status": status,
             "progress": progress,
             "episodes": media.episodes,
+            "duration": media.duration,
+            "season": media.season,
+            "studios": list(media.studios),
+            "media_status": media.media_status,
+            "tags": list(media.tags),
+            "is_adult": media.is_adult_content(),
             "seconds": progress * (media.duration or 24) * 60,
             "media_id": media.id,
             "genres": list(media.genres),
@@ -1934,6 +2091,9 @@ class Controller:
         title = "Reading privately" if self.cfg.data.privacy_mode else f"Reading {entry['title']}"
         state = "Reading" if self.cfg.data.privacy_mode else f"Chapter {reading['chapter'] or 'unknown'}"
         cover = None if self.cfg.data.privacy_mode else entry.get("cover") or None
+        from .spoilers import level_for
+        if level_for(self.cfg.data, self._active_account) == "strict":
+            state, cover = "Reading · Spoiler-free", None
         payload = {"details": title[:128], "state": state[:128], "large_image": cover, "large_text": title[:128],
                    "buttons": None, "start": None, "end": None, "media_type": "MANGA"}
         if self._should_send(payload):
@@ -1995,6 +2155,9 @@ class Controller:
             base["cover"] = ""
             base["url"] = ""
             base["media_url"] = ""
+        from .spoilers import level_for
+        if level_for(self.cfg.data, self._active_account) == "strict":
+            base.update(episode=None, episodes=None, position=0, duration=0, cover="", url="")
         return base
 
     def _update_rpc(self, details, state, cover, title, start, end, buttons, payload):

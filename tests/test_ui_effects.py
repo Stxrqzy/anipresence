@@ -27,6 +27,7 @@ def make_window(tmp_path, monkeypatch):
         monkeypatch.setattr(Controller, method, lambda *args, **kwargs: None)
     monkeypatch.setattr("src.ui.browse.catalogue", lambda *args: {"entries": [], "hasNextPage": False})
     monkeypatch.setattr("src.ui.details.load_details", lambda *args: {})
+    monkeypatch.setattr("src.anime.anilist.AniListClient.fetch_user_profile", lambda *args: "")
     windows = []
 
     def create(**settings):
@@ -44,6 +45,281 @@ def make_window(tmp_path, monkeypatch):
         window.close()
         window.deleteLater()
     app.processEvents()
+
+
+def test_organization_queue_collection_and_editor_modes(make_window, tmp_path):
+    from PySide6.QtCore import Qt
+    from src.ui.organization import OrganizationDialog, CollectionEditor
+    from src.ui.library_editor import LibraryEditorDialog
+    app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False)
+    window._library_modern.set_sections({"Watching": [
+        {"anilist_id": 1, "title": "A title", "status": "CURRENT", "progress": 2, "episodes": 12, "duration": 24}]})
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    dialog = OrganizationDialog(window)
+    wait(dialog.task)
+    assert dialog.results.count() == 1
+    assert dialog.selected()["unit"] == "3"
+    editor = LibraryEditorDialog(window)
+    wait(editor.task)
+    assert editor.model.rowCount() == 1
+    for mode in ("Poster grid", "Compact grid", "Landscape cards", "Detailed list", "Table"):
+        editor.mode.setCurrentText(mode)
+        editor.show(); app.processEvents()
+        editor.views.currentWidget().selectAll()
+        assert len(editor.selected()) == 1
+    collection = CollectionEditor(dialog)
+    collection.name.setText("Current")
+    collection.add_rule({"field": "status", "op": "eq", "value": "CURRENT"})
+    collection.validate()
+    assert collection.result() == collection.DialogCode.Accepted
+    from src.ui.smart_search import SmartSearchDialog
+    decision = SmartSearchDialog(window)
+    decision.budget.setValue(30)
+    decision.pick()
+    wait(decision.task)
+    assert decision.list.count() == 1
+    assert "24 min" in decision.list.item(0).data(Qt.UserRole)["search_source"]
+    decision.deleteLater()
+    collection.deleteLater(); editor.deleteLater(); dialog.deleteLater()
+
+
+def test_organization_small_window_themes(make_window, tmp_path):
+    from src.ui.organization import OrganizationDialog
+    from src.ui.library_editor import LibraryEditorDialog
+    app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False)
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme)
+        window._apply_stylesheet()
+        for cls in (OrganizationDialog, LibraryEditorDialog):
+            dialog = cls(window)
+            if dialog.task.running:
+                loop = QEventLoop(); dialog.task.completed.connect(loop.quit)
+                QTimer.singleShot(4000, loop.quit); loop.exec()
+                dialog.task.completed.disconnect(loop.quit)
+            dialog.resize(600, 700); dialog.show(); app.processEvents()
+            assert dialog.width() <= 600, (cls.__name__, theme, dialog.minimumSizeHint().width())
+            dialog.grab().save(str(tmp_path / f"{cls.__name__}-{theme}.png"))
+            dialog.close(); dialog.deleteLater(); app.processEvents()
+
+
+def test_workspace_home_hidden_work_and_account_switch(make_window, monkeypatch, tmp_path):
+    from src.core.dashboard import preset, save_layout
+    from src.core.private_store import PrivateStore
+    from src.core.reading import ReadingLibrary
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice",
+                              ui_layout="cinema", smooth_animations=False)
+    home = window._cinema_overview
+    ReadingLibrary(window.controller.reading_tracker.path, "Alice").save(
+        {"anilist_id": 3, "title": "Exact chapter"}, "12.50")
+    remote_calls = []
+    monkeypatch.setattr("src.anime.browse.catalogue", lambda *args: remote_calls.append(args) or {"entries": []})
+    monkeypatch.setattr("src.anime.browse.recommendations", lambda *args: remote_calls.append(args) or {"entries": []})
+    profile = preset("minimal")
+    save_layout(window.cfg, "Alice", profile)
+    window.show(); app.processEvents(); home.refresh()
+    def wait(task):
+        for _ in range(3):
+            if not task.running:
+                break
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    wait(home.workspace.task)
+    assert home.workspace.sections["queue"].results.count() == 1
+    assert not remote_calls and not home.reading_task.running
+    assert home.workspace.sections["queue"].results.item(0).text() == "Exact chapter"
+    # Hidden modules do not enqueue either storage or catalogue work.
+    all_hidden = preset("minimal"); all_hidden["hidden"] = list(all_hidden["order"])
+    save_layout(window.cfg, "Alice", all_hidden)
+    with monkeypatch.context() as hidden:
+        hidden.setattr(home.workspace.task, "submit", lambda *_: pytest.fail("Hidden module submitted work"))
+        home.refresh()
+    assert not remote_calls
+    window.controller.switch_anilist_account("Bob")
+    home.apply_sections(); home.workspace.refresh()
+    assert home.workspace.sections["queue"].results.count() == 0
+    assert home.dashboard_profile == preset()
+    wait(home.workspace.task); wait(home.reading_task)
+
+
+def test_notification_inbox_and_scoped_palette(make_window, tmp_path):
+    from PySide6.QtCore import Qt
+    from src.core.notifications import NotificationCenter
+    from src.core.private_store import PrivateStore
+    from src.core.reading import ReadingLibrary
+    from src.ui.notifications import NotificationDialog
+    from src.ui.quick_search import QuickSearch
+    app, window = make_window(anilist_username="Alice", smooth_animations=False)
+    path = window.controller.reading_tracker.path
+    center = NotificationCenter(PrivateStore(path, "Alice"))
+    center.add("queue", "test", "Queue ready", "Private to Alice", action="queue")
+    ReadingLibrary(path, "Alice").save({"anilist_id": 7, "title": "Moon book"}, "Special A")
+    def wait(task):
+        for _ in range(3):
+            if not task.running:
+                break
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    dialog = NotificationDialog(window); wait(dialog.task)
+    assert dialog.results.count() == 1
+    dialog.results.setCurrentRow(0); dialog.change(read=True); wait(dialog.writer); wait(dialog.task)
+    assert center.unread_count() == 0
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet()
+        themed = NotificationDialog(window); wait(themed.task)
+        themed.resize(600, 700); themed.show(); app.processEvents()
+        assert themed.width() <= 600
+        themed.grab().save(str(tmp_path / f"inbox-{theme}.png"))
+        themed.close(); themed.deleteLater()
+    palette = QuickSearch(window); palette.present(); wait(palette.workspace_task)
+    palette.search.setText("@reading moon")
+    assert palette.results.count() == 1
+    assert palette.results.item(0).data(Qt.UserRole)["media_type"] == "MANGA"
+    assert not palette.timer.isActive()
+    palette.search.setText("> notifications")
+    assert palette.results.count() == 1
+    window.controller._account_generation += 1
+    palette.activate(palette.results.item(0))
+    assert not palette.isVisible()
+    dialog.close(); dialog.deleteLater(); palette.deleteLater()
+
+
+def test_all_home_modules_load_without_fabricated_chapters(make_window, monkeypatch, tmp_path):
+    from src.core.dashboard import preset, save_layout
+    from src.core.reading import ReadingLibrary
+    from src.core.journal import Journal
+    from src.core.media import MediaKey
+    app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False)
+    path = window.controller.reading_tracker.path
+    ReadingLibrary(path, "Alice").save({"anilist_id": 7, "title": "Saved chapter"}, "12.50")
+    Journal(path, "Alice").save(MediaKey("MANGA", 7), "12.50", "Private note", [])
+    monkeypatch.setattr("src.anime.browse.catalogue", lambda *args: {"entries": [{"anilist_id": 1, "title": "Trending"}]})
+    monkeypatch.setattr("src.anime.browse.recommendations", lambda *args: {"entries": [{"anilist_id": 2, "title": "Suggestion"}]})
+    layout = preset(); layout["hidden"] = []
+    save_layout(window.cfg, "Alice", layout)
+    window.show(); app.processEvents()
+    home = window._cinema_overview; home.refresh()
+    for task in (home.workspace.task, home.workspace.remote, home.reading_task):
+        for _ in range(3):
+            if not task.running:
+                break
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    sections = home.workspace.sections
+    assert sections["statistics"].results.count() == 2, sections["statistics"].notice.text()
+    assert sections["journals"].results.count() == 1
+    assert sections["recommendations"].results.count() == 1
+    assert sections["trending"].results.count() == 1
+    assert sections["chapters"].results.count() == 0
+    assert "No reliable" in sections["chapters"].notice.text()
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet()
+        window.resize(600, 850); app.processEvents()
+        assert home.widget().width() <= home.viewport().width()
+        window.grab().save(str(tmp_path / f"home-{theme}.png"))
+
+
+def test_scene_bookmarks_mini_and_spoiler_account_boundary(make_window, monkeypatch, tmp_path):
+    from src.core.bookmarks import Bookmarks
+    from src.core.private_store import PrivateStore
+    from src.core.spoilers import set_level
+    from src.ui.bookmarks import BookmarkDialog
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice", smooth_animations=False)
+    service = Bookmarks(PrivateStore(window.controller.reading_tracker.path, "Alice"))
+    row = service.save({"media": "anilist:ANIME:1", "title": "Saved scene", "unit": "3", "timestamp": 42,
+                        "note": "Secret scene", "url": "https://show.example/3", "spoiler": True})
+    set_level(window.cfg, "Alice", "strict")
+    dialog = BookmarkDialog(window, identity=row["identity"])
+    if dialog.task.running:
+        loop = QEventLoop(); dialog.task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+        dialog.task.completed.disconnect(loop.quit)
+    assert dialog.results.count() == 1
+    assert "Secret scene" not in dialog.preview.text()
+    opened = []
+    monkeypatch.setattr("src.ui.bookmarks.webbrowser.open", lambda url: opened.append(url))
+    dialog.restore()
+    assert opened == ["https://show.example/3"] and "requires support" in dialog.notice.text()
+    dialog.seek()
+    assert "Requires one matching" in dialog.notice.text()
+    generation = window.controller._account_generation
+    monkeypatch.setattr(window.controller, "bookmark_snapshot", lambda: {
+        "generation": generation, "account": "Alice", "body": row["body"]}
+        if window.controller._account_generation == generation else None)
+    window._open_mini_companion()
+    mini = window._mini_companion
+    assert mini.title.text() == "Saved scene" and mini.timer.isActive()
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet(); mini.refresh()
+        mini.resize(380, 340); app.processEvents()
+        assert mini.width() <= 380
+        mini.grab().save(str(tmp_path / f"mini-{theme}.png"))
+    window.controller.switch_anilist_account("Bob"); app.processEvents(); mini.refresh()
+    assert "Saved scene" not in mini.title.text()
+    assert not mini.open.isEnabled()
+    assert not dialog.current_account()
+    mini.hide(); assert not mini.timer.isActive()
+    assert window.cfg.data.mini_companion["geometry"]
+    dialog.close(); dialog.deleteLater()
+
+
+def test_rewind_resolution_provenance_and_backup_restore_ui(make_window, tmp_path):
+    from src.ui.rewind import RewindDialog, rewind_image
+    from src.ui.backup import BackupDialog
+    from src.core.private_store import PrivateStore, account_key
+    app, window = make_window(anilist_username="Alice", smooth_animations=False)
+    rewind = RewindDialog(window)
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(6000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    wait(rewind.task)
+    assert len(rewind.canvas.slides) == 6
+    assert "measured" in rewind.canvas.slides[0]["caption"]
+    rewind.move(1); assert rewind.canvas.index == 1 and rewind.effect.opacity() == 1
+    image = rewind_image(rewind.canvas.slides[1], 1, 6, 3840, 2160)
+    assert image.width() == 3840 and image.height() == 2160 and not image.isNull()
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet()
+        themed = RewindDialog(window, rewind.snapshot)
+        themed.resize(600, 700); themed.show(); app.processEvents()
+        assert themed.width() <= 600
+        themed.grab().save(str(tmp_path / f"rewind-{theme}.png"))
+        themed.close(); themed.deleteLater()
+    backup = BackupDialog(window)
+    backup.loaded("inspect", {"manifest": {"schema": 1, "preferences": {}, "accounts": ["Alice"],
+        "documents": [{"owner": account_key("Alice"), "collection": "workspace", "identity": "restored-test",
+                       "revision": 1, "updated": 0, "body": {"value": "Restored"}}],
+        "reading_sessions": [], "histories": {}}})
+    assert backup.restore_button.isEnabled()
+    generation = window.controller._account_generation
+    backup.restore(); wait(backup.task)
+    assert window.controller._account_generation == generation+1
+    assert "Restored 1" in backup.notice.text()
+    assert PrivateStore(window.controller.reading_tracker.path, "Alice").get("workspace", "restored-test")
+    assert not rewind.current_account()
+    backup.close(); backup.deleteLater(); rewind.close(); rewind.deleteLater()
+
+
+def test_pending_sync_review_is_account_bound(make_window, tmp_path):
+    from src.core.anime_sync import AnimeSyncQueue
+    from src.ui.sync_queue import SyncQueueDialog
+    app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False)
+    queue = AnimeSyncQueue(tmp_path / "private.sqlite3", "Alice")
+    queue.enqueue(42, 3, 12, "Private title", 150, 100)
+    dialog = SyncQueueDialog(window)
+    assert dialog.rows.count() == 1
+    window.controller.switch_anilist_account("Bob")
+    dialog.refresh()
+    assert "Account changed" in dialog.notice.text()
+    assert len(queue.rows()) == 1
+    dialog.deleteLater()
 
 
 def test_reading_round_trip_and_account_boundary(make_window, tmp_path):
@@ -86,30 +362,24 @@ def test_reading_round_trip_and_account_boundary(make_window, tmp_path):
     assert ReadingLibrary(tmp_path / "private.sqlite3", "Bob").entries() == []
 
 
-def test_guide_studio_saves_revision_and_keeps_skip_local(make_window, tmp_path):
-    import uuid
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QListWidgetItem
-    from src.core.guides import GuideStore
-    app, window = make_window(anilist_accounts=["Alice"], anilist_username="Alice", smooth_animations=False)
-    window._navigate(window._guides_tab_index)
-    panel = window._guides
-    if panel.task.running:
-        loop = QEventLoop(); panel.task.completed.connect(loop.quit); QTimer.singleShot(3000, loop.quit); loop.exec()
-    panel.new(); panel.title.setText("My route")
-    row = {"id": uuid.uuid4().hex, "media": "anilist:ANIME:20", "title": "Anime",
-           "start": "1", "end": "12", "section": "Start", "note": "", "optional": False}
-    item = QListWidgetItem(); item.setData(Qt.UserRole, row); panel.list.addItem(item); panel.list.setCurrentRow(0)
-    panel.set_override("skip")
-    panel.save()
-    loop = QEventLoop(); panel.write_task.completed.connect(loop.quit); QTimer.singleShot(3000, loop.quit); loop.exec()
-    assert panel.revision == 1
-    store = GuideStore(tmp_path / "private.sqlite3", "Alice").store
-    assert store.get("guides", panel.identity)["body"]["title"] == "My route"
-    assert store.get("guide_progress", panel.identity)["body"][row["id"]] == "skip"
-    assert window.controller.watchlog.anilist_sections() == {}
-    window.controller.switch_anilist_account("Bob"); window._populate_anilist_accounts()
-    assert not panel.title.text() and panel.list.count() == 0
+def test_removed_guides_migrate_dashboard_and_do_not_surface(make_window, tmp_path):
+    from src.core.dashboard import layout_for, SECTIONS
+    from src.core.private_store import PrivateStore, account_key
+    from src.core.palette import workspace_entries, SCOPES
+    from src.core.workspace import build_workspace
+    profile = {"order": ["guides", "reading"], "hidden": ["guides"], "pinned": ["guides"],
+               "sizes": {"guides": "large"}, "densities": {"guides": "compact"}}
+    app, window = make_window(ui_layout="cinema", current_tab=8, sidebar_order=[8,5,6,7,0],
+                              dashboard_layouts={account_key(""): profile}, smooth_animations=False)
+    window.show(); app.processEvents()
+    assert window.tabbar.count() == 8 and "Guides" not in window._page_names
+    assert "guides" not in SECTIONS and "guides" not in SCOPES
+    assert layout_for(window.cfg, "")["order"][0] == "reading"
+    store = PrivateStore(tmp_path / "private.sqlite3", "")
+    store.put("guides", "archived", {"schema": 1, "title": "Archived guide", "entries": []})
+    assert not any(row.get("workspace_kind") == "guides" for row in workspace_entries(store))
+    assert "guides" not in build_workspace(store, [])
+    assert store.get("guides", "archived")  # Removing a feature never deletes private history.
 
 
 def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_path):
@@ -129,6 +399,7 @@ def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_pat
             QTimer.singleShot(3000, loop.quit); loop.exec()
             task.completed.disconnect(loop.quit)
         assert not task.running
+    window.show(); app.processEvents()
     dashboard = window._cinema_overview
     wait(dashboard.reading_task)
     dashboard.reading_at = 0; dashboard.refresh(); wait(dashboard.reading_task)
@@ -170,9 +441,9 @@ def test_expansion_narrow_layouts_and_spoiler_boundaries(make_window, tmp_path, 
     window.resize(600, 900); window.show(); app.processEvents()
     for mode in range(3):
         window.layout_combo.setCurrentIndex(mode)
-        for index, page in ((7, window._reading.library_page), (8, window._guides)):
+        for index, page in ((7, window._reading.library_page),):
             window._navigate(index); app.processEvents()
-            wait(window._reading.task if index == 7 else window._guides.task)
+            wait(window._reading.task)
             assert page.widget().width() <= page.viewport().width()
         window._navigate(window._settings_tab_index); window.settings_search.setText("performance")
         app.processEvents()
@@ -205,18 +476,18 @@ def test_sidebar_custom_order_resource_profile_and_controller_actions(make_windo
     app, window = make_window(ui_layout="cinema", smooth_animations=False)
     window.resize(1200, 900); window.show(); app.processEvents()
     editor = NavigationEditor(window)
-    editor.list.setCurrentRow(7); editor.move(-1)
+    editor.list.setCurrentRow(5); editor.move(-1)
     editor.list.item(1).setCheckState(Qt.Unchecked); editor.save()
-    assert window.cfg.data.sidebar_order[6] == 7
+    assert window.cfg.data.sidebar_order[4] == 4
     assert window._nav_buttons[1].isHidden()
     assert window._sidebar_layout.indexOf(window._brand) == 0
     assert not window._nav_buttons[window._settings_tab_index].isHidden()
     editor.deleteLater()
     settings = window.findChild(ExperienceSettings)
     settings.sidebar.setCurrentIndex(settings.sidebar.findData("compact"))
-    assert window._sidebar.width() == 68
+    assert window._sidebar.width() == 80
     window._sync_sidebar()
-    assert window._sidebar.width() == 68
+    assert window._sidebar.width() == 80
     settings.performance.setCurrentIndex(settings.performance.findData("low"))
     assert window._images.budget == 32*1024*1024
     assert window._images.pool.maxThreadCount() == 1
@@ -373,6 +644,19 @@ def test_reminder_timer_delivers_once_per_account_and_keeps_schedule_on_error(ma
     import time
     from types import SimpleNamespace
     app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice")
+    from src.core.notifications import preferences
+    from src.core.private_store import PrivateStore
+    for account in ("Alice", "Bob"):
+        PrivateStore(window.controller.reading_tracker.path, account).put(
+            "workspace", "notifications", preferences({"quiet": False}))
+    def wait():
+        task = window._notifications.task
+        for _ in range(5):
+            if not task.running:
+                break
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
     sent = []
     monkeypatch.setattr(window, "_notify", lambda title, message: sent.append((title, message)))
     monkeypatch.setattr("src.ui.app.QSystemTrayIcon.supportsMessages", lambda: True)
@@ -381,18 +665,22 @@ def test_reminder_timer_delivers_once_per_account_and_keeps_schedule_on_error(ma
     entry = {"anilist_id": 1, "title": "Airing show", "next_airing_at": now + 100,
              "next_airing_episode": 3, "progress": 2}
     window._on_library_loaded({"username": "Alice", "sections": {"Watching": [entry]}, "fetched_at": now})
+    wait()
     assert not sent
     window._airing_panel.enabled.setChecked(True)
     window._airing_tick(); window._airing_tick()
-    assert len(sent) == 1 and "Ep 3" in sent[0][1]
+    wait()
+    assert len(sent) == 1 and "Episode 3" in sent[0][1]
     window._on_library_loaded({"username": "Alice", "message": "Temporarily offline"})
     assert window._airing_panel.list.count() == 1
     assert "offline" in window._airing_panel.summary.text()
     assert window._airing_reminders.updated_at == now
     window.controller.switch_anilist_account("Bob"); window._populate_anilist_accounts()
     window._on_library_loaded({"username": "Bob", "sections": {"Watching": [entry]}, "fetched_at": now})
+    wait()
     assert len(sent) == 1
     window._airing_panel.enabled.setChecked(True)
+    wait()
     assert len(sent) == 2
     window._tray = None
 
@@ -754,6 +1042,55 @@ def test_v2_v3_sidebar_geometry_and_margins_match(make_window):
     assert window._brand.parentWidget() is window._sidebar
 
 
+def test_reference_sidebar_alignment_bottom_actions_and_popup(make_window, tmp_path):
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    from src.ui.experience import apply_navigation
+    app, window = make_window(ui_layout="cinema", anilist_accounts=["Stxrqzy", "Public"],
+        anilist_username="Stxrqzy", anilist_sessions={"stxrqzy": "test-session"},
+        smooth_animations=False, sidebar_order=[5,6,8,0,1,2,3,7,4], sidebar_hidden_pages=[5,6,8])
+    window.show()
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet()
+        for mode, width, height in (("expanded",1200,1000), ("compact",1200,1000),
+                                     ("expanded",800,750), ("automatic",600,600)):
+            window.cfg.set(sidebar_mode=mode)
+            window.resize(width,height); window._update_header_for_width(); apply_navigation(window)
+            app.processEvents()
+            account = window._sidebar_account
+            settings, log = window._nav_buttons[5], window._nav_buttons[6]
+            assert settings.isVisible() and log.isVisible()
+            assert settings.geometry().bottom() < log.y() < account.y()
+            assert all(b.geometry().bottom() < settings.y() for i,b in enumerate(window._nav_buttons)
+                       if i not in (5,6) and b.isVisible())
+            assert window._sidebar.height()-account.geometry().bottom() <= 16
+            assert account.geometry().bottom() < window._sidebar.height()
+            for button in [*window._nav_buttons, account]:
+                rect = button.icon_rect()
+                assert button.rect().contains(rect.toRect())
+                if account.compact:
+                    assert abs(rect.center().x()-button.width()/2) < 1
+                else:
+                    assert button.text() and rect.right()+12 < button.width()-26
+            assert account.compact == (mode == "compact" or width == 600)
+            window._sidebar.grab().save(str(tmp_path/f"sidebar-{theme}-{mode}-{width}.png"))
+        window._show_account_menu(); app.processEvents()
+        menu = window._account_menu
+        available = menu.screen().availableGeometry()
+        assert available.contains(menu.geometry())
+        assert next(row for row in menu.rows if row.account == "Stxrqzy").connected
+        assert not next(row for row in menu.rows if row.account == "Public").connected
+        menu.grab().save(str(tmp_path/f"accounts-{theme}.png"))
+        QTest.keyClick(menu, Qt.Key_Escape); app.processEvents()
+        assert window.controller.active_anilist_account == "Stxrqzy"
+    window._show_account_menu(); app.processEvents()
+    menu = window._account_menu
+    public = next(row for row in menu.rows if row.account == "Public")
+    public.setFocus(); QTest.keyClick(public, Qt.Key_Return); app.processEvents()
+    assert window.controller.active_anilist_account == "Public"
+    assert "Public" in window._sidebar_account.text()
+
+
 def test_overview_logo_fallback_and_account_flyout(make_window, monkeypatch, tmp_path):
     from PySide6.QtGui import QPixmap, QColor
     app, window = make_window(overview_title_logo=True, anilist_accounts=["Alice", "Bob"],
@@ -769,10 +1106,9 @@ def test_overview_logo_fallback_and_account_flyout(make_window, monkeypatch, tmp
     assert window.anime_logo.isHidden() and not window.anime_title.isHidden()
     window._show_account_menu()
     menu = window._account_menu
-    next(action for action in menu.actions() if action.text().startswith("Bob")).trigger()
+    next(row for row in menu.rows if row.account == "Bob").click()
     assert window.cfg.data.anilist_access_token == "bob-test"
     assert window.controller.active_anilist_account == "Bob"
-    menu.close()
     window._on_anilist_disconnect()
     assert "bob" not in window.cfg.data.anilist_sessions
     window._switch_account_menu("Alice")

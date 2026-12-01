@@ -208,6 +208,12 @@ class DetailsPage(QScrollArea):
         self.spoiler_reveal = QPushButton("Reveal spoilers"); self.spoiler_reveal.setCheckable(True)
         self.spoiler_reveal.toggled.connect(self.refresh_spoilers)
         extras.addWidget(self.music); extras.addWidget(self.spoiler_reveal); extras.addStretch()
+        self.queue = QPushButton("Queue")
+        self.queue.clicked.connect(lambda: self.window()._open_organization(entry=self.entry) if self.entry else None)
+        extras.insertWidget(0, self.queue)
+        self.bookmarks = QPushButton("Bookmarks")
+        self.bookmarks.clicked.connect(lambda: self.window()._open_bookmarks(self.entry) if self.entry else None)
+        self.body.addWidget(self.bookmarks)
         self.body.addLayout(extras)
         self.evidence = QPushButton("Episode evidence & adaptation map")
         self.evidence.clicked.connect(self.open_evidence); self.body.addWidget(self.evidence)
@@ -358,7 +364,8 @@ class DetailsPage(QScrollArea):
                 item.widget().deleteLater()
 
     def render_synopsis(self):
-        if self.window().cfg.data.spoiler_protection and self.window().cfg.data.spoiler_synopsis and not self.spoiler_reveal.isChecked():
+        from .spoilers import policy
+        if policy(self.window()).hides("description", self.entry, revealed=self.spoiler_reveal.isChecked()):
             self.synopsis.setText("Synopsis hidden by spoiler protection.")
             self.expand.hide(); return
         description = self.entry.get("description") or "Synopsis unavailable."
@@ -467,18 +474,21 @@ class DetailsPage(QScrollArea):
         self.logo.url = e.get("title_logo") or ""
         has_logo = bool(self.logo.url) and not self.logo.pixmap().isNull()
         self.logo.setVisible(has_logo); self.title.setVisible(not has_logo)
-        cfg = self.window().cfg.data
-        protected = cfg.spoiler_protection and not self.spoiler_reveal.isChecked()
+        from .spoilers import policy
+        shield = policy(self.window())
+        protected = shield.level != "off" and not self.spoiler_reveal.isChecked()
         state = self.episode_state() if protected else {}
         for number, art, title, description, card in self.cards:
             request=self.window().cfg.data.ui_layout!="cinema" or (self.isVisible() and not art.visibleRegion().isEmpty())
             row = self.window()._artwork.enrich(dict(self.entry, episode=number, episode_title=""), episode=True, priority=1,request=request)
-            hidden = protected and not (state.get("episodes", {}).get(number, {}).get("watched")
-                                         or number <= state.get("progress", 0))
-            art.url = "" if hidden and cfg.spoiler_episode_images else row.get("episode_art") or ""
-            title.setText(f"Episode {number}" if hidden and cfg.spoiler_episode_titles
+            reference = dict(self.entry, episode=number, progress=state.get("progress", 0))
+            if state.get("episodes", {}).get(number, {}).get("watched"):
+                reference["progress"] = number
+            hidden = lambda field: shield.hides(field, reference, revealed=self.spoiler_reveal.isChecked())
+            art.url = "" if hidden("episode_art") else row.get("episode_art") or ""
+            title.setText(f"Episode {number}" if hidden("episode_title")
                           else f"{number}. {row.get('episode_title') or 'Episode '+str(number)}")
-            desc = ("Description hidden by spoiler protection." if hidden and cfg.spoiler_episode_descriptions
+            desc = ("Description hidden by spoiler protection." if hidden("episode_description")
                     else row.get("episode_description") or "Description unavailable.")
             description.setText(desc[:150] + ("…" if len(desc) > 150 else ""))
             card.setToolTip(desc)

@@ -8,14 +8,14 @@ def navigation_icon(index, color):
     from PySide6.QtSvg import QSvgRenderer
     paths = [
         '<path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/>',
-        '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/>',
+        '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
         '<path d="M3 4v6h6M3 10a9 9 0 1 1 0 5M12 7v5l3 2"/>',
         '<rect x="3" y="4" width="7" height="17" rx="1"/><path d="m14 4 5-1 4 17-5 1zM5 8h3M5 17h3"/>',
         '<path d="M4 20V12h4v8m2 0V7h4v13m2 0V3h4v17M2 21h20"/>',
-        '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
+        '<path d="m9 3 1-2h4l1 2 2 1 2-1 2 3-1 2v3l2 2-2 3-2-1-2 1-1 3h-4l-1-3-2-1-2 1-2-3 2-2V8L3 6l2-3 2 1z" transform="translate(0 1)"/><circle cx="12" cy="11" r="3"/>',
         '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 2h4"/>',
         '<path d="M12 5C8 2 4 3 2 4v16c3-2 7-2 10 0 3-2 7-2 10 0V4c-3-2-7-2-10 1v15"/>',
-        '<path d="m2 5 6-3 8 3 6-3v17l-6 3-8-3-6 3V5zm6-3v17m8-14v17"/>',
+        '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 12h10M12 7v10"/>',
     ]
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{paths[index]}</g></svg>'
     pixmap = QPixmap(48, 48)

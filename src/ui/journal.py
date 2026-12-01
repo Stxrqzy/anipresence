@@ -83,7 +83,8 @@ class JournalDialog(QDialog):
             self.rated.setChecked(body.get("rating") is not None); self.rating.setValue(body.get("rating") or 0)
             self.bookmarked.setChecked(body.get("bookmark") is not None); self.bookmark.setValue(body.get("bookmark") or 0)
             self.spoiler.setChecked(body.get("spoiler", True)); self.notice.setText("Private entry loaded.")
-            self.unrevealed = bool(record and body.get("spoiler", True) and self.owner.cfg.data.spoiler_protection)
+            from .spoilers import policy
+            self.unrevealed = bool(record and policy(self.owner).hides("journal", annotated=body.get("spoiler", True)))
             self.note.setVisible(not self.unrevealed); self.tags.setVisible(not self.unrevealed)
             self.reveal.setVisible(self.unrevealed)
         else:

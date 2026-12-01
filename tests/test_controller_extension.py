@@ -115,8 +115,11 @@ def test_overlay_controller_validates_skips_bookmarks_and_account_boundary(tmp_p
     assert command("auto-disabled", "skip", automatic=True)["status"] == "error"
     assert command("manual-skip", "skip")["playerAction"] == "seek"
     assert command("bookmark", "bookmark")["status"] == "done"
-    record = Journal(tmp_path / "private.sqlite3", "").get(MediaKey("ANIME", 20), "5")
-    assert record["body"]["bookmark"] == 45
+    from src.core.bookmarks import Bookmarks
+    from src.core.private_store import PrivateStore
+    records = Bookmarks(PrivateStore(tmp_path / "private.sqlite3", "")).records()
+    assert len(records) == 1 and records[0]["body"]["timestamp"] == 45
+    assert Journal(tmp_path / "private.sqlite3", "").get(MediaKey("ANIME", 20), "5") is None
     request = dict(id="stale-bookmark", command="bookmark", tab="1", session=state["session"])
     ctrl.overlay.submit(request)
     ctrl.switch_anilist_account("Bob")
@@ -124,6 +127,33 @@ def test_overlay_controller_validates_skips_bookmarks_and_account_boundary(tmp_p
     ctrl.overlay.drain(ctrl._account_generation, ctrl._overlay_command)
     assert ctrl.overlay.submit(request)["status"] == "error"
     assert Journal(tmp_path / "private.sqlite3", "Bob").get(MediaKey("ANIME", 20), "5") is None
+
+
+def test_desktop_player_restore_requires_matching_episode_document_and_account(tmp_path, app, monkeypatch):
+    from src.anime.anilist import Media
+    ctrl = make_controller(tmp_path)
+    media = Media(20, title_english="Example")
+    monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (media, 100))
+    payload = dict(_payload(), documentID="document-one", tab="1", playerVersion=1,
+                   playerDocument="video-one", playerURL="https://player.example/watch")
+    ctrl.extension.report(payload); ctrl._tick_extension([("1", payload)])
+    snapshot = ctrl.bookmark_snapshot()
+    assert snapshot["body"]["unit"] == "5"
+    identity = ctrl.request_player_action("seekTo", ctrl._account_generation, snapshot["body"])
+    assert ctrl.desktop_actions()[0]["id"] == identity
+    assert ctrl.desktop_command({"id": identity, "command": "desktopConfirm"})["status"] == "ready"
+    assert not ctrl.desktop_actions()
+    with pytest.raises(ValueError):
+        ctrl.desktop_command({"id": identity, "command": "desktopConfirm"})
+    with pytest.raises(ValueError):
+        ctrl.request_player_action("seekTo", ctrl._account_generation, dict(snapshot["body"], unit="6"))
+    pending = ctrl.request_player_action("togglePause", ctrl._account_generation)
+    ctrl.extension.report(dict(payload, documentID="document-two"))
+    assert not ctrl.desktop_actions()
+    with pytest.raises(ValueError):
+        ctrl.desktop_command({"id": pending, "command": "desktopConfirm"})
+    ctrl.switch_anilist_account("Bob")
+    assert ctrl.bookmark_snapshot() is None
 
 
 def test_detection_diagnostics_clear_old_player_and_reject_account_race(tmp_path, app, monkeypatch):
@@ -214,7 +244,8 @@ def test_anilist_sync_threshold_deduplication_and_token_change(tmp_path, app, mo
     from src.core.controller import CurrentSession
 
     ctrl = make_controller(tmp_path)
-    ctrl.cfg.set(anilist_sync_enabled=True, anilist_access_token="first")
+    ctrl.switch_anilist_account("Alice")
+    ctrl.cfg.set(anilist_sync_enabled=True, anilist_access_token="first", anilist_sync_account="Alice")
     calls = []
 
     class ImmediateThread:
@@ -226,7 +257,7 @@ def test_anilist_sync_threshold_deduplication_and_token_change(tmp_path, app, mo
 
     def client(access_token):
         return SimpleNamespace(
-            sync_progress=lambda *args: calls.append((access_token, args)),
+            sync_progress=lambda *args, **kwargs: calls.append((access_token, args)),
             _session=SimpleNamespace(close=lambda: None),
         )
 
@@ -246,7 +277,7 @@ def test_anilist_sync_threshold_deduplication_and_token_change(tmp_path, app, mo
     assert len(calls) == 1
     ctrl.cfg.set(anilist_sync_enabled=True)
     ctrl._maybe_sync_anilist(session, video)
-    assert calls[-1] == ("second", (42, 1, 12))
+    assert len(calls) == 1  # a refreshed token for the same owner must not duplicate progress
 
 
 def test_failed_episode_can_retry_after_leaving_tab(tmp_path, app, monkeypatch):
@@ -256,12 +287,13 @@ def test_failed_episode_can_retry_after_leaving_tab(tmp_path, app, monkeypatch):
     from src.core.controller import CurrentSession
 
     ctrl = make_controller(tmp_path)
+    ctrl.switch_anilist_account("Alice")
     ctrl.cfg.set(anilist_access_token='token', anilist_sync_enabled=True, anilist_sync_account='Alice')
     calls = []
     class ImmediateThread:
         def __init__(self, target, **kw): self.target = target
         def start(self): self.target()
-    def update(*args):
+    def update(*args, **kwargs):
         calls.append(args)
         if len(calls) == 1:
             raise RuntimeError('offline')
@@ -274,14 +306,16 @@ def test_failed_episode_can_retry_after_leaving_tab(tmp_path, app, monkeypatch):
                              Media(id=20, title_romaji='Naruto', episodes=220), 100, 0, 'key')
     ctrl._maybe_sync_anilist(session, video)
     assert ctrl.sync_status()['pending'] == ['Naruto · Episode 5']
-    assert ctrl.sync_status()['error'] == 'offline'
+    assert ctrl.sync_status()['error'] == 'AniList unavailable; retry queued.'
     ctrl._current = None
     ctrl._retry_pending_episodes()  # cooldown still applies
     assert len(calls) == 1
-    ctrl.cfg.set(anilist_access_token='other')
+    ctrl.switch_anilist_account("Bob")
+    ctrl.cfg.set(anilist_access_token='other', anilist_sync_account="Bob")
     ctrl._retry_pending_episodes(force=True)
     assert len(calls) == 1  # never send another account's pending episode
-    ctrl.cfg.set(anilist_access_token='token')
+    ctrl.switch_anilist_account("Alice")
+    ctrl.cfg.set(anilist_access_token='token', anilist_sync_account="Alice")
     ctrl._retry_pending_episodes(force=True)
     assert len(calls) == 2
     assert not ctrl.sync_status()['pending']

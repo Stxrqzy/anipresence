@@ -9,6 +9,8 @@ from ..anime.browse import catalogue
 from ..anime.taste import profile, rank_candidates
 from ..core.reading import ReadingLibrary
 from ..core.private_store import PrivateStore
+from ..core.decision import decide, MOODS
+from ..core.organization import library_snapshot
 
 
 class SmartSearchDialog(QDialog):
@@ -27,15 +29,30 @@ class SmartSearchDialog(QDialog):
         row.addWidget(self.kind); row.addWidget(self.search, 1); row.addWidget(action("Search", self.reset)); body.addLayout(row)
         self.interpreted = text(); body.addWidget(self.interpreted)
         body.addWidget(action("Edit this media type's taste profile", self.edit_profile, "ghost"))
-        row = QHBoxLayout(); row.addWidget(text("Picker time budget (anime only)"))
+        row = QHBoxLayout(); row.addWidget(text("Time for one episode / chapter"))
         self.budget = QSpinBox(); self.budget.setRange(0, 1440); self.budget.setSpecialValueText("Any length")
         self.budget.setSuffix(" min"); self.budget.setAccessibleName("Available watching time")
         row.addWidget(self.budget); body.addLayout(row)
+        row = QHBoxLayout()
+        self.mood = QComboBox(); self.mood.addItems(list(MOODS)); self.mood.setAccessibleName("Current mood")
+        self.novelty = QComboBox(); self.novelty.addItems(["Familiar tastes", "Something different"])
+        self.novelty.setAccessibleName("Taste familiarity")
+        row.addWidget(self.mood); row.addWidget(self.novelty)
+        self.scope = QComboBox(); self.scope.addItems(["Full catalogue", "My library"])
+        self.scope.setAccessibleName("Recommendation source"); row.addWidget(self.scope)
+        body.addLayout(row)
         self.list = QListWidget(); self.list.setWordWrap(True); body.addWidget(self.list, 1)
+        from .quick_search import SearchResultDelegate
+        self.results = self.list; self.list.setItemDelegate(SearchResultDelegate(self)); self.list.setUniformItemSizes(True)
+        owner._images.ready.connect(self.list.viewport().update)
         self.list.itemActivated.connect(self.open_entry)
         row = QHBoxLayout()
         self.more = action("Next results", self.next_page); row.addWidget(self.more)
         row.addWidget(action("Pick from my queue", self.pick)); row.addWidget(action("Open selected", lambda: self.open_entry(self.list.currentItem())))
+        body.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(action("Surprise me", lambda: self.pick(surprise=True)))
+        row.addWidget(action("Add selected to Smart Queue", self.add_to_queue))
         body.addLayout(row)
         row = QHBoxLayout()
         for label, vote in (("Like", "like"), ("Less like this", "dislike"), ("Hide", "hide"), ("Undo feedback", None)):
@@ -101,16 +118,25 @@ class SmartSearchDialog(QDialog):
         self.check_account()
         if self.owner.controller._account_generation != self.account_generation:
             return
+        if self.scope.currentIndex() == 1:
+            self.pick(); return
         kind = self.kind.currentText(); parsed = interpret(self.search.text(), kind)
         filters = dict(parsed.filters, adult=False if self.owner.cfg.data.hide_adult_content else None)
         self.interpreted.setText("Interpreted filters: "+(" · ".join(parsed.labels) or "Popular titles"))
         self.generation += 1; page = self.page
         anime = [dict(e) for e in self.owner._library_modern.entries]
         self.notice.setText("Searching AniList…"); self.more.setEnabled(False)
+        mood, familiar, budget = self.mood.currentText(), self.novelty.currentIndex() == 0, self.budget.value()
         def work():
             result = catalogue(filters, page)
             library = self.library(kind, anime); preferences = self.preferences(kind)
-            ranked = rank_candidates(result["entries"], library, preferences)
+            normalized = library_snapshot(library if kind == "ANIME" else [], library if kind == "MANGA" else [])
+            candidates = library_snapshot(result["entries"] if kind == "ANIME" else [], result["entries"] if kind == "MANGA" else [])
+            listed = {e["media_key"]: e["status"] for e in normalized}
+            candidates = [dict(e, status=listed.get(e["media_key"], e["status"])) for e in candidates]
+            rules = (PrivateStore(self.path, self.account).get("workspace", "queue") or {}).get("body") or {}
+            ranked = decide(candidates, normalized, preferences, kind=kind, mood=mood, minutes=budget,
+                            familiar=familiar, reading_minutes=rules.get("reading_minutes", 10))
             weights = profile(library, preferences)
             result.update(entries=ranked, profile=weights.most_common(5))
             return result
@@ -125,7 +151,12 @@ class SmartSearchDialog(QDialog):
                         if not (self.owner.cfg.data.hide_adult_content and e.get("is_adult"))]
         self.list.clear()
         for entry in self.entries:
-            item = QListWidgetItem(f"{entry['title']}\n{entry.get('suggestion_reason') or 'From your queue'}")
+            reasons = entry.get("decision_reasons") or [entry.get("suggestion_reason") or "From your library"]
+            commitment = entry.get("commitment_minutes")
+            entry["search_source"] = ("~" if entry.get("time_estimated") else "")+f"{commitment:g} min" if commitment else "Time unknown"
+            entry["search_source"] += " · "+reasons[0]
+            item = QListWidgetItem(f"{entry['title']}\n"+"\n".join(reasons))
+            item.setToolTip("\n".join(reasons)+("\nReading time is an estimate per chapter." if entry.get("time_estimated") else ""))
             item.setData(Qt.UserRole, entry); self.list.addItem(item)
         self.more.setEnabled(bool(result.get("hasNextPage")))
         self.notice.setText(f"{len(self.entries)} candidates · Ranking is within this page, not the whole catalogue.\n"
@@ -133,26 +164,45 @@ class SmartSearchDialog(QDialog):
         if self.entries:
             self.list.setCurrentRow(0)
 
-    def pick(self):
+    def pick(self, surprise=False):
         self.check_account()
         if self.owner.controller._account_generation != self.account_generation:
             return
         kind = self.kind.currentText(); anime = [dict(e) for e in self.owner._library_modern.entries]
-        budget = self.budget.value() if kind == "ANIME" else 0
+        budget = self.budget.value()
         hide_adult = self.owner.cfg.data.hide_adult_content
+        parsed = interpret(self.search.text(), kind); filters = parsed.filters
+        mood, familiar = self.mood.currentText(), self.novelty.currentIndex() == 0
+        import uuid
+        seed = uuid.uuid4().hex if surprise else ""
         self.generation += 1
         def work():
             library = self.library(kind, anime); preferences = self.preferences(kind)
-            pool = [e for e in library if (e.get("status") in {"PLANNING", "CURRENT", "REPEATING"} or e.get("queued"))
+            normalized = library_snapshot(library if kind == "ANIME" else [], library if kind == "MANGA" else [])
+            pool = [e for e in normalized if e["status"] in {"PLANNING", "CURRENT", "REPEATING", "PAUSED"}
                     and not (hide_adult and e.get("is_adult"))
-                    and (not budget or 0 < (e.get("duration") or 0) <= budget)]
-            # A picker must include the user's queued titles, unlike discovery recommendations.
-            scored = rank_candidates(pool, library, preferences, include_listed=True)
-            return {"entries": scored[:1], "hasNextPage": False, "profile": profile(library, preferences).most_common(5)}
-        self.interpreted.setText("Picker: current / planned titles and your reading queue. "
-                                + (f"Known movie or episode runtime ≤{budget} minutes; unknown runtimes excluded."
-                                   if budget else "No reading time is inferred from chapter counts."))
+                    and not set(filters.get("exclude_genres", [])) & set(e.get("genres") or [])
+                    and (not filters.get("format") or e.get("format") == filters["format"])
+                    and (not filters.get("country") or e.get("country") == filters["country"])
+                    and (not parsed.remainder or parsed.remainder.casefold() in e.get("title", "").casefold())]
+            rules = (PrivateStore(self.path, self.account).get("workspace", "queue") or {}).get("body") or {}
+            scored = decide(pool, normalized, preferences, kind=kind, mood=mood, minutes=budget,
+                genres=[filters["genre"]] if filters.get("genre") else [],
+                minimum_score=filters["score"]+1 if "score" in filters else 0,
+                year_from=filters.get("year"), year_to=filters.get("year"),
+                max_units=filters.get("episodes_max", filters.get("chapters_max")),
+                releasing=filters.get("status", ""), familiar=familiar, surprise=seed,
+                reading_minutes=rules.get("reading_minutes", 10))
+            return {"entries": scored[:1] if surprise else scored, "hasNextPage": False,
+                    "profile": profile(library, preferences).most_common(5)}
+        self.interpreted.setText("Your current / planned / paused library · "+(" · ".join(parsed.labels) or "All eligible titles")+
+                                "\nReading time uses your configured estimate. Unknown anime runtimes are excluded when a time budget is set.")
         self.task.submit(self.generation, work)
+
+    def add_to_queue(self):
+        item = self.list.currentItem()
+        if item and self.owner.controller._account_generation == self.account_generation:
+            self.owner._open_organization(entry=item.data(Qt.UserRole))
 
     def feedback(self, vote):
         item = self.list.currentItem()
