@@ -1,10 +1,26 @@
 # AniPresence 3.5 — implementation and acceptance ledger
 
-Status: **local code/UI/package acceptance passed, including the sidebar/removal
-revision**. The current scope and final artifact supersede the earlier build.
-Desktop version advanced to **3.5.0**, extension **1.9.0**, after regression and
-pre-release Windows bundle checks. The follow-up request authorizes a local
-commit and `v3.5.0` tag after verification. Publication remains manual.
+Status: **3.5.1 installer built and verified**, including the popup/account/airing
+follow-up. Extension version remains **1.9.0**. The requested default workflow is
+now validation, installer build/verification, commit and annotated release tag.
+Publication remains manual.
+
+## 3.5.1 installer acceptance
+
+- `installer/AniPresence-Setup-3.5.1.exe`: **44,497,264 bytes**.
+  SHA256: `f572ef77699edcfa5739d9c9b1fe6aa066660beedf7b8cd2ec6398f564623a70`.
+- Built with `scripts/build.ps1`; `installer/update.json` version, URL and hash
+  match the new artifact. Release tag: `v3.5.1`.
+- **232/232** archive entries passed integrity checks. The extracted installer
+  passed **55 required-module** checks, removed-module exclusion, exact extension
+  comparisons and runtime-data exclusion.
+- Extracted executable SHA256:
+  `da7c763b10294c791ed07c20350e15dcc269d862f51a3386c7734aefe47d7980`.
+- V3 Reading, V2 Library and V1 Reading launch and orderly shutdown passed with
+  exit code 0 and no logged errors.
+- Verification report:
+  `%LOCALAPPDATA%\Temp\opencode\anipresence-351-installer\verification\verification.json`.
+- The 3.5.0 installer/build records below are historical.
 
 ## Sidebar and account revision; Guides removal
 
@@ -305,7 +321,7 @@ UI presence alone is not acceptance. Remaining requirements are not delivered.
 - At this earlier packaging gate, all work remained uncommitted. The subsequent
   sidebar request authorizes the local commit/tag; publication remains manual.
 
-## Unreleased popup/account/airing follow-up
+## 3.5.1 popup/account/airing follow-up
 
 - Shared branded modal surfaces with static blurred backdrops; redesigned inbox,
   checkable/reorderable dashboard sections and scoped Command Palette.
@@ -329,9 +345,9 @@ UI presence alone is not acceptance. Remaining requirements are not delivered.
   `%LOCALAPPDATA%\Temp\opencode\anipresence-popup-build\verification\verification.json`.
   Bundle executable SHA256:
   `1d73411be296198ee7edd1dd24c0f173572848076812c3de20dea0e09c9438e6`.
-- This follow-up is recorded under the annotated tag `v3.5.0-ui.1`. The existing
-  `v3.5.0` tag and installer identify the preceding sidebar release; this
-  verification is of the new application bundle, not a replacement installer.
+- Initial source/bundle acceptance was recorded under `v3.5.0-ui.1`.
+  The subsequent `v3.5.1` installer acceptance above supersedes that bundle-only
+  packaging status.
 
 ## Remaining boundaries
 

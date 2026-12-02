@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.5.1 — Workspace UI polish
 
 - Reference-style Notifications, Customize Dashboard and Command Palette with
   branded rounded surfaces, blurred backdrops and keyboard controls.
