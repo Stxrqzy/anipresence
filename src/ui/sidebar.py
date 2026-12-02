@@ -1,5 +1,6 @@
 """Reference-style navigation and an account flyout with explicit text geometry."""
-from PySide6.QtCore import Qt, QRectF, QSize, QPoint, QTimer
+from PySide6.QtCore import (Qt, QRectF, QSize, QPoint, QTimer, QPropertyAnimation,
+                           QParallelAnimationGroup, QEasingCurve)
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QIcon
 from PySide6.QtWidgets import (QPushButton, QWidget, QFrame, QVBoxLayout, QScrollArea,
                               QApplication, QSizePolicy)
@@ -199,6 +200,10 @@ class AccountPopup(QFrame):
     def __init__(self, owner):
         super().__init__(owner, Qt.Popup | Qt.FramelessWindowHint)
         self.owner = owner
+        self._closing = False
+        self._close_complete = False
+        self._after_close = None
+        self.motion = None
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setObjectName("accountSwitcher")
@@ -269,18 +274,57 @@ class AccountPopup(QFrame):
 
     def closeEvent(self, event):
         self.stop.set()
+        if not self._close_complete and self.isVisible() and self.animated():
+            event.ignore()
+            if not self._closing:
+                self._closing = True
+                self.setEnabled(False)
+                self.animate(False)
+            return
         super().closeEvent(event)
+        callback, self._after_close = self._after_close, None
+        if callback:
+            callback()
+
+    def animated(self):
+        return self.owner.cfg.data.smooth_animations and self.owner.cfg.data.performance_profile != "low"
+
+    def animate(self, opening):
+        if self.motion:
+            self.motion.stop()
+            self.motion.deleteLater()
+        self.motion = QParallelAnimationGroup(self)
+        opacity = QPropertyAnimation(self,b"windowOpacity")
+        opacity.setStartValue(0.0 if opening else self.windowOpacity())
+        opacity.setEndValue(1.0 if opening else 0.0)
+        position = QPropertyAnimation(self,b"pos")
+        end = self.pos()
+        position.setStartValue(end+QPoint(0,10) if opening else end)
+        position.setEndValue(end if opening else end+QPoint(0,8))
+        for animation in (opacity, position):
+            animation.setDuration(170 if opening else 130)
+            animation.setEasingCurve(QEasingCurve.OutCubic if opening else QEasingCurve.InCubic)
+            self.motion.addAnimation(animation)
+        if not opening:
+            self.motion.finished.connect(self.finish_close)
+        self.motion.start()
+
+    def finish_close(self):
+        self._close_complete = True
+        self.close()
 
     def update_rows(self):
         for row in self.rows:
             row.update()
 
     def choose(self, account):
-        self.close()
-        self.owner._switch_account_menu(account)
+        self.run_action(lambda: self.owner._switch_account_menu(account))
 
     def run_action(self, callback):
-        self.close(); callback()
+        if self._closing:
+            return
+        self._after_close = callback
+        self.close()
 
     def present(self, anchor):
         origin = anchor.mapToGlobal(QPoint(anchor.width()+8, anchor.height()))
@@ -293,6 +337,8 @@ class AccountPopup(QFrame):
         x = max(available.left(), min(x, available.right()-self.width()+1))
         y = max(available.top(), min(origin.y()-self.height(), available.bottom()-self.height()+1))
         self.move(x,y); self.show()
+        if self.animated():
+            self.animate(True)
         next((row for row in self.rows if row.selected), self.rows[0]).setFocus()
 
     def keyPressEvent(self, event):

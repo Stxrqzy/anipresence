@@ -189,6 +189,123 @@ def test_notification_inbox_and_scoped_palette(make_window, tmp_path):
     dialog.close(); dialog.deleteLater(); palette.deleteLater()
 
 
+def test_reference_popups_dashboard_controls_and_airing_cards(make_window, tmp_path):
+    import time
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+    from src.ui.dashboard import DashboardEditor
+    from src.ui.notifications import NotificationDialog
+    from src.ui.quick_search import QuickSearch
+    from src.core.notifications import NotificationCenter
+    from src.core.private_store import PrivateStore
+    app, window = make_window(ui_layout="cinema", anilist_username="Alice", smooth_animations=False)
+    window.resize(1200,900); window.show(); app.processEvents()
+    center = NotificationCenter(PrivateStore(window.controller.reading_tracker.path,"Alice"))
+    center.add("extension","fixture","Browser connection lost","Open detection diagnostics to review the current connection.",action="diagnostics")
+    center.add("recaps","fixture","Your activity is ready","Explore your recorded watching and reading activity.",action="insights")
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit)
+            QTimer.singleShot(4000,loop.quit);loop.exec();task.completed.disconnect(loop.quit)
+        assert not task.running
+    for theme in ("dark","light","oled"):
+        window.cfg.set(theme=theme);window._apply_stylesheet()
+        for width in (820,560):
+            for cls in (NotificationDialog,DashboardEditor,QuickSearch):
+                dialog = cls(window)
+                if cls is QuickSearch:
+                    dialog.present();wait(dialog.workspace_task)
+                    dialog.search.setText("> ")
+                    dialog.scope_buttons["reading"].click()
+                    assert dialog.search.text().startswith("@reading")
+                    dialog.search.setText("> ")
+                elif cls is NotificationDialog:
+                    wait(dialog.task)
+                dialog.resize(width,640);dialog.show();app.processEvents()
+                assert dialog.width() <= width, (cls.__name__, dialog.minimumSizeHint())
+                assert dialog.backdrop is not None and dialog.backdrop.isVisible()
+                if cls is DashboardEditor:
+                    item = dialog.list.item(0); old = item.checkState()
+                    rect = dialog.list.visualItemRect(item)
+                    QTest.mouseClick(dialog.list.viewport(),Qt.LeftButton,pos=QPoint(rect.left()+42,rect.center().y()))
+                    assert item.checkState() != old
+                    QTest.keyClick(dialog.list,Qt.Key_Space)
+                    assert item.checkState() == old
+                    dialog.move(1)
+                    assert dialog.list.item(1) is item
+                dialog.grab().save(str(tmp_path/f"{cls.__name__}-{theme}-{width}.png"))
+                dialog.reject();app.processEvents()
+                assert dialog.backdrop is None
+                dialog.deleteLater();app.processEvents()
+        panel = window._airing_panel
+        window._navigate(window._library_tab_index);window._show_next_airing()
+        panel.set_schedule("Alice",[{"anilist_id":1,"title":"An upcoming series",
+            "next_airing_episode":10,"next_airing_at":time.time()+3*86400+4567}],
+            {"enabled":False,"lead_minutes":15},time.time())
+        app.processEvents()
+        assert panel.clock.isActive()
+        panel.grab().save(str(tmp_path/f"airing-{theme}.png"))
+        window._show_library_calendar(False);app.processEvents()
+        assert not panel.clock.isActive()
+    for details in (window._details_v2,window._details_v3):
+        assert not any("evidence" in button.text().lower() for button in details.findChildren(QPushButton))
+
+
+def test_account_switch_animation_loading_and_reduced_motion(make_window, tmp_path):
+    from PySide6.QtTest import QTest
+    app, window = make_window(ui_layout="cinema",anilist_accounts=["Alice","Bob"],anilist_username="Alice",
+                              smooth_animations=True)
+    window.show();app.processEvents()
+    window._show_account_menu();menu = window._account_menu
+    assert menu.motion.state() == QAbstractAnimation.Running
+    QTest.qWait(200)
+    assert menu.windowOpacity() > .99
+    next(row for row in menu.rows if row.account=="Bob").click()
+    assert menu._closing and window.controller.active_anilist_account == "Alice"
+    QTest.qWait(170)
+    assert window.controller.active_anilist_account == "Bob"
+    assert window._account_transition.isVisible()
+    window._account_transition.grab().save(str(tmp_path/"switching.png"))
+    QTest.qWait(650)
+    assert not window._account_transition.isVisible() and not window._account_transition.clock.isActive()
+    window.cfg.set(smooth_animations=False)
+    window._show_account_menu();menu = window._account_menu
+    assert menu.motion is None
+    next(row for row in menu.rows if row.account=="Alice").click()
+    app.processEvents()
+    assert window.controller.active_anilist_account == "Alice"
+    assert not window._account_transition.isVisible()
+    window.cfg.set(smooth_animations=True,performance_profile="low")
+    window._switch_account_menu("Bob")
+    assert not window._account_transition.clock.isActive()
+    app.processEvents()
+    assert not window._account_transition.isVisible()
+
+
+def test_oauth_client_secret_reused_across_accounts_and_disconnect(make_window, monkeypatch):
+    captured = []
+    class Login:
+        def __init__(self, client_id, complete, client_secret=""):
+            captured.append((client_id,client_secret)); self.launch_url="https://example.org/login"
+        def start(self): pass
+        def cancel(self): pass
+    monkeypatch.setattr("src.anime.oauth.OAuthLogin",Login)
+    monkeypatch.setattr("src.ui.app.webbrowser.open",lambda *_: True)
+    app, window = make_window(anilist_client_id="123",anilist_accounts=["Alice","Bob"],anilist_username="Alice",
+                              smooth_animations=False)
+    window.anilist_secret_edit.setText("shared-private-client-secret")
+    window._on_anilist_login()
+    assert captured[-1] == ("123","shared-private-client-secret")
+    window._on_anilist_login()  # Cancel this attempt, not the saved application credential.
+    window._switch_account_menu("Bob")
+    window._on_anilist_disconnect()
+    window._on_anilist_login()
+    assert captured == [("123","shared-private-client-secret")]*2
+    assert ConfigManager(window.cfg.path).data.anilist_client_secret == "shared-private-client-secret"
+    window._on_anilist_login()
+
+
 def test_all_home_modules_load_without_fabricated_chapters(make_window, monkeypatch, tmp_path):
     from src.core.dashboard import preset, save_layout
     from src.core.reading import ReadingLibrary
@@ -1107,6 +1224,8 @@ def test_overview_logo_fallback_and_account_flyout(make_window, monkeypatch, tmp
     window._show_account_menu()
     menu = window._account_menu
     next(row for row in menu.rows if row.account == "Bob").click()
+    from PySide6.QtTest import QTest
+    QTest.qWait(220)
     assert window.cfg.data.anilist_access_token == "bob-test"
     assert window.controller.active_anilist_account == "Bob"
     window._on_anilist_disconnect()

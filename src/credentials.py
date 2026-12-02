@@ -15,7 +15,7 @@ _lock = threading.Lock()
 
 
 def remember_credentials(config):
-    values = [config.anilist_access_token, config.tmdb_credential, config.extension_token]
+    values = [config.anilist_access_token, config.anilist_client_secret, config.tmdb_credential, config.extension_token]
     values.extend(config.anilist_sessions.values())
     values.extend(item.get("token") for item in config.companion_sessions.values() if isinstance(item, dict))
     with _lock:
@@ -32,7 +32,7 @@ def redact_credentials(text):
 
 
 SECRET_FIELDS = {
-    "anilist_access_token": "", "anilist_sessions": {},
+    "anilist_access_token": "", "anilist_client_secret": "", "anilist_sessions": {},
     "companion_sessions": {}, "tmdb_credential": "", "extension_token": "",
 }
 

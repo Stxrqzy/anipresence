@@ -16,9 +16,12 @@ def test_backup_credential_free_roundtrip_conflicts_and_no_sync_replay(tmp_path)
     source = tmp_path / "source"; source.mkdir()
     cfg = ConfigManager(source / "config.json")
     cfg.set(anilist_accounts=["Alice"], anilist_username="Alice", anilist_access_token="sensitive-token-value",
-            anilist_sync_account="Alice", anilist_sessions={"alice": "sensitive-token-value"}, theme="light")
+            anilist_sync_account="Alice", anilist_sessions={"alice": "sensitive-token-value"},
+            anilist_client_secret="saved-client-secret", theme="light")
     store = PrivateStore(source / "private.sqlite3", "Alice")
     store.put("guides", "old-guide", {"schema": 1, "title": "Archived route", "entries": []})
+    store.put("evidence", "anilist:ANIME:20", {"spans": [{"kind":"classification","first":1,"last":2,
+              "category":"mixed","source":"https://example.org/citation","note":""}]})
     mark = Bookmarks(store).save({"media": "anilist:MANGA:1", "title": "Book", "unit": "12.50", "note": "Private note"})
     store.put("reading", "anilist:MANGA:1", {"anilist_id": 1, "chapter": "12.50", "volume": "Special A"},
               enqueue={"progress": 12})
@@ -30,6 +33,7 @@ def test_backup_credential_free_roundtrip_conflicts_and_no_sync_replay(tmp_path)
     with zipfile.ZipFile(archive) as zipped:
         raw = zipped.read("backup.json")
     assert b"sensitive-token-value" not in raw and b"protected_credentials" not in raw
+    assert b"saved-client-secret" not in raw and b"anilist_client_secret" not in raw
     manifest = read_backup(archive)
     target = tmp_path / "target"; target.mkdir()
     restored_cfg = ConfigManager(target / "config.json")
@@ -38,6 +42,7 @@ def test_backup_credential_free_roundtrip_conflicts_and_no_sync_replay(tmp_path)
     assert result["inserted"] >= 3 and result["histories"] == 1
     restored = PrivateStore(target / "private.sqlite3", "Alice")
     assert restored.get("guides", "old-guide")["body"]["title"] == "Archived route"
+    assert restored.get("evidence", "anilist:ANIME:20")["body"]["spans"][0]["category"] == "mixed"
     assert restored.get("bookmarks", mark["identity"])["body"]["note"] == "Private note"
     assert restored.get("reading", "anilist:MANGA:1")["body"]["chapter"] == "12.50"
     assert restored_cfg.data.anilist_access_token == "keep-my-existing-token"

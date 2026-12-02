@@ -133,6 +133,13 @@ def validate_backup(value):
         elif collection in {"guides", "guides_revisions"}:
             from .legacy_guides import validate_guide
             validate_guide(body)
+        elif collection == "evidence":
+            from .legacy_evidence import validate_span
+            spans = body.get("spans", [])
+            if not isinstance(spans, list) or len(spans) > 1000:
+                raise ValueError("Invalid archived evidence")
+            for span in spans:
+                validate_span(span)
         elif collection == "reading":
             MediaKey("MANGA", body.get("anilist_id")); ReadingPosition(body.get("chapter", ""), body.get("volume", ""))
     for row in sessions:

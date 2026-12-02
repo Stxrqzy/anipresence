@@ -116,6 +116,7 @@ class Config:
     anilist_sync_enabled: bool = False
     anilist_access_token: str = field(default="", repr=False)
     anilist_client_id: str = ""
+    anilist_client_secret: str = field(default="", repr=False)
     anilist_sync_account: str = ""
     anilist_last_sync: float = 0.0
     custom_sites: list = field(default_factory=list)   # [{"name": str, "host": str}]

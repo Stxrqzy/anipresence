@@ -15,6 +15,7 @@ def test_real_dpapi_migration_roundtrip_and_no_plaintext(tmp_path):
         "anilist_username": "Alice", "anilist_sessions": {"bob": "test-bob-secret"},
         "companion_sessions": {"alice": {"token": "test-companion-secret"}},
         "extension_token": "test-bridge-secret", "tmdb_credential": "test-tmdb-secret",
+        "anilist_client_secret": "test-oauth-client-secret",
         "theme": "oled",
     }
     path.write_text(json.dumps(secrets), encoding="utf-8")
@@ -22,7 +23,7 @@ def test_real_dpapi_migration_roundtrip_and_no_plaintext(tmp_path):
     assert not cfg.credential_error
     text = path.read_text(encoding="utf-8")
     assert "windows-dpapi-user-v1" in text
-    for token in ("test-anilist-secret", "test-bob-secret", "test-companion-secret", "test-bridge-secret", "test-tmdb-secret"):
+    for token in ("test-anilist-secret", "test-bob-secret", "test-companion-secret", "test-bridge-secret", "test-tmdb-secret", "test-oauth-client-secret"):
         assert token not in text
         assert token not in repr(cfg.data)
     assert cfg.data.anilist_sessions["alice"] == "test-anilist-secret"
@@ -30,6 +31,7 @@ def test_real_dpapi_migration_roundtrip_and_no_plaintext(tmp_path):
     loaded = ConfigManager(path)
     assert loaded.data.anilist_sessions == cfg.data.anilist_sessions
     assert loaded.data.extension_token == secrets["extension_token"]
+    assert loaded.data.anilist_client_secret == secrets["anilist_client_secret"]
     assert loaded.data.theme == "light"
     loaded.set(anilist_access_token="", anilist_sessions={})
     assert ConfigManager(path).data.anilist_sessions == {}
@@ -77,9 +79,14 @@ def test_logs_redact_registered_secrets_and_tracebacks(tmp_path):
     from src.logger import SafeFormatter
     from src.core.activity import ActivityJournal
     cfg = ConfigManager(tmp_path / "config.json")
-    cfg.set(anilist_access_token="private-token-in-error")
-    record = logging.LogRecord("test", logging.ERROR, "", 1, "Failed: %s", ("private-token-in-error",), None)
-    assert "private-token-in-error" not in SafeFormatter().format(record)
+    cfg.set(anilist_access_token="private-token-in-error", anilist_client_secret="private-client-secret-in-error")
+    record = logging.LogRecord("test", logging.ERROR, "", 1, "Failed: %s %s",
+                               ("private-token-in-error", "private-client-secret-in-error"), None)
+    formatted = SafeFormatter().format(record)
+    assert "private-token-in-error" not in formatted
+    assert "private-client-secret-in-error" not in formatted
     journal = ActivityJournal(tmp_path / "activity.json")
-    journal.add("Error", "Bearer private-token-in-error")
-    assert "private-token-in-error" not in journal.path.read_text(encoding="utf-8")
+    journal.add("Error", "Bearer private-token-in-error client private-client-secret-in-error")
+    text = journal.path.read_text(encoding="utf-8")
+    assert "private-token-in-error" not in text
+    assert "private-client-secret-in-error" not in text

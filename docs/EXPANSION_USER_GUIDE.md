@@ -45,9 +45,8 @@ not generate reading time. Completion suggestions still require confirmation.
 - **Music:** choose an exact AniList-mapped AnimeThemes edition, load its themes,
   and reveal details when ready. Source and available listening links open in
   your browser. The application does not download recordings.
-- **Episode evidence & adaptation map:** enter cited classifications or exact
-  episode-to-chapter spans. These are private user-cited claims, not automatic
-  verification. Conflicting sources remain separate; absent coverage is unknown.
+- **Episode evidence & adaptation map:** removed in the current workspace.
+  Existing private records remain archived and included in data backups.
 - **Franchise:** optionally include manga/novels and cross-media adaptations.
 
 **Settings → Experience** offers spoiler protection with separate synopsis,

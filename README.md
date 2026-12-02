@@ -807,8 +807,10 @@ Set its redirect URL to **`http://127.0.0.1:8794/callback`** and paste its publi
 client ID into the Settings field. If AniList returns **unsupported_grant_type**,
 also enter that application's **Client Secret** in the password field. This
 selects AniList's authorization-code grant, which exchanges the returned code
-for an access token. The secret is used only for that login attempt, cleared from
-the field when login starts, and never saved in config or bundled in releases.
+for an access token. The secret is saved for subsequent account sign-ins and
+protected with current-user Windows DPAPI. Switching or disconnecting accounts
+keeps it; clear the password field to forget it. Credentials are excluded from
+data backups and bundled releases.
 Without a secret, the implicit grant remains available for clients that support it.
 Then **Connect AniList** opens your default browser, and the returned token is saved
 automatically. Login expires after three minutes and can be cancelled. The

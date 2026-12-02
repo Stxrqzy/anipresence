@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Reference-style Notifications, Customize Dashboard and Command Palette with
+  branded rounded surfaces, blurred backdrops and keyboard controls.
+- Animated account flyout and branded account-switch workspace loading screen,
+  respecting reduced motion and the low-resource profile.
+- Save the AniList client secret using protected credential storage and reuse it
+  across account sign-ins; exclude it from backups and redact it from diagnostics.
+- Poster-based Next airing cards with local broadcast times and live countdowns.
+- Removed Episode Evidence / Adaptation Map; existing records remain archived
+  and supported by additive backups.
+
 ## 3.5.0 — The Intelligent Experience
 
 - Reference-style compact/expanded sidebar, centered avatars and properly laid-out

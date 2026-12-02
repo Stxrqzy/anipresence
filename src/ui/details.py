@@ -215,8 +215,6 @@ class DetailsPage(QScrollArea):
         self.bookmarks.clicked.connect(lambda: self.window()._open_bookmarks(self.entry) if self.entry else None)
         self.body.addWidget(self.bookmarks)
         self.body.addLayout(extras)
-        self.evidence = QPushButton("Episode evidence & adaptation map")
-        self.evidence.clicked.connect(self.open_evidence); self.body.addWidget(self.evidence)
         self.hero = Hero()
         hero_layout = QHBoxLayout(self.hero); hero_layout.setContentsMargins(24, 28, 24, 28); hero_layout.setSpacing(28)
         self.poster = Artwork(); self.poster.setFixedSize(180, 270); hero_layout.addWidget(self.poster, 0, Qt.AlignTop)
@@ -287,14 +285,6 @@ class DetailsPage(QScrollArea):
             self.notice.setText("Match this title with AniList to load music metadata."); return
         from .music import MusicDialog
         dialog = MusicDialog(self.window(), self.entry)
-        dialog.exec(); dialog.deleteLater()
-
-    def open_evidence(self):
-        from ..core.media_identity import media_id
-        if not media_id(self.entry):
-            self.notice.setText("Match this title with AniList before adding evidence."); return
-        from .evidence import EvidenceDialog
-        dialog = EvidenceDialog(self.window(), self.entry)
         dialog.exec(); dialog.deleteLater()
 
     def open_journal(self):

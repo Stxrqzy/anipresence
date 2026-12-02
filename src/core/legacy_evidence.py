@@ -1,7 +1,6 @@
-"""Private, cited episode classifications and exact adaptation spans."""
+"""Validate archived episode-evidence records from older versions for backups."""
 from .media import MediaKey, ReadingPosition
 from .reading import safe_reading_url
-from .private_store import PrivateStore
 
 CLASSIFICATIONS = ("unknown", "canon", "filler", "mixed", "recap", "anime-original")
 
@@ -40,21 +39,3 @@ def validate_span(value):
         result.update(target=target.key, chapter_start=start.chapter, chapter_end=end.chapter)
     return result
 
-
-class Evidence:
-    def __init__(self, path, account):
-        self.store = PrivateStore(path, account)
-
-    def load(self, identity):
-        return self.store.get("evidence", MediaKey("ANIME", identity).key)
-
-    def save(self, identity, rows, expected):
-        if not isinstance(rows, list) or len(rows) > 1000:
-            raise ValueError("At most 1000 source entries per title")
-        return self.store.put("evidence", MediaKey("ANIME", identity).key,
-                              {"spans": [validate_span(row) for row in rows]}, expected=expected)
-
-
-def episode_evidence(rows, number):
-    """Return conflicting claims separately; never choose a source by guesswork."""
-    return [row for row in rows if row["first"] <= number <= row["last"]]

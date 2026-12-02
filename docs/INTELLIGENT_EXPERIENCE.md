@@ -305,6 +305,34 @@ UI presence alone is not acceptance. Remaining requirements are not delivered.
 - At this earlier packaging gate, all work remained uncommitted. The subsequent
   sidebar request authorizes the local commit/tag; publication remains manual.
 
+## Unreleased popup/account/airing follow-up
+
+- Shared branded modal surfaces with static blurred backdrops; redesigned inbox,
+  checkable/reorderable dashboard sections and scoped Command Palette.
+- Account flyout entry/exit transitions and an indeterminate workspace preparation
+  screen. Reduced motion and the low-resource profile disable animation.
+- AniList application client secret persists in current-user DPAPI credentials,
+  survives account switches/disconnects, and is excluded from backups and redacted.
+- Next airing uses poster cards, local broadcast times and timestamp-derived
+  countdowns; its repaint timer stops while hidden.
+- Episode Evidence / Adaptation Map is removed. `legacy_evidence.py` validates
+  archived records for additive backups without exposing editing services.
+- Validation: 61/61 isolated window checks passed. Subsequent keyboard/reorder
+  and low-profile checks passed. A follow-up native Qt access violation did not
+  reproduce in three isolated reruns. Screenshot review covered dark/light/OLED
+  dialogs at 820px and 560px plus Next airing.
+- Latest non-window suite: 466 passed and one Windows socket-abort failure in the
+  existing extension ping test; that test passed on isolated rerun. Credential
+  persistence, DPAPI, diagnostic redaction and archived backup checks passed.
+- Fresh PyInstaller bundle: 55 required modules, removed-module exclusion,
+  runtime-data exclusion and clean V1/V2/V3 startup/shutdown passed. Verification:
+  `%LOCALAPPDATA%\Temp\opencode\anipresence-popup-build\verification\verification.json`.
+  Bundle executable SHA256:
+  `1d73411be296198ee7edd1dd24c0f173572848076812c3de20dea0e09c9438e6`.
+- This follow-up is recorded under the annotated tag `v3.5.0-ui.1`. The existing
+  `v3.5.0` tag and installer identify the preceding sidebar release; this
+  verification is of the new application bundle, not a replacement installer.
+
 ## Remaining boundaries
 
 - Reliable chapter-release schedules, arbitrary reader-page restoration, broader
@@ -312,7 +340,8 @@ UI presence alone is not acceptance. Remaining requirements are not delivered.
   unavailable/unverified.
 - Public guide/community infrastructure is outside the current scope following
   removal of Guides. Reviewed automatic classification/adaptation datasets remain
-  an earlier expansion gap. User-cited evidence and saved franchise watch orders
+  an earlier expansion gap. Episode Evidence / Adaptation Map is now removed;
+  archived evidence remains backup-compatible. Saved franchise watch orders
   remain available.
 - Existing individual detail-page episode/status edits retain their immediate
   write/error workflow. Automatic anime progress and explicit bulk edits are the

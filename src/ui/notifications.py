@@ -1,13 +1,50 @@
 """Searchable account inbox and category/quiet-hour controls."""
 import time
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize, QRectF
+from PySide6.QtGui import QPainter, QPen, QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QSpinBox)
+                               QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QSpinBox, QStyledItemDelegate, QStyle)
 from .workspace_widgets import AccountDialog
 from .tasks import LatestTask
 from ..core.notifications import NotificationCenter, CATEGORIES, preferences
 from ..core.private_store import PrivateStore
 from ..core.media import MediaKey
+from .sidebar import colors, font
+from .modern import navigation_icon
+
+
+class NotificationDelegate(QStyledItemDelegate):
+    def __init__(self, dialog):
+        super().__init__(dialog.results); self.dialog = dialog
+
+    def sizeHint(self, option, index):
+        return QSize(300, 104)
+
+    def paint(self, p, option, index):
+        row = index.data(Qt.UserRole) or {}
+        body = row.get("body", {})
+        c = colors(self.dialog.owner); p.save(); p.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(option.rect).adjusted(1,4,-1,-4)
+        p.setBrush(c["surface"])
+        selected = bool(option.state & (QStyle.State_Selected | QStyle.State_HasFocus))
+        p.setPen(QPen(c["accent"] if selected else c["edge"],1))
+        p.drawRoundedRect(rect,15,15)
+        if not body.get("read"):
+            p.setPen(Qt.NoPen); p.setBrush(c["accent"].lighter(135))
+            p.drawEllipse(QRectF(rect.left()+16,rect.center().y()-4,8,8))
+        icon_rect = QRectF(rect.left()+40,rect.center().y()-23,46,46)
+        tint = QColor(c["accent"]); tint.setAlpha(35)
+        p.setBrush(tint); p.setPen(QPen(c["edge"],1)); p.drawRoundedRect(icon_rect,10,10)
+        category = body.get("category")
+        icon = navigation_icon({"airing":2, "recaps":4, "sync":5, "queue":3}.get(category,6), c["muted"].name())
+        icon.paint(p, icon_rect.adjusted(10,10,-10,-10).toRect())
+        x = icon_rect.right()+18; width = max(1,int(rect.right()-x-16))
+        p.setPen(c["text"]); p.setFont(font(self.dialog,15,True))
+        p.drawText(QRectF(x,rect.top()+14,width,24),Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(body.get("title",""),Qt.ElideRight,width))
+        p.setFont(font(self.dialog,12)); p.setPen(c["muted"])
+        p.drawText(QRectF(x,rect.top()+41,width,44),Qt.TextWordWrap,body.get("message",""))
+        p.restore()
 
 
 class NotificationDialog(AccountDialog):
@@ -22,6 +59,8 @@ class NotificationDialog(AccountDialog):
         self.unread = QCheckBox("Unread only")
         row.addWidget(self.search, 1); row.addWidget(self.category); row.addWidget(self.unread); self.body.addLayout(row)
         self.results = QListWidget(); self.results.setWordWrap(True); self.body.addWidget(self.results, 1)
+        self.results.setItemDelegate(NotificationDelegate(self))
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.results.itemActivated.connect(self.activate)
         row = QHBoxLayout()
         row.addWidget(self.button("Open", self.activate))
@@ -32,7 +71,8 @@ class NotificationDialog(AccountDialog):
         self.body.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(self.button("Preferences", self.settings)); row.addStretch()
-        row.addWidget(self.button("Close", self.accept)); self.body.addLayout(row)
+        close = self.button("Close", self.accept); close.setObjectName("primaryAction")
+        row.addWidget(close); self.body.addLayout(row)
         self.task = LatestTask(self); self.task.completed.connect(self.loaded)
         self.writer = LatestTask(self); self.writer.completed.connect(self.written)
         self.search.textChanged.connect(self.load); self.category.currentIndexChanged.connect(self.load)

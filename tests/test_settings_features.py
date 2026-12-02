@@ -42,7 +42,8 @@ def test_settings_controls_and_rebuild(tmp_path, monkeypatch, layout):
         window.anilist_secret_edit.setText('user-owned-client-secret')
         window._on_anilist_login()
         assert seen == {'client_id': '123', 'client_secret': 'user-owned-client-secret'}
-        assert window.anilist_secret_edit.text() == ''
+        assert window.anilist_secret_edit.text() == 'user-owned-client-secret'
+        assert ConfigManager(cfg.path).data.anilist_client_secret == 'user-owned-client-secret'
         assert 'user-owned-client-secret' not in cfg.path.read_text()
         window._on_anilist_login()  # cancel the mocked in-flight login
         window._on_update_status({'stage': 'available', 'release': {'version': '9.0.0', 'url': 'https://example.com/setup.exe'},
@@ -51,6 +52,7 @@ def test_settings_controls_and_rebuild(tmp_path, monkeypatch, layout):
         window.tabbar.setCurrentIndex(window._settings_tab_index)
         window._rebuild_ui()
         assert window.stack.currentWidget() is window._settings_page
+        assert window.anilist_secret_edit.text() == 'user-owned-client-secret'
         assert window.update_status_label.text() == 'New release'
         assert not window.presence_options['presence_cover_art'].isChecked()
         bridge.anilist_sync_status.emit({'account': 'Alice', 'last_success': 1000,

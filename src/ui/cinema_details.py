@@ -40,7 +40,7 @@ class CinemaDetails(DetailsPage):
         old=self.takeWidget()
         host=Scene()
         for widget in (self.notice,self.retry,self.poster,self.logo,self.title,self.metadata,self.synopsis,self.expand,
-                       self.watch,self.ranges,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.evidence,self.bookmarks,self.queue):
+                       self.watch,self.ranges,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.bookmarks,self.queue):
             widget.setParent(host)
         self.setWidget(host);self.hero=host
         self.body=QVBoxLayout(host);self.body.setContentsMargins(30,24,30,30);self.body.setSpacing(24)
@@ -53,7 +53,6 @@ class CinemaDetails(DetailsPage):
         self.body.addLayout(extras)
         workspace = QHBoxLayout(); workspace.addWidget(self.queue); workspace.addWidget(self.bookmarks); workspace.addStretch()
         self.body.addLayout(workspace)
-        self.body.addWidget(self.evidence)
         self.body.addWidget(self.edit_feedback)
         self.split=QGridLayout();self.split.setHorizontalSpacing(36);self.body.addLayout(self.split)
         self.rail=QWidget();self.rail.setObjectName("surfaceContent");left=QVBoxLayout(self.rail);left.setContentsMargins(0,0,0,0);left.setSpacing(20)

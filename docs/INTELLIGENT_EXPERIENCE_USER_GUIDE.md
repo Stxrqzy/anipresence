@@ -45,6 +45,9 @@ cannot be eliminated.
 active account. Drag sections or use keyboard move controls. Presets: Balanced,
 Watching-focused, Reading-focused, Discovery-focused and Minimal.
 
+The editor uses checkable, draggable section cards with display options beside
+them. **Save** applies the draft; **Cancel** leaves the saved dashboard intact.
+
 Modules include queue, continue watching/reading, upcoming episodes, recommendations,
 recent activity, pinned collections, measured statistics, backlog,
 journals, scene bookmarks and trending. Hidden Home modules do not submit their
@@ -68,6 +71,17 @@ journal/bookmark references and settings. Use `@reading`, `@queue`, `@collection
 `@journals`, `@bookmarks`, `@anime` or `@settings` to narrow the source.
 Use `>` for commands; recent commands are saved per account. Private note bodies
 are not searched. Ordinary unscoped title searches retain debounced AniList fallback.
+
+Inbox, dashboard customization and the palette share branded rounded dialogs
+over a blurred background. The palette's scope chips insert search filters;
+arrow keys select results, Enter opens them and Escape closes the dialog.
+
+## Next airing
+
+Open **Library → Next airing** for poster cards showing episode numbers, local
+broadcast dates and live day/hour/minute/second countdowns. Choose All scheduled,
+Next 7 days or Next 24 hours. Countdown repainting stops while the panel is hidden.
+Reminder preferences remain per account; use **Back to library** to return.
 
 ## Mini companion, Spoiler Shield and bookmarks
 
@@ -114,7 +128,7 @@ does not generate invented achievements. Export a slide directly at HD or 4K.
 
 Settings → Experience → **Backup & Restore** creates a versioned `.anipresence`
 archive containing local account records, notes, collections, queues, saved
-filters, evidence, archived guide records, bookmarks, reading sessions, history and selected
+filters, archived evidence and guide records, bookmarks, reading sessions, history and selected
 appearance/workspace preferences. Inspect an archive before restoring.
 
 Restore is additive: existing record identities and history files win. Optionally
@@ -129,6 +143,11 @@ retained rather than silently replaced. SQLite schema v3 is additive and retains
 existing reading data. Older desktop versions cannot read the new credential
 envelope/schema. Credential-free backups require reconnecting accounts on a new
 installation. Non-Windows credential storage retains the earlier behavior.
+
+The AniList application client secret is saved in the protected credential store
+and reused for subsequent account sign-ins, including after disconnecting an
+account. Clear its password field in Settings to forget it. It is excluded from
+data backups and redacted from diagnostics.
 
 Automatic anime progress and explicit bulk edits are durable. Existing individual
 detail-page status/episode edits report failures directly and retain their
@@ -146,6 +165,12 @@ Click the account button to open **Switch Accounts** beside the sidebar. It show
 the active selection, profile avatars and Connected/Public/Local status. Select a
 row to switch, or use Add / connect account and Account settings. Arrow keys and
 Tab move focus, Enter/Space activate, and Escape closes the flyout.
+
+The flyout animates open and closed. Switching shows a branded “Preparing your
+workspace…” screen during local account preparation; its activity bar is
+indeterminate. Reduced motion and the low-resource profile disable transitions.
+Episode Evidence / Adaptation Map has also been removed; older private records
+remain archived and supported by backups.
 
 Guide Studio has been removed, including its navigation, Home section, palette
 results and automatic queue suggestions. Saved dashboard preferences omit the

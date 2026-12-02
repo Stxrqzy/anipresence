@@ -43,15 +43,15 @@ def verify_files(folder):
         "src.ui.backup", "src.ui.rewind", "src.ui.notification_service", "src.ui.spoilers",
         "src.anime.music", "src.anime.people", "src.anime.reading",
         "src.anime.skip", "src.anime.smart_search", "src.browser.readers", "src.browser.sites",
-        "src.core.evidence", "src.core.legacy_guides", "src.core.insights", "src.core.journal",
+        "src.core.legacy_evidence", "src.core.legacy_guides", "src.core.insights", "src.core.journal",
         "src.core.media", "src.core.overlay", "src.core.private_store", "src.core.reading",
         "src.core.reading_session", "src.core.reading_tracker", "src.ui.controller_navigation",
-        "src.ui.dashboard", "src.ui.evidence", "src.ui.experience", "src.ui.sidebar",
+        "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
         "src.ui.reading", "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
     }
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
-    assert not {"src.core.guides", "src.ui.guides"} & set(archive.toc), "Removed Guides feature in package"
+    assert not {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence"} & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
     return {"version": __version__, "frozen_modules": len(expected),
             "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}

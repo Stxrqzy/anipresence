@@ -8,6 +8,8 @@ from .tasks import LatestTask
 from .details import artwork_placeholder
 from .poster import draw_filled_pixmap
 from ..core.palette import parse_query
+from .dialogs import ReferenceDialog
+from .sidebar import colors
 
 
 class SearchResultDelegate(QStyledItemDelegate):
@@ -22,7 +24,8 @@ class SearchResultDelegate(QStyledItemDelegate):
         light=w._applied_theme=="light";selected=bool(option.state & QStyle.State_Selected)
         p.save();p.setRenderHint(p.RenderHint.Antialiasing)
         rect=QRectF(option.rect).adjusted(2,3,-2,-3)
-        p.setPen(Qt.NoPen);p.setBrush(QColor(w.cfg.data.accent if selected else "#f2f2f2" if light else "#1b1b1b"))
+        c = colors(w); fill = QColor(c["accent"]); fill.setAlpha(45 if selected else 0)
+        p.setPen(QPen(c["accent"] if selected else c["edge"],1) if selected else Qt.NoPen);p.setBrush(fill)
         p.drawRoundedRect(rect,12,12)
         height = min(72, max(40, rect.height()-16))
         art=QRectF(rect.left()+10,rect.top()+8,height*2/3,height)
@@ -32,15 +35,22 @@ class SearchResultDelegate(QStyledItemDelegate):
             image=w._images.get(w._cover_cache_path(url),96,144)
             if image.isNull():w._request_library_poster(url)
             else:draw_filled_pixmap(p,art,image,7)
-        x=art.right()+14;width=max(0,int(rect.right()-x-12))
-        p.setPen(QColor("#ffffff" if selected else "#171717" if light else "#eeeeee"))
+        badge = selected and rect.width() > 450
+        x=art.right()+14;width=max(0,int(rect.right()-x-(72 if badge else 12)))
+        p.setPen(c["text"])
         font=p.font();font.setBold(True);p.setFont(font)
         p.drawText(QRectF(x,rect.top()+17,width,25),Qt.AlignVCenter,
                    p.fontMetrics().elidedText(entry.get("title") or "Unknown",Qt.ElideRight,width))
         font.setBold(False);p.setFont(font)
-        p.setPen(QColor("#eeeeee" if selected else "#676767" if light else "#aaaaaa"))
+        p.setPen(c["muted"])
         subtitle=" · ".join(str(v) for v in (entry.get("search_source"),entry.get("format"),entry.get("season_year")) if v)
         p.drawText(QRectF(x,rect.top()+46,width,24),Qt.AlignVCenter,p.fontMetrics().elidedText(subtitle,Qt.ElideRight,width))
+        if badge:
+            chip = QRectF(rect.right()-62,rect.center().y()-14,50,28)
+            p.setPen(Qt.NoPen);p.setBrush(c["surface"]);p.drawRoundedRect(chip,8,8)
+            p.setPen(c["muted"]);p.drawText(chip,Qt.AlignCenter,"Enter")
+        if not selected:
+            p.setPen(c["edge"]);p.drawLine(int(x),int(rect.bottom()),int(rect.right()-10),int(rect.bottom()))
         if option.state & QStyle.State_HasFocus:
             p.setPen(QPen(QColor("#ffffff" if selected else w.cfg.data.accent),2));p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect.adjusted(1,1,-1,-1),11,11)
@@ -73,17 +83,24 @@ def local_matches(index,query,limit=20):
     return matched[:limit]
 
 
-class QuickSearch(QDialog):
+class QuickSearch(ReferenceDialog):
     def __init__(self,window):
-        super().__init__(window)
+        super().__init__(window, "Command Palette")
         self.owner=window;self.generation=0;self.index=[];self.local=[]
         self.workspace_index=[]; self.recent_commands=[]
         self.setWindowTitle("Command Palette");self.setObjectName("quickSearchDialog")
         self.setWindowModality(Qt.WindowModal)
-        layout=QVBoxLayout(self);layout.setContentsMargins(20,20,20,20);layout.setSpacing(12)
-        self.search=QLineEdit();self.search.setPlaceholderText("Search workspace · > commands · @reading, @queue, @settings…")
+        layout=self.body
+        self.notice.hide()
+        self.search=QLineEdit();self.search.setPlaceholderText("Search anime, commands, settings, or collections…")
         self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
         layout.addWidget(self.search)
+        scopes = QHBoxLayout(); self.scope_buttons = {}
+        for scope in ("anime", "reading", "settings", "collections"):
+            button = QPushButton("@"+scope); button.setCheckable(True)
+            button.clicked.connect(lambda checked=False, value=scope: self.set_scope(value))
+            scopes.addWidget(button); self.scope_buttons[scope] = button
+        scopes.addStretch(); layout.addLayout(scopes)
         self.results=QListWidget();self.results.setWordWrap(True);layout.addWidget(self.results,1)
         self.results.setItemDelegate(SearchResultDelegate(self));self.results.setUniformItemSizes(True)
         self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -91,7 +108,7 @@ class QuickSearch(QDialog):
         footer=QHBoxLayout();self.status=QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.retry=QPushButton("Retry");self.retry.clicked.connect(self.request);footer.addWidget(self.retry);self.retry.hide()
         layout.addLayout(footer)
-        hint=QLabel("↑ ↓ to select · Enter to open details · Esc to close");layout.addWidget(hint)
+        hint=QLabel("↑ ↓  navigate     ·     Enter  open     ·     Esc  close");layout.addWidget(hint)
         self.timer=QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(350);self.timer.timeout.connect(self.request)
         self.task=LatestTask(self);self.task.completed.connect(self.receive)
         self.workspace_task=LatestTask(self);self.workspace_task.completed.connect(self.workspace_loaded)
@@ -120,17 +137,7 @@ class QuickSearch(QDialog):
             store = PrivateStore(path, account)
             return {"entries": workspace_entries(store, anime, hide_adult), "recent": recent_commands(store)}
         self.workspace_task.submit(self.account_generation, work)
-        light=w._applied_theme=="light"
-        base,panel,ink=("#fafafa","#eeeeee","#141414") if light else ("#101010","#202020","#eeeeee")
-        from .polish import controls_qss
-        self.setStyleSheet(f"""QDialog#quickSearchDialog {{background:{base};color:{ink};}}
-          QDialog#quickSearchDialog QLabel {{color:{ink};}}
-          QDialog#quickSearchDialog QLineEdit, QDialog#quickSearchDialog QListWidget {{
-            background:{panel};color:{ink};border:0;border-radius:10px;padding:10px;}}
-          QDialog#quickSearchDialog QListWidget::item {{padding:0;}}
-          QDialog#quickSearchDialog QListWidget::item:selected {{background:transparent;}}"""+
-          controls_qss(w._applied_theme,w.cfg.data.accent))
-        self.resize(min(720,w.width()-40),max(280,min(600,w.height()-80)))
+        self.resize(min(820,w.width()-40),max(340,min(700,w.height()-60)))
         self.show();self.raise_();self.activateWindow();self.search.setFocus();self.search.selectAll()
         self.changed()
 
@@ -144,6 +151,8 @@ class QuickSearch(QDialog):
     def changed(self):
         self.generation+=1;self.timer.stop();self.task.cancel_pending();self.retry.hide()
         query=self.search.text().strip()
+        for scope, button in self.scope_buttons.items():
+            button.setChecked(parse_query(query)[0] == scope)
         if query.startswith(">"):
             words = query[1:].casefold().split()
             commands = [(f"page:{i}", f"Go to {name}") for i, name in enumerate(self.owner._page_names)]
@@ -172,6 +181,11 @@ class QuickSearch(QDialog):
         if not scope and len(query)>=2:
             self.status.setText("Local matches ready · Searching AniList…");self.timer.start()
         else:self.status.setText("Type at least two characters to search AniList." if self.local else "Search by title or an alternate title.")
+
+    def set_scope(self, scope):
+        current, term = parse_query(self.search.text())
+        self.search.setText(term if current == scope else "@"+scope+" "+term)
+        self.search.setFocus()
 
     def request(self):
         query=self.search.text().strip()

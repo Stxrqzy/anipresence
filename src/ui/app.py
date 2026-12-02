@@ -2314,6 +2314,8 @@ class MainWindow(QMainWindow):
         menu = getattr(self, "_account_menu", None)
         if menu is not None and menu.isVisible():
             menu.update_rows()
+        if hasattr(self, "_airing_panel") and self._airing_panel.isVisible():
+            self._airing_panel.list.viewport().update()
         if self.cfg.data.ui_layout == "cinema":
             from .details import Artwork
             if self._cinema_overview.isVisible(): self._cinema_overview.refresh(refresh_cards=False)
@@ -3102,18 +3104,20 @@ class MainWindow(QMainWindow):
         self.anilist_client_edit.editingFinished.connect(
             lambda: self.cfg.set(anilist_client_id=self.anilist_client_edit.text().strip()))
         mm.addWidget(self.anilist_client_edit)
-        self.anilist_secret_edit = QLineEdit()
+        self.anilist_secret_edit = QLineEdit(self.cfg.data.anilist_client_secret)
         self.anilist_secret_edit.setEchoMode(QLineEdit.Password)
         self.anilist_secret_edit.setPlaceholderText("AniList Client Secret (authorization-code login)")
         self.anilist_secret_edit.setToolTip(
             "Enter your own application's secret when AniList rejects implicit login. "
-            "Used only for this login attempt; it is not saved in config or included in the installer.")
+            "Saved for future account sign-ins, protected by Windows DPAPI. Excluded from backups and installers.")
+        self.anilist_secret_edit.editingFinished.connect(
+            lambda: self.cfg.set(anilist_client_secret=self.anilist_secret_edit.text().strip()))
         mm.addWidget(self.anilist_secret_edit)
         oauth_hint = QLabel(
             'Register AniPresence at <a href="https://anilist.co/settings/developer">AniList developer settings</a> '
             'with redirect URL <b>http://127.0.0.1:8794/callback</b>, then enter its client ID above. '
             'If AniList shows unsupported_grant_type, enter that application’s Client Secret above. '
-            'This enables authorization-code login. The secret is used only for this attempt; '
+            'This enables authorization-code login. The client secret is saved for future sign-ins; '
             'Connect saves the resulting access token automatically.')
         oauth_hint.setOpenExternalLinks(True)
         oauth_hint.setWordWrap(True)
@@ -3409,18 +3413,18 @@ class MainWindow(QMainWindow):
             self.anilist_login_btn.setText("Connect AniList")
             self.anilist_login_status.setText("Login cancelled.")
             return
-        self.cfg.set(anilist_client_id=self.anilist_client_edit.text().strip())
+        self.cfg.set(anilist_client_id=self.anilist_client_edit.text().strip(),
+                     anilist_client_secret=self.anilist_secret_edit.text().strip())
         self._login_generation += 1
         generation = self._login_generation
         try:
             flow = OAuthLogin(self.cfg.data.anilist_client_id,
                 lambda result: self.bridge.anilist_login.emit(dict(result, generation=generation)),
-                client_secret=self.anilist_secret_edit.text())
+                client_secret=self.cfg.data.anilist_client_secret)
         except (ValueError, OSError) as exc:
             self.anilist_login_status.setText(str(exc))
             return
         self._login_flow = flow
-        self.anilist_secret_edit.clear()
         self.anilist_login_btn.setText("Cancel login")
         self.anilist_login_status.setText("Approve access in your browser. Waiting up to 3 minutes…")
         flow.start()
@@ -3459,7 +3463,6 @@ class MainWindow(QMainWindow):
         self.controller.sync_anilist()
 
     def _on_anilist_disconnect(self):
-        self.anilist_secret_edit.clear()
         if self._login_flow:
             self._login_flow.cancel()
             self._login_flow = None
@@ -4376,6 +4379,7 @@ class MainWindow(QMainWindow):
             self.anilist_sync_check.setChecked(self.cfg.data.anilist_sync_enabled)
         self.anilist_token_edit.setText(self.cfg.data.anilist_access_token)
         self.anilist_client_edit.setText(self.cfg.data.anilist_client_id)
+        self.anilist_secret_edit.setText(self.cfg.data.anilist_client_secret)
         for field, check in self.presence_options.items():
             load(check, getattr(self.cfg.data, field))
         load(self.auto_updates_check, self.cfg.data.auto_check_updates)
@@ -4760,6 +4764,19 @@ class MainWindow(QMainWindow):
 
     def _on_anilist_account_switch(self, index):
         name = self.anilist_combo.itemData(index) or ""
+        switching = name != self.controller.active_anilist_account
+        if switching:
+            from .account_transition import AccountTransition
+            if not hasattr(self, "_account_transition"):
+                self._account_transition = AccountTransition(self)
+            self._account_transition.begin(name)
+        try:
+            self._prepare_anilist_account(name)
+        finally:
+            if switching:
+                self._account_transition.ready()
+
+    def _prepare_anilist_account(self, name):
         if name != self.controller.active_anilist_account:
             self.controller.switch_anilist_account(name)
             self._reading.invalidate()
