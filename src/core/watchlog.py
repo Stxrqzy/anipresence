@@ -32,8 +32,9 @@ def watchlog_path_for(username, app_dir=None):
 
 
 class WatchLog:
-    def __init__(self, path=None):
+    def __init__(self, path=None, account=None):
         self._path = Path(path) if path else Path.cwd() / "watchlog.json"
+        self.account = account
         self._lock = threading.Lock()
         self._days = {}      # "YYYY-MM-DD" -> seconds watched that day
         self._titles = {}    # title -> dict(seconds, episode, website, url, last_watched)
@@ -101,6 +102,9 @@ class WatchLog:
 
     def add(self, title, episode, website, url, cover, seconds, media_id=None):
         """Roll *seconds* into today's total and the per-title total."""
+        from .privacy import blocked
+        if self.account is not None and blocked(self._path, self.account, "statistics"):
+            return
         if seconds <= 0 or not title:
             return
         day = date.today().isoformat()

@@ -87,6 +87,94 @@ def test_organization_queue_collection_and_editor_modes(make_window, tmp_path):
     collection.deleteLater(); editor.deleteLater(); dialog.deleteLater()
 
 
+def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
+    from src.ui.incognito import IncognitoDialog
+    from src.ui.marketplace import MarketplaceDialog
+    from src.ui.mini_companion import MiniCompanion
+    from src.core.integrations import IntegrationManager
+    app, window = make_window(anilist_username="Alice", anilist_accounts=["Alice", "Bob"], smooth_animations=False)
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    privacy = IncognitoDialog(window)
+    privacy.enabled.setChecked(True); privacy.save(); app.processEvents()
+    assert window.controller.privacy.active() and "On" in window.incognito_button.text()
+    market = MarketplaceDialog(window); wait(market.task)
+    assert market.list.count() == 2
+    market.search.setText("WEBTOON"); assert market.list.count() == 1
+    market.run("install"); wait(market.task)
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 1
+    market.run("disable"); wait(market.task)
+    assert not IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()
+    window.controller.switch_anilist_account("Bob"); app.processEvents()
+    assert not window.controller.privacy.active()
+    assert market.result() == market.DialogCode.Rejected
+    assert not IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()
+    market.deleteLater(); privacy.deleteLater()
+
+
+def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path):
+    from PySide6.QtCore import Qt
+    app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False, spoiler_protection=True)
+    entry = {"anilist_id": 11061, "title": "Hunter × Hunter", "episodes": 148, "progress": 32, "episode": 33}
+    window._library_modern.set_sections({"Watching": [entry]})
+    window.show(); app.processEvents()
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    for page in (window._details_v2, window._details_v3):
+        page.open(entry); wait(page.task); wait(page.arc_navigator.task)
+        nav = page.arc_navigator; nav.mode.setCurrentIndex(1)
+        root = nav.tree.topLevelItem(0); saga = root.child(0)
+        assert root.isExpanded() and saga.isExpanded()
+        assert "Heavens Arena" in saga.child(1).text(0)
+        assert "Phantom Troupe" not in saga.child(2).text(0)
+        assert len(page.cards) <= 12
+        nav.tree.setCurrentItem(saga.child(2)); app.processEvents()
+        assert page.cards[0][0] == 39
+        nav.mode.setCurrentIndex(0)
+        assert page._arc_numbers is None
+    assert not window.cfg.data.episode_views == {}
+
+
+def test_v36_activity_explorer_bounded_history_themes_and_navigation(make_window, tmp_path):
+    from datetime import date, timedelta
+    from src.ui.insights import InsightsDialog
+    from src.core.insights import build_insights
+    app, window = make_window(anilist_username="Alice", smooth_animations=False)
+    days = {(date.today()-timedelta(days=i)).isoformat(): 60 for i in range(5000)}
+    anime = {"days": days, "titles": [{"title": f"Title {i}", "media_id": i+1,
+             "seconds": 60, "days": {date.today().isoformat(): 60}, "genres": ["Adventure"]} for i in range(10000)]}
+    result = build_insights(anime, {"days": {}, "titles": {}, "completed_chapters": 0}, [],
+                            date(1970, 1, 1), date.today(), all_time=True)
+    dialog = InsightsDialog(window)
+    if dialog.task.running:
+        loop = QEventLoop(); dialog.task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
+        dialog.task.completed.disconnect(loop.quit)
+    dialog.receive(dialog.generation, result)
+    dialog.resize(1120, 800); dialog.show(); app.processEvents()
+    dialog.grab().save(str(tmp_path / "activity-v36-wide.png")); dialog.hide()
+    assert dialog.days.count() == 60 and dialog.titles.count() == 40
+    dialog.title_search.setText("Title 9999"); dialog.filter_titles()
+    assert dialog.titles.count() == 1
+    for name in ("Activity", "Titles", "Genres", "Rewind", "Overview"):
+        dialog.navigate(name); assert dialog.nav[name].isChecked()
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet()
+        dialog.resize(600, 740); dialog.show(); app.processEvents()
+        assert dialog.width() <= 600
+        dialog.grab().save(str(tmp_path / f"activity-v36-{theme}.png"))
+        dialog.hide()
+    dialog.resize(500, 700); dialog.show(); app.processEvents()
+    assert dialog.compact_nav.isVisible()
+    dialog.compact_nav.setCurrentText("Rewind"); assert dialog.rewind_panel.isVisible()
+    dialog.close(); dialog.deleteLater()
+
+
 def test_organization_small_window_themes(make_window, tmp_path):
     from src.ui.organization import OrganizationDialog
     from src.ui.library_editor import LibraryEditorDialog
@@ -1225,7 +1313,10 @@ def test_overview_logo_fallback_and_account_flyout(make_window, monkeypatch, tmp
     menu = window._account_menu
     next(row for row in menu.rows if row.account == "Bob").click()
     from PySide6.QtTest import QTest
-    QTest.qWait(220)
+    from PySide6.QtCore import QElapsedTimer
+    deadline = QElapsedTimer(); deadline.start()
+    while window.cfg.data.anilist_access_token != "bob-test" and deadline.elapsed() < 3000:
+        QTest.qWait(20)
     assert window.cfg.data.anilist_access_token == "bob-test"
     assert window.controller.active_anilist_account == "Bob"
     window._on_anilist_disconnect()

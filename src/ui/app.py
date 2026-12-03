@@ -926,6 +926,8 @@ class MainWindow(QMainWindow):
         self._image_repaint_timer.timeout.connect(self._repaint_artwork)
         self._images.ready.connect(self._queue_artwork_repaint)
         self._scrolling = ScrollController(self)
+        from .touch import TouchController
+        self._touch = TouchController(self)
         self._recent_icon_pending = {}   # cover-url -> QListWidgetItem waiting for its icon
         self._recent_icon_fetching = set()  # cover-urls with a download in flight
         self._stats_icon_pending = {}    # cover-url -> QListWidgetItem (stats list)
@@ -1026,6 +1028,10 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         clear_act = menu.addAction("Clear presence")
         clear_act.triggered.connect(self.controller.clear_rpc)
+        incognito = menu.addAction("Toggle Incognito")
+        incognito.triggered.connect(self._toggle_incognito)
+        configure_privacy = menu.addAction("Incognito settings…")
+        configure_privacy.triggered.connect(self._open_incognito)
         quit_act = menu.addAction("Quit AniPresence")
         quit_act.triggered.connect(self._quit_app)
         self._tray.setContextMenu(menu)
@@ -1044,6 +1050,8 @@ class MainWindow(QMainWindow):
             self._animated_restore()
 
     def _notify(self, title, message):
+        if self.controller.privacy.blocked("notifications"):
+            return
         if self._tray and self._tray.isVisible():
             self._tray.showMessage(title, message, QSystemTrayIcon.Information, 2500)
 
@@ -1188,6 +1196,7 @@ class MainWindow(QMainWindow):
     _HOTKEY_CLEAR_ID = 0xAF03    # clear presence
     _HOTKEY_NEXT_ID = 0xAF04     # next episode
     _HOTKEY_BOOKMARK_ID = 0xAF05
+    _HOTKEY_INCOGNITO_ID = 0xAF06
     # hotkey_id -> config field holding its spec string.
     _HOTKEY_CONFIG = {
         _HOTKEY_ID: "hotkey_toggle",
@@ -1195,6 +1204,7 @@ class MainWindow(QMainWindow):
         _HOTKEY_CLEAR_ID: "hotkey_clear",
         _HOTKEY_NEXT_ID: "hotkey_next",
         _HOTKEY_BOOKMARK_ID: "hotkey_bookmark",
+        _HOTKEY_INCOGNITO_ID: "hotkey_incognito",
     }
     _HOTKEY_LABELS = {
         _HOTKEY_ID: "Show / hide window",
@@ -1202,6 +1212,7 @@ class MainWindow(QMainWindow):
         _HOTKEY_CLEAR_ID: "Clear presence",
         _HOTKEY_NEXT_ID: "Next episode",
         _HOTKEY_BOOKMARK_ID: "Bookmark current scene",
+        _HOTKEY_INCOGNITO_ID: "Toggle Incognito",
     }
 
     def _register_hotkey(self):
@@ -1259,6 +1270,25 @@ class MainWindow(QMainWindow):
             self._next_episode()
         elif hotkey_id == self._HOTKEY_BOOKMARK_ID:
             self._bookmark_current()
+        elif hotkey_id == self._HOTKEY_INCOGNITO_ID:
+            self._toggle_incognito()
+
+    def _toggle_incognito(self):
+        self.controller.set_incognito(not self.controller.privacy.active())
+
+    def _open_incognito(self):
+        from .incognito import IncognitoDialog
+        dialog = IncognitoDialog(self); dialog.exec(); dialog.deleteLater()
+
+    def _open_marketplace(self):
+        from .marketplace import MarketplaceDialog
+        dialog = MarketplaceDialog(self); dialog.exec(); dialog.deleteLater()
+
+    def _refresh_incognito(self, *_):
+        if hasattr(self, "incognito_button"):
+            active = self.controller.privacy.active()
+            self.incognito_button.setText("Incognito · On" if active else "Incognito")
+            self.incognito_button.setToolTip(self.controller.privacy.description())
 
     def _toggle_detection(self):
         """Flip the auto-detection toggle (used by the pause hotkey)."""
@@ -1381,6 +1411,13 @@ class MainWindow(QMainWindow):
         self.notifications_button.setAccessibleName("Open Notifications")
         self.notifications_button.clicked.connect(self._open_notifications)
         header.addWidget(self.notifications_button)
+        self.incognito_button = QPushButton("Incognito")
+        self.incognito_button.setObjectName("ghost")
+        self.incognito_button.clicked.connect(self._open_incognito)
+        header.addWidget(self.incognito_button)
+        self.bridge.privacy_changed.connect(self._refresh_incognito)
+        self.bridge.recent.connect(self._refresh_incognito)
+        self._refresh_incognito()
 
         self.chrome_chip = QLabel(
             f"{BROWSER_NAMES.get(self.cfg.data.browser, 'Chrome')} · …"
@@ -3872,6 +3909,8 @@ class MainWindow(QMainWindow):
     def _on_library_changed(self, payload):
         if payload.get("account") != self.controller.active_anilist_account:
             return
+        if payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch:
+            payload = dict(payload, loading=False, error="Privacy changed; refresh AniList to reconcile the earlier request.")
         from ..core.media_identity import media_id
         from .library import SECTIONS
         panel = self._library_modern
@@ -4881,6 +4920,8 @@ class MainWindow(QMainWindow):
 
     def _on_detection(self, payload):
         if payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation:
+            return
+        if payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch:
             return
         if payload.get("clear"):
             self.show_placeholder()

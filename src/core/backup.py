@@ -24,11 +24,13 @@ PREFERENCES = {
     "spoiler_protection", "spoiler_synopsis", "spoiler_episode_titles", "spoiler_episode_images", "spoiler_episode_descriptions",
     "taste_profiles", "franchise_orders", "mini_companion", "smooth_animations", "glass_effects",
     "hotkey_toggle", "hotkey_pause", "hotkey_clear", "hotkey_next", "hotkey_bookmark",
+    "hotkey_incognito", "touch_mode", "incognito_profiles", "episode_views", "spoiler_arc_names",
 }
 COLLECTIONS = {
     "reading", "journal", "bookmarks", "collections", "guides", "guides_revisions", "guide_progress",
     "queue", "queue_controls", "library_meta", "workspace", "franchise_routes", "notifications",
     "evidence", "library_filters", "taste",
+    "arcs", "integrations",
 }
 HISTORY_NAME = re.compile(r"(?:watchlog|recent)(?:-[\w]+)?\.json", re.UNICODE)
 
@@ -124,7 +126,19 @@ def validate_backup(value):
         if key in seen:
             raise ValueError("Duplicate backup document")
         seen.add(key); PrivateStore._encode(body)
-        if collection == "bookmarks":
+        if collection == "arcs":
+            from .arcs import validate
+            validate(body)
+            if identity != str(body["anilist_id"]):
+                raise ValueError("Invalid arc correction identity")
+        elif collection == "integrations":
+            from .integrations import validate
+            package = validate(body.get("package"))
+            if identity != package["id"] or type(body.get("enabled")) is not bool:
+                raise ValueError("Invalid installed integration")
+            if body.get("previous"):
+                validate(body["previous"])
+        elif collection == "bookmarks":
             from .bookmarks import validate_bookmark
             validate_bookmark(body)
         elif collection == "collections":
@@ -145,6 +159,8 @@ def validate_backup(value):
     for row in sessions:
         if not isinstance(row, dict) or not valid_owner(row.get("owner")):
             raise ValueError("Invalid reading session owner")
+        if any(row.get(key, 1) not in (0, 1) for key in ("history_visible", "statistics_visible")):
+            raise ValueError("Invalid reading privacy flags")
         if MediaKey.parse(row.get("media", "")).kind.value != "MANGA":
             raise ValueError("Invalid reading session media")
         ReadingPosition(row.get("chapter", ""), row.get("volume", ""))
@@ -198,8 +214,9 @@ def restore_backup(cfg, directory, manifest, restore_preferences=True):
                 inserted += changed; skipped += not changed
             fields = ("owner", "session", "media", "chapter", "volume", "started", "ended", "seconds", "completed", "provenance")
             for row in manifest["reading_sessions"]:
-                changed = db.execute("INSERT OR IGNORE INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?)",
-                                     tuple(row[k] for k in fields)).rowcount
+                changed = db.execute("INSERT OR IGNORE INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                                     (*tuple(row[k] for k in fields), row.get("history_visible", 1),
+                                      row.get("statistics_visible", 1))).rowcount
                 inserted += changed; skipped += not changed
             for name, data in manifest["histories"].items():
                 path = directory / name

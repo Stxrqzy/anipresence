@@ -1,0 +1,8 @@
+{
+  "schema": 1, "id": "retrocrush-episodes", "name": "RetroCrush episode titles",
+  "version": "1.1.0", "description": "Adds the non-www host. Reads a series title and explicit Episode N label from /watch/ page titles. Requires active video and normal AniList confidence checks. Movies and pages without episode labels are not inferred.",
+  "author": "AniPresence", "license": "MIT", "homepage": "https://www.retrocrush.tv/",
+  "min_app": "3.6.0", "max_app": "3.99.99", "min_extension": "1.9.0",
+  "kind": "anime-title", "hosts": ["www.retrocrush.tv", "retrocrush.tv"],
+  "rules": {"path_prefix": "/watch/", "title_separator": " | ", "require_episode": true}
+}

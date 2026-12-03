@@ -10,6 +10,9 @@ from ..anime.companion import viewer, library
 
 
 def companion_request(base,path,token="",data=None):
+    from ..core.privacy import cloud_allowed
+    if not cloud_allowed(token):
+        raise ValueError("Incognito pauses cloud companion communication.")
     url=urlsplit(base)
     if url.scheme!="https" or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("","/"):
         raise ValueError("Enter your deployed Cloudflare Worker's HTTPS origin, without a path.")
@@ -83,10 +86,19 @@ class CompanionPanel(QWidget):
                     streaming_site=self.owner.cfg.data.streaming_site)
 
     def submit(self,operation,work):
+        privacy = self.owner.controller.privacy
+        if privacy.blocked("cloud"):
+            self.message.setText("Cloud companion paused by Incognito.");return
         if self.busy:return
         self.busy=True;self.sequence+=1;self.message.setText("Connecting to companion…" if operation=="connect" else "Syncing companion…")
         for button in self.buttons:button.setEnabled(False)
-        self.task.submit((self.sequence,self.account(),operation),work)
+        epoch = privacy.epoch
+        from ..core.privacy import outbound_context
+        def guarded():
+            with outbound_context(privacy, epoch, "cloud"):
+                return work()
+        self._privacy_epoch = epoch
+        self.task.submit((self.sequence,self.account(),operation),guarded)
 
     def connect_cloud(self):
         token=self.owner.cfg.data.anilist_access_token
@@ -134,6 +146,9 @@ class CompanionPanel(QWidget):
         if sequence!=self.sequence:return
         self.busy=False
         for button in self.buttons:button.setEnabled(True)
+        if (getattr(self, "_privacy_epoch", self.owner.controller.privacy.epoch) != self.owner.controller.privacy.epoch
+                or self.owner.controller.privacy.blocked("cloud")):
+            self.link.clear();self.message.setText("Privacy state changed; result discarded.");return
         if account!=self.account():self.link.clear();return
         if result.get("error"):
             self.message.setText(result["error"])

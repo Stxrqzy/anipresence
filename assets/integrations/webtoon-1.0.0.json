@@ -1,0 +1,8 @@
+{
+  "schema": 1, "id": "webtoon-associated-reader", "name": "WEBTOON associated reader",
+  "version": "1.0.0", "description": "Reads episode_no only when title_no matches an explicitly saved reading-library URL. Website episode numbers may differ from manga chapters: confirm the association and numbering before using measured reading. Never guesses a title or automatically completes chapters.",
+  "author": "AniPresence", "license": "MIT", "homepage": "https://www.webtoons.com/",
+  "min_app": "3.6.0", "max_app": "3.99.99", "min_extension": "1.9.0",
+  "kind": "reading-query", "hosts": ["www.webtoons.com"],
+  "rules": {"identity_query": "title_no", "chapter_query": "episode_no", "path_suffix": "/viewer"}
+}

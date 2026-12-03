@@ -40,7 +40,7 @@ class CinemaDetails(DetailsPage):
         old=self.takeWidget()
         host=Scene()
         for widget in (self.notice,self.retry,self.poster,self.logo,self.title,self.metadata,self.synopsis,self.expand,
-                       self.watch,self.ranges,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.bookmarks,self.queue):
+                       self.watch,self.ranges,self.arc_navigator,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.bookmarks,self.queue):
             widget.setParent(host)
         self.setWidget(host);self.hero=host
         self.body=QVBoxLayout(host);self.body.setContentsMargins(30,24,30,30);self.body.setSpacing(24)
@@ -91,6 +91,7 @@ class CinemaDetails(DetailsPage):
         row=QHBoxLayout();self.search_episode=QLineEdit();self.search_episode.setPlaceholderText("Jump to episode number…")
         self.search_episode.returnPressed.connect(self.jump_episode)
         row.addWidget(self.search_episode,1);row.addWidget(self.ranges);epbody.addLayout(row);epbody.addWidget(self.episode_note)
+        epbody.addWidget(self.arc_navigator)
         self.episodes_layout=QGridLayout();self.episodes_layout.setSpacing(14);epbody.addLayout(self.episodes_layout);epbody.addStretch()
         self.panes.addWidget(episodes)
         self.related_grid=PosterGrid();self.recommendation_grid=PosterGrid()
@@ -154,6 +155,7 @@ class CinemaDetails(DetailsPage):
         target=max(1,int(self.resume.get("episode") or 1))
         if self.episode_count:self.ranges.setCurrentIndex(min(self.ranges.count()-1,(target-1)//12))
         self.ranges.blockSignals(False);self.render_episodes()
+        self.arc_navigator.refresh()
         for key,grid,index,caption in (("related",self.related_grid,1,"Related"),("recommendations",self.recommendation_grid,2,"More like this")):
             grid.clear()
             for entry in e.get(key) or []:
@@ -171,7 +173,7 @@ class CinemaDetails(DetailsPage):
         start=self.ranges.currentData()
         if start is None:
             self.episodes_layout.addWidget(text("Episode information is not available yet.","cinemaMuted"),0,0);return
-        for i,number in enumerate(range(start,min(self.episode_count+1,start+12))):
+        for i,number in enumerate(self.episode_numbers()):
             card=QFrame();card.setObjectName("card");row=QHBoxLayout(card);row.setContentsMargins(10,10,10,10)
             art=Artwork();art.setMinimumWidth(130);art.setFixedHeight(145);row.addWidget(art,1)
             body=QVBoxLayout();title=text(f"Episode {number}","cardHeading");description=text("Description unavailable.","cinemaMuted")
@@ -197,6 +199,8 @@ class CinemaDetails(DetailsPage):
         try:number=int(self.search_episode.text())
         except ValueError:return
         if 1<=number<=self.episode_count:
+            if self._arc_numbers is not None:
+                self.arc_navigator.mode.setCurrentIndex(0)
             self.ranges.setCurrentIndex((number-1)//12)
             self.search_episode.clear()
 

@@ -11,17 +11,17 @@ def reading_summary(store, start, end):
     finish = datetime.combine(end+timedelta(days=1), datetime.min.time()).timestamp()
     with store.connect() as db:
         days = db.execute("""SELECT date(started,'unixepoch','localtime') AS day,sum(seconds) AS seconds
-            FROM reading_sessions WHERE owner=? AND started>=? AND started<? GROUP BY day""",
+            FROM reading_sessions WHERE owner=? AND statistics_visible=1 AND started>=? AND started<? GROUP BY day""",
                           (store.owner, begin, finish)).fetchall()
         titles = db.execute("""SELECT media,sum(seconds) AS seconds FROM reading_sessions
-            WHERE owner=? AND started>=? AND started<? GROUP BY media ORDER BY seconds DESC""",
+            WHERE owner=? AND statistics_visible=1 AND started>=? AND started<? GROUP BY media ORDER BY seconds DESC""",
                             (store.owner, begin, finish)).fetchall()
         completions = db.execute("""SELECT count(*) FROM
             (SELECT DISTINCT media,chapter,volume FROM reading_sessions
-             WHERE owner=? AND started>=? AND started<? AND completed=1 AND chapter<>'')""",
+              WHERE owner=? AND statistics_visible=1 AND started>=? AND started<? AND completed=1 AND chapter<>'')""",
                                 (store.owner, begin, finish)).fetchone()[0]
         repeats = db.execute("""SELECT count(*) FROM reading_sessions WHERE owner=? AND started>=?
-            AND started<? AND completed=1 AND session LIKE 'reread:%'""",
+            AND started<? AND statistics_visible=1 AND completed=1 AND session LIKE 'reread:%'""",
                              (store.owner, begin, finish)).fetchone()[0]
     return {"days": {r["day"]: r["seconds"] for r in days},
             "titles": {r["media"]: r["seconds"] for r in titles}, "completed_chapters": completions,
@@ -104,10 +104,23 @@ def build_insights(anime, reading, entries, start, end, mode="Combined", all_tim
         if bucket in buckets:
             for key, seconds in values.items():
                 buckets[bucket][key] += seconds
+    ordered_titles = sorted(titles, key=lambda r: r["measured"]+r["estimated"]+r["undated"], reverse=True)
+    title_chart, genre_chart = {}, {}
+    for row in ordered_titles:
+        values = {"anime_measured": row["measured"] if row["media_type"] == "ANIME" else 0.0,
+                  "anime_estimated": row["estimated"],
+                  "reading_measured": row["measured"] if row["media_type"] == "MANGA" else 0.0}
+        if len(title_chart) < 30:
+            title_chart[f"{row['title']} ({row['media_type']} · {row.get('anilist_id') or len(title_chart)+1})"] = values
+        for genre in row["genres"]:
+            target = genre_chart.setdefault(genre, dict.fromkeys(values, 0.0))
+            for key, amount in values.items():
+                target[key] += amount/max(1, len(row["genres"]))
     return {"schema": 1, "mode": mode, "start": start.isoformat(), "end": end.isoformat(),
+            "chart_titles": title_chart, "chart_genres": genre_chart,
             "chart": buckets, "bucket": "month" if monthly else "day",
             "days": dict(sorted(days.items())), "totals": dict(totals, undated=undated),
-            "titles": sorted(titles, key=lambda r: r["measured"]+r["estimated"]+r["undated"], reverse=True),
+            "titles": ordered_titles,
             "unique_dated_episodes": episode_count,
             "confirmed_chapters": reading["completed_chapters"] if mode != "Anime" else 0,
             "confirmed_rereads": reading.get("rereads", 0) if mode != "Anime" else 0,

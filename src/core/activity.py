@@ -16,6 +16,9 @@ class ActivityJournal:
             self.entries = []
 
     def add(self, kind, message, **context):
+        from .privacy import quiet_logs
+        if quiet_logs():
+            return None
         from ..credentials import redact_credentials
         entry = dict(context, time=time.time(), type=kind, message=redact_credentials(message))
         self.entries.append(entry)

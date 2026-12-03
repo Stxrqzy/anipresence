@@ -16,8 +16,15 @@ class NotificationService(QObject):
         self.inflight = None
         self.task = LatestTask(self)
         self.task.completed.connect(self.loaded)
+        owner.bridge.privacy_changed.connect(self.privacy_changed)
+
+    def privacy_changed(self):
+        self.events.clear(); self.inflight = None
+        self.task.cancel_pending(); self.last_poll = 0
 
     def add(self, category, dedup, title, message="", action=""):
+        if self.owner.controller.privacy.blocked("notifications"):
+            return
         self.events.append((self.owner.controller._account_generation, (category, dedup, title, message, action)))
         self.events = self.events[-100:]
         self.refresh()
@@ -29,7 +36,11 @@ class NotificationService(QObject):
 
     def refresh(self):
         owner = self.owner
+        if owner.controller.privacy.blocked("notifications"):
+            self.events.clear()
+            return
         generation = owner.controller._account_generation
+        privacy_epoch = owner.controller.privacy.epoch
         if generation != self.generation:
             self.generation = generation
             self.last_poll = 0
@@ -48,6 +59,8 @@ class NotificationService(QObject):
         settings = airing.preferences()
         log = owner.controller.watchlog
         def work():
+            if privacy_epoch != owner.controller.privacy.epoch:
+                return {"unread": 0, "desktop": []}
             center = NotificationCenter(PrivateStore(path, account))
             if center.store.get("workspace", "notifications") is None:
                 center.store.put("workspace", "notifications", preferences({"desktop": settings["enabled"]}), expected=0)
@@ -70,10 +83,16 @@ class NotificationService(QObject):
                 center.recap(log.days())
             return {"unread": center.unread_count(), "desktop": center.desktop_due()}
         self.inflight = generation, events
-        self.task.submit((generation, account, path), work)
+        self.task.submit((generation, account, path, privacy_epoch), work)
 
     def loaded(self, token, result):
         owner = self.owner
+        if len(token) > 3 and token[3] != owner.controller.privacy.epoch:
+            self.inflight = None
+            return
+        if owner.controller.privacy.blocked("notifications"):
+            self.events.clear()
+            return
         if token[0] == owner.controller._account_generation and not owner._quitting:
             if result.get("error"):
                 self.last_poll = 0

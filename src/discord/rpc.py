@@ -51,7 +51,7 @@ class DiscordClient:
             client.connect()          # raises if Discord is not running
             self._client = client
 
-    def update(self, **kwargs):
+    def update(self, current=lambda: True, **kwargs):
         """Push a rich presence payload (details, state, assets, timestamps...).
 
         If Discord rejects the ``assets`` field (e.g. an image URL it cannot
@@ -63,6 +63,8 @@ class DiscordClient:
                 raise ConnectionError("Discord is not connected")
             last_error = None
             for payload in self._degraded_payloads(kwargs):
+                if not current():
+                    return
                 try:
                     self._client.update(**payload)
                     return

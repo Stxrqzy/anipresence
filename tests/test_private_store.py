@@ -77,5 +77,5 @@ def test_v1_upgrade_retains_private_records_outbox_and_sessions(tmp_path):
     assert lease
     upgraded.release_sync(lease)
     with upgraded.connect() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
     assert PrivateStore(path, "Bob").get("reading", key.key) is None

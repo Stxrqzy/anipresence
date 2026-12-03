@@ -30,6 +30,7 @@ class UiBridge(QObject):
     share_tunnel = Signal(str)             # public trycloudflare URL ("" = failed)
     match_pending = Signal(dict)           # low-confidence match candidates for the chooser
     open_media = Signal(dict)              # account-generation-bound overlay navigation
+    privacy_changed = Signal()
 
 
 class QtLogHandler(logging.Handler):

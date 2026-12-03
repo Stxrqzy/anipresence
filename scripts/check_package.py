@@ -49,10 +49,15 @@ def verify_files(folder):
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
         "src.ui.reading", "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
+        "src.core.privacy", "src.core.arcs", "src.core.integrations",
+        "src.ui.incognito", "src.ui.arcs", "src.ui.marketplace", "src.ui.touch",
     }
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
     assert not {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence"} & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
+    for relative in ("assets/arcs.json", "assets/ARC-LICENSES.md", "assets/integrations/LICENSE.txt",
+                     *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations").glob("*.json")]):
+        assert (folder / "_internal" / relative).read_bytes() == (ROOT / relative).read_bytes(), f"Data mismatch: {relative}"
     return {"version": __version__, "frozen_modules": len(expected),
             "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
 
@@ -73,7 +78,7 @@ def launch(folder, output, layout, tab):
         "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
         "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
         "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
-        "hotkey_toggle": "", "hotkey_pause": "", "hotkey_clear": "", "hotkey_next": "", "hotkey_bookmark": "",
+        "hotkey_toggle": "", "hotkey_pause": "", "hotkey_clear": "", "hotkey_next": "", "hotkey_bookmark": "", "hotkey_incognito": "",
         "ui_layout": layout, "current_tab": tab, "navigation_version": 2,
     }), encoding="utf-8")
     env = dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(profile))

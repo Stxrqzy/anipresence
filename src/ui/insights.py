@@ -1,10 +1,11 @@
 """Responsive cross-media activity explorer and resolution-independent Wrapped."""
 from datetime import date, timedelta
 from PySide6.QtCore import Qt, QDate, QRectF, Signal, QTimer
-from PySide6.QtGui import QImage, QPainter, QColor, QFont, QLinearGradient
+from PySide6.QtGui import QImage, QPainter, QColor, QFont, QLinearGradient, QPixmap
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QComboBox,
                                QDateEdit, QListWidget, QListWidgetItem, QFileDialog, QLabel, QFrame, QToolTip,
-                               QTabWidget, QWidget, QLineEdit)
+                               QTabWidget, QWidget, QLineEdit, QScrollArea, QPushButton)
+from .dialogs import ReferenceDialog
 from .cinema import action
 from .details import text
 from .tasks import LatestTask
@@ -20,12 +21,18 @@ class SourceChart(QFrame):
     def __init__(self):
         super().__init__()
         self.values = {}; self.bucket = "day"; self.setMinimumHeight(190); self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus); self.selected_index = 0
+        self.setAccessibleName("Source-separated activity chart. Arrow keys select a bar; Enter shows its sources.")
 
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         area = QRectF(48, 30, max(1, self.width()-70), max(1, self.height()-65))
         maximum = max((sum(v.values()) for v in self.values.values()), default=1) or 1
+        grid = self.palette().windowText().color(); grid.setAlpha(30); painter.setPen(grid)
+        for step in range(5):
+            y = area.bottom()-area.height()*step/4
+            painter.drawLine(int(area.left()), int(y), int(area.right()), int(y))
         painter.setPen(self.palette().windowText().color())
         painter.drawText(8, 20, f"Activity hours / {self.bucket} · Select a bar for its sources")
         painter.drawText(3, 48, f"{maximum/3600:.1f}h")
@@ -38,8 +45,9 @@ class SourceChart(QFrame):
                 bottom -= height
             if index in {0, len(self.values)//2, len(self.values)-1}:
                 painter.setPen(self.palette().windowText().color())
-                label = day[:7] if self.bucket == "month" else day[5:]
-                painter.drawText(QRectF(area.left()+index*step-15, area.bottom()+6, 70, 24), label)
+                label = day[:7] if self.bucket == "month" else day[5:] if self.bucket == "day" else day[:12]
+                x = min(area.right()-75, max(area.left()-15, area.left()+index*step-15))
+                painter.drawText(QRectF(x, area.bottom()+6, 85, 24), label)
         painter.end()
 
     def point(self, event):
@@ -58,11 +66,18 @@ class SourceChart(QFrame):
                              "\n".join(f"{k.replace('_', ' ')}: {format_hours(v)}" for k, v in values.items()), self)
         super().mouseMoveEvent(event)
 
-    def mousePressEvent(self, event):
+    def mouseReleaseEvent(self, event):
         point = self.point(event)
         if point and event.button() == Qt.LeftButton:
             self.selected.emit(*point)
-        super().mousePressEvent(event)
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if self.values and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Return, Qt.Key_Enter):
+            self.selected_index = max(0, min(len(self.values)-1, self.selected_index+(1 if event.key() == Qt.Key_Right else -1 if event.key() == Qt.Key_Left else 0)))
+            self.selected.emit(*list(self.values.items())[self.selected_index])
+            event.accept(); return
+        super().keyPressEvent(event)
 
 
 def wrapped_image(snapshot, width=1920, height=1080):
@@ -128,33 +143,83 @@ def activity_image(snapshot, width=1920, height=1080):
     return image
 
 
-class InsightsDialog(QDialog):
+class InsightsDialog(ReferenceDialog):
     def __init__(self, owner):
-        super().__init__(owner)
+        super().__init__(owner, "Activity Explorer", "Your watching and reading, in perspective")
         self.owner = owner; self.generation = 0; self.snapshot = None
         self.account_generation = owner.controller._account_generation
-        self.setWindowTitle("Activity Explorer & Wrapped"); self.setObjectName("themeEditor"); self.resize(900, 720)
-        body = QVBoxLayout(self)
-        row = QGridLayout()
+        self.resize(1120, 800)
+        self.setMinimumSize(380, 420)
+        icon = QPixmap(48, 48); icon.fill(Qt.transparent)
+        painter = QPainter(icon); painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor("#251d42")); painter.drawRoundedRect(0, 0, 48, 48, 13, 13)
+        painter.setBrush(QColor("#b6a0ff"))
+        for x, height in ((12, 13), (21, 24), (30, 18)):
+            painter.drawRoundedRect(x, 35-height, 6, height, 2, 2)
+        painter.end()
+        self.outer.itemAt(0).layout().itemAt(0).widget().setPixmap(icon)
+        self.compact_nav = QComboBox(); self.compact_nav.addItems(["Overview", "Activity", "Titles", "Genres", "Rewind"])
+        self.compact_nav.currentTextChanged.connect(self.navigate)
+        self.body.addWidget(self.compact_nav); self.compact_nav.hide()
+        self.shell = QHBoxLayout(); self.shell.setSpacing(24); self.body.addLayout(self.shell, 1)
+        self.rail = QWidget(); rail = QVBoxLayout(self.rail); rail.setContentsMargins(0, 0, 0, 0)
+        self.nav = {}
+        for label in ("Overview", "Activity", "Titles", "Genres", "Rewind"):
+            button = action(label, lambda checked=False, name=label: self.navigate(name))
+            button.setCheckable(True); button.setMinimumHeight(44); rail.addWidget(button); self.nav[label] = button
+        rail.addStretch(); self.rail.setFixedWidth(142); self.shell.addWidget(self.rail)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.shell.addWidget(scroll, 1)
+        content = QWidget(); content.setObjectName("surfaceContent"); scroll.setWidget(content)
+        body = QVBoxLayout(content); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(18)
+        self.filters = row = QGridLayout()
         self.mode = QComboBox(); self.mode.addItems(["Combined", "Anime", "Reading"])
         self.period = QComboBox(); self.period.addItems(["This month", "Last 30 days", "Last 90 days", "This year", "Last year", "All time", "Custom"])
         self.start = QDateEdit(); self.end = QDateEdit()
         for widget in (self.start, self.end):
             widget.setCalendarPopup(True); widget.setDisplayFormat("yyyy-MM-dd")
+            widget.setMinimumDate(QDate(1970, 1, 1)); widget.setMaximumDate(QDate.currentDate())
         row.addWidget(self.mode, 0, 0); row.addWidget(self.period, 0, 1)
         row.addWidget(self.start, 1, 0); row.addWidget(self.end, 1, 1)
-        row.addWidget(action("Apply range", self.load), 1, 2); body.addLayout(row)
-        self.summary = text("", "cardHeading"); body.addWidget(self.summary)
-        self.sources = text(); body.addWidget(self.sources)
-        self.chart = SourceChart(); self.chart.selected.connect(self.show_sources); body.addWidget(self.chart)
-        body.addWidget(text("Purple: measured anime · Gold: estimated anime · Green: measured reading"))
+        self.apply = action("Apply", self.load); row.addWidget(self.apply, 1, 2); body.addLayout(row)
+        self.metric_grid = QGridLayout(); self.metrics = []
+        for index, caption in enumerate(("Measured time", "Recorded titles", "Active days", "Best streak")):
+            card = QFrame(); card.setObjectName("activityMetric"); box = QVBoxLayout(card)
+            value = text("—", "activityValue"); box.addWidget(value); box.addWidget(text(caption, "dialogSubtitle"))
+            self.metric_grid.addWidget(card, 0, index); self.metrics.append((card, value))
+        body.addLayout(self.metric_grid)
+        self.summary = text("", "cardHeading"); self.summary.hide()
+        self.chart_card = QFrame(); self.chart_card.setObjectName("activityPanel")
+        chart_body = QVBoxLayout(self.chart_card)
+        chart_top = QHBoxLayout(); chart_top.addWidget(text("Activity over time", "cardHeading"), 1)
+        self.chart_modes = {}
+        for label in ("Days", "Titles", "Genres"):
+            button = action(label, lambda checked=False, name=label: self.chart_mode(name))
+            button.setCheckable(True); chart_top.addWidget(button); self.chart_modes[label] = button
+        chart_body.addLayout(chart_top)
+        self.chart = SourceChart(); self.chart.selected.connect(self.show_sources); chart_body.addWidget(self.chart)
+        legend = QHBoxLayout()
+        for caption, color in (("Measured anime", "#b6a0ff"), ("AniList estimates", "#ffcc77"), ("Measured reading", "#65d9c4")):
+            dot = QFrame(); dot.setFixedSize(8, 8); dot.setStyleSheet(f"background:{color};border:0;border-radius:4px;")
+            legend.addWidget(dot)
+            label = text(caption, "dialogSubtitle")
+            legend.addWidget(label)
+        chart_body.addLayout(legend)
+        self.sources = text(); chart_body.addWidget(self.sources)
+        body.addWidget(self.chart_card)
         self.days = QListWidget(); self.days.setAccessibleName("Daily activity breakdown")
         self.days.itemClicked.connect(self.day_details)
         self.days.itemActivated.connect(self.day_details)
-        self.tabs = QTabWidget(); self.tabs.addTab(self.days, "Days")
+        days_page = QWidget(); day_layout = QVBoxLayout(days_page); day_layout.setContentsMargins(0, 0, 0, 0)
+        day_layout.addWidget(self.days)
+        self.more_days = action("More days", self.load_more_days); day_layout.addWidget(self.more_days)
+        self.day_limit = 60
+        self.tabs = QTabWidget(); self.tabs.addTab(days_page, "Days"); self.tabs.setMinimumHeight(230)
         titles_page = QWidget(); title_layout = QVBoxLayout(titles_page); title_layout.setContentsMargins(0, 0, 0, 0)
         self.title_search = QLineEdit(); self.title_search.setPlaceholderText("Filter recorded titles…")
-        self.title_search.textChanged.connect(self.render_titles); title_layout.addWidget(self.title_search)
+        self.search_timer = QTimer(self); self.search_timer.setSingleShot(True); self.search_timer.setInterval(120)
+        self.search_timer.timeout.connect(self.filter_titles)
+        self.title_search.textChanged.connect(lambda: self.search_timer.start()); title_layout.addWidget(self.title_search)
         self.titles = QListWidget(); self.titles.setWordWrap(True); title_layout.addWidget(self.titles)
         self.titles.itemActivated.connect(self.open_title)
         self.more_titles = action("More titles", self.load_more_titles, "ghost"); title_layout.addWidget(self.more_titles)
@@ -163,9 +228,19 @@ class InsightsDialog(QDialog):
         self.genres.setAccessibleName("Measured time apportioned across known genres")
         body.addWidget(self.tabs, 1)
         self.detail = text(); body.addWidget(self.detail)
-        self.wrapped = text("", "cinemaHeading"); body.addWidget(self.wrapped)
-        self.explanation = text(); body.addWidget(self.explanation)
-        self.notice = text(); body.addWidget(self.notice)
+        self.rewind_panel = QFrame(); self.rewind_panel.setObjectName("activityPanel")
+        rewind = QVBoxLayout(self.rewind_panel)
+        self.wrapped = text("", "cinemaHeading"); rewind.addWidget(self.wrapped)
+        self.explanation = text(); rewind.addWidget(self.explanation)
+        rewind.addWidget(action("Open cinematic Rewind", lambda: self.owner._open_rewind(self.snapshot)))
+        body.addWidget(self.rewind_panel)
+        self.footer = QGridLayout()
+        self.about_panel = QFrame(); self.about_panel.setObjectName("activityPanel")
+        about = QVBoxLayout(self.about_panel); about.addWidget(text("About this data", "cardHeading"))
+        self.notice = text(); about.addWidget(self.notice); about.addStretch()
+        self.footer.addWidget(self.about_panel, 0, 0)
+        self.export_panel = QFrame(); self.export_panel.setObjectName("activityPanel")
+        exports = QVBoxLayout(self.export_panel); exports.addWidget(text("Export your activity", "cardHeading"))
         row = QGridLayout()
         self.resolution = QComboBox()
         self.resolution.addItem("Image exports · 1920×1080", (1920, 1080))
@@ -174,15 +249,89 @@ class InsightsDialog(QDialog):
         for index, (label, kind) in enumerate((("Export JSON", "JSON"), ("Export CSV", "CSV"),
                                              ("Wrapped PNG", "PNG"), ("Chart PNG", "Chart PNG"))):
             row.addWidget(action(label, lambda checked=False, k=kind: self.export(k)), 1+index//2, index%2)
-        body.addLayout(row)
-        body.addWidget(action("Open cinematic Rewind", lambda: self.owner._open_rewind(self.snapshot)))
+        exports.addLayout(row); exports.addStretch()
+        self.footer.addWidget(self.export_panel, 0, 1); body.addLayout(self.footer)
+        body.addStretch()
         self.task = LatestTask(self); self.task.completed.connect(self.receive)
         self.export_task = LatestTask(self); self.export_task.completed.connect(self.exported)
         self.period.currentIndexChanged.connect(self.range_changed)
         self.mode.currentIndexChanged.connect(self.load)
         self.account_timer = QTimer(self); self.account_timer.setInterval(500)
         self.account_timer.timeout.connect(self.check_account); self.account_timer.start()
+        self.navigate("Overview"); self.chart_mode("Days")
         self.range_changed()
+
+    def refresh_style(self):
+        super().refresh_style()
+        from .sidebar import colors
+        c = colors(self.owner)
+        self.setStyleSheet(self.styleSheet()+f"""
+            QFrame#activityPanel, QFrame#activityMetric {{background:{c['surface'].name()};
+                border:1px solid {c['edge'].name()};border-radius:16px;}}
+            QLabel#activityValue {{font-size:27px;font-weight:700;color:{c['text'].name()};}}
+            QTabWidget::pane {{border:0;background:transparent;}}
+            QScrollArea, QWidget#surfaceContent {{background:transparent;border:0;}}
+            QListWidget::item {{padding:10px;}}
+            QDateEdit {{background:{c['surface'].name()};color:{c['text'].name()};
+                border:1px solid {c['edge'].name()};border-radius:10px;padding:8px;min-height:22px;}}
+        """)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "metrics"): return
+        narrow = self.width() < 780
+        wide = self.width() >= 980
+        for widget in (self.mode, self.period, self.start, self.end, self.apply):
+            self.filters.removeWidget(widget)
+        if wide:
+            for column, widget in enumerate((self.mode, self.period, self.start, self.end, self.apply)):
+                self.filters.addWidget(widget, 0, column)
+        else:
+            self.filters.addWidget(self.mode, 0, 0); self.filters.addWidget(self.period, 0, 1)
+            self.filters.addWidget(self.start, 1, 0); self.filters.addWidget(self.end, 1, 1)
+            self.filters.addWidget(self.apply, 2, 0, 1, 2)
+        self.rail.setFixedWidth(90 if narrow else 142)
+        for index, (card, _) in enumerate(self.metrics):
+            self.metric_grid.addWidget(card, index//2 if narrow else 0, index%2 if narrow else index)
+        self.footer.addWidget(self.export_panel, 1 if narrow else 0, 0 if narrow else 1)
+        if self.width() < 560:
+            self.rail.hide()
+        else:
+            self.rail.show()
+        self.compact_nav.setVisible(self.width() < 560)
+
+    def navigate(self, name):
+        if not hasattr(self, "nav"): return
+        self.compact_nav.blockSignals(True); self.compact_nav.setCurrentText(name); self.compact_nav.blockSignals(False)
+        for label, button in self.nav.items(): button.setChecked(label == name)
+        self.tabs.setVisible(name in {"Activity", "Titles", "Genres"})
+        self.rewind_panel.setVisible(name == "Rewind")
+        self.chart_card.setVisible(name != "Rewind")
+        if name in {"Activity", "Titles", "Genres"}:
+            self.tabs.setCurrentIndex({"Activity": 0, "Titles": 1, "Genres": 2}[name])
+        if name == "Rewind":
+            self.detail.setText("A local summary of your selected account and date range.")
+
+    def chart_mode(self, name):
+        for label, button in self.chart_modes.items(): button.setChecked(label == name)
+        if not self.snapshot: return
+        self.chart.values = self.snapshot["chart"] if name == "Days" else self.snapshot.get("chart_"+name.lower(), {})
+        self.chart.bucket = self.snapshot["bucket"] if name == "Days" else name.lower()
+        self.chart.update()
+
+    def filter_titles(self):
+        self.title_limit = 40; self.render_titles()
+
+    def render_days(self):
+        self.days.clear()
+        rows = list(reversed(list(self.snapshot["days"].items()))) if self.snapshot else []
+        for day, values in rows[:self.day_limit]:
+            item = QListWidgetItem(f"{day} · {format_hours(sum(values.values()))} total activity")
+            item.setData(Qt.UserRole, (day, values)); self.days.addItem(item)
+        self.more_days.setVisible(len(rows) > self.day_limit)
+
+    def load_more_days(self):
+        self.day_limit += 60; self.render_days()
 
     def check_account(self):
         if self.owner.controller._account_generation != self.account_generation:
@@ -224,19 +373,20 @@ class InsightsDialog(QDialog):
         if result.get("error"):
             self.notice.setText(result["error"]); return
         self.snapshot = result; total = result["totals"]
-        self.chart.values = result["chart"]; self.chart.bucket = result["bucket"]; self.chart.update()
+        self.chart_mode(next((name for name,b in self.chart_modes.items() if b.isChecked()), "Days"))
+        for (_, label), value in zip(self.metrics, (
+                format_hours(total["anime_measured"]+total["reading_measured"]),
+                f"{len(result['titles']):,}", f"{result['active_days']:,}", f"{result['best_streak']:,} days")):
+            label.setText(value)
         self.summary.setText(f"{format_hours(total['anime_measured']+total['reading_measured'])} measured · "
                              f"{result['active_days']} active days · {result['best_streak']} day best streak")
         self.sources.setText(f"Anime estimates: {format_hours(total['anime_estimated'])} · Undated: {format_hours(total['undated'])}\n"
                              f"{result['unique_dated_episodes']} unique dated episodes · {result['confirmed_chapters']} confirmed chapters · "
                              f"{result['confirmed_rereads']} explicit rereads")
-        self.days.clear()
-        for day, values in result["days"].items():
-            item = QListWidgetItem(f"{day} · {format_hours(sum(values.values()))} total activity")
-            item.setData(Qt.UserRole, (day, values)); self.days.addItem(item)
+        self.day_limit = 60; self.render_days()
         self.wrapped.setText(result["personality"]); self.explanation.setText(result["explanation"])
         self.notice.setText("\n".join(result["notes"]))
-        self.detail.setText("Select a day for its source breakdown.")
+        self.detail.setText("Select a bar or a recorded day for its source breakdown.")
         self.title_limit = 40; self.render_titles(); self.genres.clear()
         for genre, seconds in result["genres"].items():
             self.genres.addItem(f"{genre} · {format_hours(seconds)} apportioned measured time")

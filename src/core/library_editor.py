@@ -4,7 +4,7 @@ import time
 import uuid
 
 from .media import MediaKey
-from .private_store import RevisionConflict
+from .private_store import RevisionConflict, privacy_atomic
 from .organization import number
 from ..anime.anilist import AniListConflict, AniListError
 
@@ -128,7 +128,10 @@ class LibraryEditor:
         self._stage_prepared(prepared)
         return batch
 
+    @privacy_atomic
     def _stage_prepared(self, prepared):
+        if not self.store.allowed("sync"):
+            raise ValueError("Incognito pauses library synchronization.")
         if not 1 <= len(prepared) <= 10000:
             raise ValueError("Select between one and 10,000 titles")
         with self.store.connect() as db:

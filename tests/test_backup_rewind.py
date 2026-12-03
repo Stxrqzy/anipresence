@@ -89,6 +89,44 @@ def test_restore_failure_rolls_back_new_records_and_files(tmp_path, monkeypatch)
     assert not (tmp_path / "recent.json").exists()
 
 
+def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path):
+    from src.core.arcs import ArcRepository, bundled
+    from src.core.integrations import IntegrationManager
+    from src.core.privacy import Privacy, DEFAULTS
+    source = tmp_path / "source"; source.mkdir()
+    cfg = ConfigManager(source / "config.json")
+    cfg.set(anilist_accounts=["Alice"], anilist_username="Alice", touch_mode="always")
+    path = source / "private.sqlite3"
+    privacy = Privacy(cfg, path, "Alice")
+    ArcRepository(path, "Alice").save(21, bundled()[21])
+    IntegrationManager(path, "Alice").install("retrocrush-episodes", "1.0.0")
+    privacy.configure(True, dict(DEFAULTS, statistics=False))
+    PrivateStore(path, "Alice").record_session("private-history", MediaKey("MANGA", 1),
+                                             ReadingPosition("2"), 10, 40, 30)
+    archive = tmp_path / "v36.anipresence"
+    create_backup(cfg, source, archive)
+    manifest = read_backup(archive)
+    assert manifest["reading_sessions"][0]["history_visible"] == 0
+    target = tmp_path / "target"; target.mkdir()
+    restored_cfg = ConfigManager(target / "config.json")
+    restore_backup(restored_cfg, target, manifest)
+    restored = PrivateStore(target / "private.sqlite3", "Alice")
+    assert not restored.sessions(end=100)
+    with restored.connect() as db:
+        row = db.execute("SELECT history_visible,statistics_visible FROM reading_sessions").fetchone()
+        assert tuple(row) == (0, 1)
+    assert ArcRepository(restored.path, "Alice").get(21) == bundled()[21]
+    assert IntegrationManager(restored.path, "Alice").active()[0]["version"] == "1.0.0"
+    assert restored_cfg.data.touch_mode == "always"
+    # Pre-v4 backups omit both flags and retain their historical visibility.
+    old = copy.deepcopy(manifest)
+    old["reading_sessions"][0].pop("history_visible")
+    old["reading_sessions"][0].pop("statistics_visible")
+    legacy = tmp_path / "legacy"; legacy.mkdir()
+    restore_backup(ConfigManager(legacy / "config.json"), legacy, old)
+    assert len(PrivateStore(legacy / "private.sqlite3", "Alice").sessions(end=100)) == 1
+
+
 def test_rewind_distinguishes_measured_estimated_and_no_history():
     start, end = date(2026, 11, 1), date(2026, 11, 30)
     reading = {"days": {}, "titles": {}, "completed_chapters": 0}

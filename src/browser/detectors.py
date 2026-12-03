@@ -688,6 +688,7 @@ class DetectorRegistry:
     """Ordered list of detectors; the first matching site wins."""
 
     def __init__(self, custom_sites=None):
+        self.integration_runtime = None
         self.detectors = [
             CrunchyrollDetector(),
             HidiveDetector(),
@@ -727,4 +728,6 @@ class DetectorRegistry:
                 detection = None
             if detection:
                 return detection
+        if self.integration_runtime:
+            return self.integration_runtime.anime(ctx)
         return None

@@ -39,6 +39,8 @@ class MiniCompanion(QDialog):
         self.command = None
         self.player = QPushButton("Play / pause video"); self.player.clicked.connect(self.toggle_player)
         body.addWidget(self.player)
+        self.incognito = QPushButton("Incognito"); self.incognito.clicked.connect(owner._toggle_incognito)
+        body.addWidget(self.incognito)
         self.timer = QTimer(self); self.timer.setInterval(1000); self.timer.timeout.connect(self.refresh)
         owner.bridge.recent.connect(lambda *_: self.refresh() if self.isVisible() else None)
         owner.bridge.detection.connect(lambda *_: self.refresh() if self.isVisible() else None)
@@ -70,6 +72,8 @@ class MiniCompanion(QDialog):
             self.command = None; self.notice.setText("Uses the active AniPresence session.")
         self.snapshot = owner.controller.bookmark_snapshot()
         self.account.setText(owner.controller.active_anilist_account or "Local profile")
+        self.incognito.setText("Incognito · On" if owner.controller.privacy.active() else "Incognito · Off")
+        self.incognito.setToolTip(owner.controller.privacy.description())
         self.pause.setText("Pause tracking" if owner.cfg.data.detection_enabled else "Resume tracking")
         light = owner._applied_theme == "light"
         signature = owner._applied_theme, owner.cfg.data.accent

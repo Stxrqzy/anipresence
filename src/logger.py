@@ -12,6 +12,9 @@ from .credentials import redact_credentials
 
 class SafeFormatter(logging.Formatter):
     def format(self, record):
+        from .core.privacy import quiet_logs
+        if quiet_logs():
+            return "[Incognito] Diagnostic details suppressed."
         return redact_credentials(super().format(record))
 
 

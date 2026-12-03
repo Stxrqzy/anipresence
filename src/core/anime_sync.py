@@ -3,7 +3,7 @@ import json
 import math
 import time
 
-from .private_store import PrivateStore, RevisionConflict
+from .private_store import PrivateStore, RevisionConflict, privacy_atomic
 
 
 class AnimeSyncQueue:
@@ -13,7 +13,10 @@ class AnimeSyncQueue:
         self.store = PrivateStore(path, account)
         self.account = account.strip()
 
+    @privacy_atomic
     def enqueue(self, identity, episode, total, title, observed_at, session_start, expected=None):
+        if not self.store.allowed("sync"):
+            return False
         if (type(identity) is not int or identity <= 0 or type(episode) is not int
                 or not 1 <= episode <= 100000 or not all(math.isfinite(t) and t >= 0 for t in (observed_at, session_start))):
             raise ValueError("Invalid completed episode")
@@ -48,6 +51,8 @@ class AnimeSyncQueue:
             return [dict(row, body=json.loads(row["body"])) for row in rows]
 
     def current(self, operation, lease):
+        if not self.store.allowed("sync"):
+            return False
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             locked = db.execute("UPDATE sync_leases SET expires=? WHERE owner=? AND token=? AND expires>?",
@@ -56,7 +61,10 @@ class AnimeSyncQueue:
                 WHERE owner=? AND identity=? AND revision=? AND state='pending'""",
                 (self.store.owner, operation["identity"], operation["revision"])).fetchone())
 
+    @privacy_atomic
     def finish(self, operation, state="done", error="", remote=None):
+        if not self.store.allowed("sync"):
+            return
         if state not in {"done", "conflict", "cancelled"}:
             raise ValueError("Invalid synchronization state")
         with self.store.connect() as db:

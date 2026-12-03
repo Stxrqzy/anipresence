@@ -52,8 +52,9 @@ def migrate_recent(directory, accounts):
 class RecentHistory:
     MAX_ITEMS = 1000
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, account=None):
         self._path = Path(path) if path else Path.cwd() / "recent.json"
+        self.account = account
         self._lock = threading.Lock()
         self._items = self._load()
 
@@ -90,6 +91,9 @@ class RecentHistory:
 
     def add(self, entry):
         """Insert or bump an entry, dedupe by (title, episode, website), cap size."""
+        from .privacy import blocked
+        if self.account is not None and blocked(self._path, self.account, "history"):
+            return
         with self._lock:
             key = self._key_of(entry)
             carried = next(
@@ -107,6 +111,9 @@ class RecentHistory:
 
     def add_watch_seconds(self, title, episode, website, seconds, playback=None):
         """Accumulate playback seconds onto the matching entry (or create one)."""
+        from .privacy import blocked
+        if self.account is not None and blocked(self._path, self.account, "history"):
+            return
         if seconds <= 0:
             return
         with self._lock:

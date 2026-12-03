@@ -66,7 +66,10 @@ class ReadingLibrary:
                 "more": len(rows) > size}
 
     def save(self, entry, chapter="", volume="", status="CURRENT", note="", url="", queued=False,
-             sync=False, expected=None):
+              sync=False, expected=None):
+        from .privacy import blocked
+        if blocked(self.store.path, self.account, "history"):
+            raise ValueError("Incognito prevents saving reading activity.")
         key = MediaKey("MANGA", entry["anilist_id"])
         position = ReadingPosition(chapter, volume)
         if status not in STATUSES or len(note) > 20000 or (url and not safe_reading_url(url)):
@@ -110,6 +113,8 @@ class ReadingLibrary:
 
     def complete(self, identity, chapter, volume="", repeat_id=None):
         """Explicit completion is not elapsed time or an inferred cumulative-progress event."""
+        if not self.store.allowed("history") and not self.store.allowed("statistics"):
+            raise ValueError("Incognito excludes completion records.")
         key, position = MediaKey("MANGA", identity), ReadingPosition(chapter, volume)
         if not position.chapter:
             raise ValueError("Enter the chapter or special identifier you finished")
@@ -122,6 +127,9 @@ class ReadingLibrary:
         self.store.record_session(session, key, position, now, now, 0, completed=True, provenance="manual")
 
     def sync(self, token, current=lambda: True):
+        from .privacy import blocked
+        if blocked(self.store.path, self.account, "sync"):
+            return {"synced": 0, "errors": ["Incognito pauses reading synchronization."]}
         if not token or not self.account or not current():
             return {"synced": 0, "errors": []}
         lease = self.store.acquire_sync()

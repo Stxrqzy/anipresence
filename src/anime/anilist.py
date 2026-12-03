@@ -316,15 +316,26 @@ class AniListClient:
         self._access_token = (access_token or "").strip()
         self._session = requests.Session()
         self._rate_wait_until = 0
+        from ..core.privacy import token_ticket
+        self._privacy_ticket = token_ticket(self._access_token)
 
     def set_access_token(self, access_token):
         """Replace the bearer token used by authenticated mutations."""
         self._access_token = (access_token or "").strip()
+        from ..core.privacy import token_ticket
+        self._privacy_ticket = token_ticket(self._access_token)
 
     def _query(self, query, variables, _retry=True):
+        from ..core.privacy import check_outbound
+        check_outbound()
         delay = self._rate_wait_until-time.time()
         if delay > 0:
             time.sleep(min(delay, 65))
+        check_outbound()
+        if query.lstrip().startswith("mutation"):
+            from ..core.privacy import token_ticket, ticket_valid
+            if not ticket_valid(getattr(self, "_privacy_ticket", None), "sync") or not ticket_valid(token_ticket(self._access_token), "sync"):
+                raise AniListError("Synchronization paused by Incognito or a privacy-state transition.")
         try:
             headers = {}
             if self._access_token:

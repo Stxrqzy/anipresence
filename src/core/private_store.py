@@ -9,11 +9,13 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from contextlib import nullcontext
+from functools import wraps
 from pathlib import Path
 
 from .media import MediaKey
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_DOCUMENT_BYTES = 512_000
 
 
@@ -28,10 +30,25 @@ class RevisionConflict(ValueError):
     pass
 
 
+def privacy_atomic(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        from .privacy import service_for
+        target = self if hasattr(self, "path") else self.store
+        service = service_for(target.path)
+        with service.lock if service else nullcontext():
+            return method(self, *args, **kwargs)
+    return call
+
+
 class PrivateStore:
     def __init__(self, path, account):
         self.path = Path(path)
+        self.account = account
         self.owner = account_key(account)
+        from .privacy import service_for
+        service = service_for(path)
+        self.privacy_epoch = service.epoch if service else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -60,8 +77,13 @@ class PrivateStore:
                     body TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
                     attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0,
                     error TEXT NOT NULL DEFAULT '', PRIMARY KEY(owner, identity));
-                PRAGMA user_version=3;
             """)
+            db.execute("BEGIN IMMEDIATE")
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(reading_sessions)")}
+            for column in ("history_visible", "statistics_visible"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE reading_sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1")
+            db.execute("PRAGMA user_version=4")
 
     @contextmanager
     def connect(self):
@@ -94,8 +116,21 @@ class PrivateStore:
             return [{"identity": r["identity"], "body": json.loads(r["body"]),
                      "revision": r["revision"]} for r in rows]
 
+    def allowed(self, capability):
+        from .privacy import service_for
+        service = service_for(self.path)
+        return not service or ((self.privacy_epoch is None or self.privacy_epoch == service.epoch)
+                               and not service.blocked(capability, self.account))
+
+    @privacy_atomic
     def put(self, collection, identity, body, expected=None, enqueue=None, cancel_pending=False, keep_revision=False, attached=None):
         """Write data and optional sync intent atomically; old acknowledgements cannot erase new edits."""
+        if collection in {"reading", "journal", "bookmarks"} and not self.allowed("history"):
+            raise ValueError("Incognito prevents saving activity, or the privacy state changed.")
+        if collection == "notifications" and not self.allowed("notifications"):
+            raise ValueError("Notifications suppressed by privacy settings.")
+        if enqueue is not None and not self.allowed("sync"):
+            raise ValueError("Incognito prevents creating synchronization jobs.")
         if not collection or not identity or len(collection) > 50 or len(identity) > 200:
             raise ValueError("Invalid document identity")
         encoded = self._encode(body)
@@ -158,6 +193,8 @@ class PrivateStore:
             return token if result.rowcount else None
 
     def sync_current(self, token, identity, revision):
+        if not self.allowed("sync"):
+            return False
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             result = db.execute("UPDATE sync_leases SET expires=? WHERE owner=? AND token=? AND expires>?",
@@ -170,8 +207,11 @@ class PrivateStore:
         with self.connect() as db:
             db.execute("DELETE FROM sync_leases WHERE owner=? AND token=?", (self.owner, token))
 
+    @privacy_atomic
     def finish_reading_sync(self, operation, remote):
         """Commit acknowledgement and server baseline together, preserving all local edits."""
+        if not self.allowed("sync"):
+            return
         identity, revision = operation["identity"], operation["revision"]
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -212,6 +252,7 @@ class PrivateStore:
                 WHERE owner=? AND identity=? AND revision=?""",
                        (time.time(), str(error)[:500], self.owner, identity, revision))
 
+    @privacy_atomic
     def record_session(self, session, media, position, started, ended, seconds, completed=False, provenance="measured"):
         import math
         from .media import MediaKind
@@ -221,14 +262,18 @@ class PrivateStore:
                 or not all(math.isfinite(v) for v in (started, ended, seconds))
                 or not 0 <= seconds <= ended-started or started < 0):
             raise ValueError("Invalid reading session")
+        history = self.allowed("history")
+        statistics = self.allowed("statistics")
+        if not history and not statistics:
+            return
         with self.connect() as db:
-            db.execute("""INSERT OR IGNORE INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            db.execute("""INSERT OR IGNORE INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                        (self.owner, session, media.key, position.chapter, position.volume,
-                        started, ended, seconds, int(completed), provenance))
+                         started, ended, seconds, int(completed), provenance, int(history), int(statistics)))
 
     def sessions(self, start=0, end=None):
         with self.connect() as db:
-            rows = db.execute("""SELECT * FROM reading_sessions WHERE owner=? AND started>=? AND started<?
+            rows = db.execute("""SELECT * FROM reading_sessions WHERE owner=? AND history_visible=1 AND started>=? AND started<?
                 ORDER BY started DESC LIMIT 10000""", (self.owner, start, time.time() if end is None else end)).fetchall()
             return [dict(r) for r in rows]
 

@@ -168,7 +168,9 @@ class ReadingPage(QWidget):
         if not token and w.cfg.data.anilist_sync_account.casefold() == account.casefold():
             token = w.cfg.data.anilist_access_token
         captured_token = token
+        privacy_epoch = w.controller.privacy.epoch
         current = lambda: (w.controller._account_generation == generation
+                           and w.controller.privacy.epoch == privacy_epoch
                            and w.controller.active_anilist_account == account
                            and (w.cfg.data.anilist_sessions.get(account.casefold(), "")
                                 or (w.cfg.data.anilist_access_token
@@ -194,7 +196,7 @@ class ReadingPage(QWidget):
     def request(self, operation, work):
         self.generation += 1
         self.notice.setText("Loading…")
-        self.task.submit((self.generation, operation), work)
+        self.task.submit((self.generation, operation, self.window().controller.privacy.epoch), work)
 
     def refresh(self):
         self.measure.setChecked(self.window().cfg.data.reading_measurement_enabled)
@@ -244,6 +246,8 @@ class ReadingPage(QWidget):
         self.request("entries", work)
 
     def receive(self, token, result):
+        if len(token) > 2 and token[2] != self.window().controller.privacy.epoch:
+            return
         if token[0] != self.generation:
             return
         if result.get("error"):
@@ -344,11 +348,11 @@ class ReadingPage(QWidget):
             result = library.sync(token, current) if values["sync"] else {"synced": 0, "errors": []}
             stored = library.store.get("reading", MediaKey("MANGA", entry["anilist_id"]).key)
             return dict(result, entry=dict(stored["body"], revision=stored["revision"]))
-        self.write_task.submit((generation, account), work)
+        self.write_task.submit((generation, account, self.window().controller.privacy.epoch), work)
 
     def saved(self, token, result):
         self.busy = False; self.save_button.setEnabled(True)
-        if token != (self.generation, self.context()[0]):
+        if token != (self.generation, self.context()[0], self.window().controller.privacy.epoch):
             return
         if result.get("error"):
             self.feedback.setText(result["error"]); return
@@ -393,10 +397,10 @@ class ReadingPage(QWidget):
                 raise ValueError("Reading account changed")
             self.library(account).complete(identity, chapter, volume, repeat_id)
             return {"message": "Reread recorded." if repeat else "Chapter confirmed. Reconfirming it will not duplicate completion."}
-        self.completion_task.submit((self.generation, account), work)
+        self.completion_task.submit((self.generation, account, self.window().controller.privacy.epoch), work)
 
     def completed(self, token, result):
-        if token == (self.generation, self.context()[0]):
+        if token == (self.generation, self.context()[0], self.window().controller.privacy.epoch):
             self.feedback.setText(result.get("error") or result["message"]+" Measured time and AniList progress are separate.")
 
     def retry_pending(self):
@@ -405,11 +409,11 @@ class ReadingPage(QWidget):
         account, token, current = self.context()
         if not account or not token:
             return
-        self.sync_task.submit((self.generation, account),
+        self.sync_task.submit((self.generation, account, self.window().controller.privacy.epoch),
                               lambda: self.library(account).sync(token, current))
 
     def sync_finished(self, token, result):
-        if token != (self.generation, self.context()[0]):
+        if token != (self.generation, self.context()[0], self.window().controller.privacy.epoch):
             return
         if result.get("error") or result.get("errors"):
             self.notice.setText(result.get("error") or " · ".join(result["errors"]))

@@ -2,6 +2,8 @@
 import time
 import uuid
 import math
+import threading
+from functools import wraps
 
 from .media import MediaKey
 from .reading import ReadingLibrary
@@ -9,9 +11,18 @@ from .reading_session import ReadingSession, ReaderSample
 from ..browser.readers import ReaderRegistry
 
 
+def locked(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class ReadingTracker:
     def __init__(self, path):
         self.path = path
+        self.lock = threading.RLock()
         self.registry = ReaderRegistry()
         self.engine = ReadingSession()
         self.owner = None
@@ -24,6 +35,7 @@ class ReadingTracker:
         self.chunk_seconds = 0
         self.chunk_id = ""
 
+    @locked
     def flush(self):
         if self.active and self.engine.seconds > self.chunk_seconds:
             entry, position, _ = self.active
@@ -37,12 +49,14 @@ class ReadingTracker:
             self.chunk_start = ended
             self.chunk_id = uuid.uuid4().hex
 
+    @locked
     def reset(self):
         self.flush()
         self.engine = ReadingSession()
         self.active = None
         self.last_sample = None
 
+    @locked
     def update(self, tabs, account, generation, enabled):
         now = time.monotonic()
         if (self.owner, self.generation) != (account, generation):

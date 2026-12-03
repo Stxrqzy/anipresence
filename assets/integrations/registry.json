@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "updated": "2026-12-03",
+  "packages": [
+    {"file":"retrocrush-1.0.0.json","sha256":"3cf40462edffc9475c734afeb465ce4b01e693e851bacd7e2844f74d5d0228e8","reviewed":"2026-12-03 · declarative schema and synthetic fixtures; live site not certified","revoked":false},
+    {"file":"retrocrush-1.1.0.json","sha256":"e824dcc7b08065bca30f232309f895e47ea8048707b7109071e83fbea50ca5b6","reviewed":"2026-12-03 · declarative schema and synthetic fixtures; live site not certified","revoked":false},
+    {"file":"webtoon-1.0.0.json","sha256":"d06e720613710c5a82c73453fd95cb04f55b467122ba4ec6390b49270fd6f89d","reviewed":"2026-12-03 · association, ambiguity and query fixtures; live site not certified","revoked":false}
+  ]
+}

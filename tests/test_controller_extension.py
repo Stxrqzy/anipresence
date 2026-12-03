@@ -542,7 +542,7 @@ def test_pause_clears_timestamps_and_resume_restores_playhead(tmp_path, app, mon
     ctrl.cfg.set(rpc_enabled=True, rpc_broadcast="both", discord_application_id="123")
     rpc, vencord = [], []
     ctrl.discord = SimpleNamespace(is_connected=True, update=lambda **kw: rpc.append(kw))
-    ctrl.vencord = SimpleNamespace(send=lambda activity, signature: vencord.append(activity) or True)
+    ctrl.vencord = SimpleNamespace(send=lambda activity, signature, current: current() and (vencord.append(activity) or True))
     clock = [2000]
     monkeypatch.setattr("src.core.controller.time.time", lambda: clock[0])
     video = VideoState(has_video=True, current_time=300, duration=duration, paused=False)
@@ -660,8 +660,8 @@ def test_library_edit_stays_with_original_account_and_preserves_history(tmp_path
     monkeypatch.setattr("src.core.controller.AniListClient",Client)
     monkeypatch.setattr("src.core.controller.threading.Thread",Thread)
     ctrl.change_library_status({"anilist_id":42,"title":"Example"},"REPEATING")
-    assert results[-1]["account"]=="Alice" and not results[-1].get("error")
-    assert old_log.anilist_sections()["Watching"][0]["status"]=="REPEATING"
+    assert results[-1]["account"]=="Alice" and "refresh AniList" in results[-1]["error"]
+    assert old_log.anilist_sections()["Planning"][0]["progress"]==3
     assert not ctrl.watchlog.anilist_sections()
     assert sum(old_log.days().values())==120
 
@@ -993,7 +993,8 @@ def test_vencord_presence_name_is_anime(tmp_path, app, monkeypatch):
 
     sent = {}
 
-    def fake_send(activity, sig):
+    def fake_send(activity, sig, current):
+        assert current()
         sent.update(activity)
         return True
 

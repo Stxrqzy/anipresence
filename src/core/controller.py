@@ -164,10 +164,18 @@ class Controller:
         self._account_generation = 0
         from .reading_tracker import ReadingTracker
         self.reading_tracker = ReadingTracker(APP_DIR / "private.sqlite3")
+        from .integrations import IntegrationRuntime
+        self.integrations = IntegrationRuntime(self.reading_tracker.path)
+        self.registry.integration_runtime = self.integrations
+        self.reading_tracker.registry.integration_runtime = self.integrations
         self.reading_state = None
         self._reading_presence_active = False
         self._accounts = list(cfg.data.anilist_accounts or [])
         self._active_account = (cfg.data.anilist_username or "").strip()
+        from .privacy import Privacy
+        self.privacy = Privacy(cfg, APP_DIR / "private.sqlite3", self._active_account)
+        self._private_sync_keys = set()
+        self._privacy_resume_guard = self.privacy.active() or self.privacy.profile().get("resume_guard", False)
         if self._active_account and self._active_account not in self._accounts:
             self._accounts.append(self._active_account)
             cfg.set(anilist_accounts=self._accounts)
@@ -178,7 +186,7 @@ class Controller:
                 cfg.set(recent_account_version=1)
             except (OSError, ValueError):
                 logger.warning("Could not migrate legacy history; original file retained")
-        self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR))
+        self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR), account=self._active_account)
         from .artwork import ArtworkService
         self.artwork = ArtworkService(APP_DIR, self.bridge.artwork_ready.emit)
         self.artwork.configure(cfg.data.tmdb_credential, cfg.data.cover_source)
@@ -354,16 +362,20 @@ class Controller:
 
     # ------------------------------------------------------------------ tick
     def _tick(self):
+        with self._history_lock:
+            self.integrations.refresh(self._active_account)
+        if self.privacy.expired(bool(self._current or self.reading_state)):
+            self.set_incognito(False)
         self._diagnostic = {"stage": "starting", "at": time.time(),
                             "generation": self._account_generation}
         try:
             self.retry_library_mutations()
             with self._history_lock:
                 reading_account, reading_generation = self._active_account, self._account_generation
-            reading_state = self.reading_tracker.update(
-                self.extension.live_tabs(), reading_account, reading_generation,
-                self.cfg.data.reading_measurement_enabled and self.cfg.data.detection_enabled)
-            with self._history_lock:
+                reading_state = self.reading_tracker.update(
+                    self.extension.live_tabs(), reading_account, reading_generation,
+                    self.cfg.data.reading_measurement_enabled and self.cfg.data.detection_enabled
+                    and not self.privacy.blocked("detection"))
                 self.reading_state = reading_state if reading_generation == self._account_generation else None
             if self._reading_presence_active and (not self.reading_state or not self.cfg.data.reading_presence_enabled):
                 self._clear_rpc()
@@ -383,7 +395,8 @@ class Controller:
     @history_locked
     def _publish_overlay(self):
         states = {}
-        if self.cfg.data.browser_overlay_enabled and self.cfg.data.detection_enabled and not self.cfg.data.privacy_mode:
+        if (self.cfg.data.browser_overlay_enabled and self.cfg.data.detection_enabled
+                and not self.cfg.data.privacy_mode and not self.privacy.blocked("cloud")):
             for tab, payload in self.extension.live_tabs():
                 url = payload.get("url") or ""
                 try:
@@ -565,7 +578,12 @@ class Controller:
                         "Loading" if video.ready_state < 2 else "Paused" if video.paused else "Playing")
 
     def _detect_tick(self):
+        if self.privacy.blocked("detection"):
+            self._no_video()
+            self._trace("paused")
+            return
         generation = self._account_generation
+        privacy_epoch = self.privacy.epoch
         self._retry_pending_episodes()
         # Reconnect to Discord opportunistically (throttled) when enabled. A
         # vencord-only broadcast never touches the local pipe.
@@ -610,7 +628,7 @@ class Controller:
         # browser, so any tab the user opened counts (no debug-port relaunch).
         ext = self.extension.live_tabs()
         if ext:
-            self._tick_extension(ext, generation)
+            self._tick_extension(ext, generation, privacy_epoch)
             return
 
         if not self._ensure_chrome():
@@ -648,9 +666,10 @@ class Controller:
         self._apply_manual_override(detection)
         self._trace("matching", title=detection.cleaned_title or detection.raw_title, episode=detection.episode)
         media, confidence = self._resolve_anime(detection)
-        self._update_session(detection, media, confidence, generation)
+        self._update_session(detection, media, confidence, generation, privacy_epoch)
 
-    def _tick_extension(self, ext, generation=None):
+    def _tick_extension(self, ext, generation=None, privacy_epoch=None):
+        privacy_epoch = self.privacy.epoch if privacy_epoch is None else privacy_epoch
         """Detection from the browser-extension bridge (normal browser tabs)."""
         generation = self._account_generation if generation is None else generation
         candidates = []
@@ -688,7 +707,7 @@ class Controller:
         self._apply_manual_override(detection)
         self._trace("matching", title=detection.cleaned_title or detection.raw_title, episode=detection.episode)
         media, confidence = self._resolve_anime(detection)
-        self._update_session(detection, media, confidence, generation)
+        self._update_session(detection, media, confidence, generation, privacy_epoch)
 
     # ---------------------------------------------------------------- chrome
     # Cooldown between automatic Chrome relaunches (seconds). Chrome dying is
@@ -972,6 +991,8 @@ class Controller:
 
     def _maybe_sync_anilist(self, session, video):
         """Advance AniList once per episode after playback is confidently complete."""
+        if self.privacy.blocked("sync") or session.key in self._private_sync_keys:
+            return
         if not self.cfg.data.anilist_sync_enabled or not self.cfg.data.anilist_access_token:
             return
         if self._manual or not self.cfg.data.detection_enabled:
@@ -1028,6 +1049,8 @@ class Controller:
         self.sync_anilist()
 
     def _retry_pending_episodes(self, force=False):
+        if self.privacy.blocked("sync"):
+            return
         if (not self.cfg.data.anilist_sync_enabled or not self.cfg.data.detection_enabled
                 or self._manual or self.stop_event.is_set()):
             return
@@ -1045,9 +1068,11 @@ class Controller:
                 return
             self._durable_sync_running = True
         log = self.watchlog
+        privacy_epoch = self.privacy.epoch
 
         def active():
-            return (not self.stop_event.is_set() and generation == self._account_generation
+            return (privacy_epoch == self.privacy.epoch and not self.privacy.blocked("sync")
+                    and not self.stop_event.is_set() and generation == self._account_generation
                     and token == self.cfg.data.anilist_access_token.strip()
                     and account == self._active_account and self.cfg.data.anilist_sync_enabled
                     and self.cfg.data.detection_enabled and not self._manual)
@@ -1124,10 +1149,12 @@ class Controller:
             video = self._current.detection.video
             if video:
                 playback = {"current_time": video.current_time, "duration": video.duration}
-        self.recent.add_watch_seconds(title, episode, website, secs, playback=playback)
+        if not self.privacy.blocked("history"):
+            self.recent.add_watch_seconds(title, episode, website, secs, playback=playback)
         media = self._current.media if self._current and self._current.key == key else None
-        self.watchlog.add(media.display_title() if media else title, episode, website, url, cover, secs,
-                          media_id=media.id if media else None)
+        if not self.privacy.blocked("statistics"):
+            self.watchlog.add(media.display_title() if media else title, episode, website, url, cover, secs,
+                              media_id=media.id if media else None)
         # Throttle UI refreshes — the watch total changes every poll, but the
         # recent list only needs to redraw (and re-resolve icons) occasionally.
         if time.time() - self._last_recent_emit >= 10:
@@ -1241,8 +1268,8 @@ class Controller:
         )
 
     # -------------------------------------------------------------- session
-    def _update_session(self, detection, media, confidence, generation=None):
-        payload = self._record_session(detection, media, confidence, generation)
+    def _update_session(self, detection, media, confidence, generation=None, privacy_epoch=None):
+        payload = self._record_session(detection, media, confidence, generation, privacy_epoch)
         if payload is not None:
             self._trace("matched" if media else "match_error" if self._diagnostic.get("stage") == "match_error" else "unmatched",
                         match=media.display_title() if media else "No match", confidence=confidence,
@@ -1255,7 +1282,9 @@ class Controller:
             self.bridge.detection.emit(payload)
 
     @history_locked
-    def _record_session(self, detection, media, confidence, generation=None):
+    def _record_session(self, detection, media, confidence, generation=None, privacy_epoch=None):
+        if privacy_epoch is not None and privacy_epoch != self.privacy.epoch:
+            return None
         if generation is not None and generation != self._account_generation:
             return None
         identity = (
@@ -1264,6 +1293,10 @@ class Controller:
             detection.episode,
         )
         key = "|".join(str(x) for x in identity)
+        if self.privacy.blocked("sync") or self._privacy_resume_guard:
+            self._private_sync_keys.add(key)
+            self._privacy_resume_guard = False
+            self.privacy.consume_resume_guard()
         previous = self._current
         if previous and previous.key == key:
             session_start = previous.session_start
@@ -1287,6 +1320,8 @@ class Controller:
 
     @history_locked
     def _maybe_add_recent(self):
+        if self.privacy.blocked("history"):
+            return
         if self._current.key == self._last_recent_key:
             return
         self._last_recent_key = self._current.key
@@ -1339,7 +1374,7 @@ class Controller:
     # ------------------------------------------------------------- anilist
     def _make_watchlog(self):
         """WatchLog for the active account (default shared file when none)."""
-        return WatchLog(path=watchlog_path_for(self._active_account, APP_DIR))
+        return WatchLog(path=watchlog_path_for(self._active_account, APP_DIR), account=self._active_account)
 
     # ------------------------------------------------------------ anilist
     @property
@@ -1380,6 +1415,15 @@ class Controller:
         if username and username not in self._accounts:
             self._accounts.append(username)
         self._active_account = username
+        self.reading_tracker.reset()
+        was_private = self.privacy.blocked("sync") or bool(self._private_sync_keys)
+        self.privacy.switch(username)
+        self.integrations.packages = (); self.integrations.account = None; self.integrations.checked = 0
+        self.integrations.health = {}
+        if self.privacy.blocked("presence"):
+            self._clear_rpc()
+        self._private_sync_keys.clear()
+        self._privacy_resume_guard = was_private or self.privacy.active() or self.privacy.profile().get("resume_guard", False)
         sessions = dict(self.cfg.data.anilist_sessions)
         if self.cfg.data.anilist_access_token and self.cfg.data.anilist_sync_account:
             sessions[self.cfg.data.anilist_sync_account.casefold()] = self.cfg.data.anilist_access_token
@@ -1389,7 +1433,7 @@ class Controller:
                      anilist_sync_account=username if token else "", anilist_last_sync=0)
         self.anilist.set_access_token(token)
         self.watchlog = self._make_watchlog()
-        self.recent = RecentHistory(path=recent_path_for(username, APP_DIR))
+        self.recent = RecentHistory(path=recent_path_for(username, APP_DIR), account=username)
         self.bridge.recent.emit(self.recent.items())
         label = f"AniList account {username}" if username else "default profile"
         self.bridge.log.emit(f"Switched to {label}.")
@@ -1683,6 +1727,9 @@ class Controller:
 
     def retry_library_mutations(self):
         """Explicit edits remain eligible even when automatic detection is paused."""
+        if self.privacy.blocked("sync"):
+            return
+        privacy_epoch = self.privacy.epoch
         from .library_editor import LibraryEditor
         from .private_store import PrivateStore
         account, generation = self._active_account, self._account_generation
@@ -1698,7 +1745,8 @@ class Controller:
                 return
             self._library_sync_running = True
         def current():
-            return (not self.stop_event.is_set() and generation == self._account_generation
+            return (privacy_epoch == self.privacy.epoch and not self.privacy.blocked("sync")
+                    and not self.stop_event.is_set() and generation == self._account_generation
                     and token == self.cfg.data.anilist_access_token.strip())
         def run():
             result = {}
@@ -1727,8 +1775,13 @@ class Controller:
         account = self._active_account
         token = self.cfg.data.anilist_access_token.strip()
         log = self.watchlog
-        payload = {"account": account, "media_id": identity, "status": status, "entry": dict(entry)}
+        payload = {"account": account, "media_id": identity, "status": status, "entry": dict(entry),
+                   "_privacy_epoch": self.privacy.epoch}
         if episode_edit:payload["episode_edit"] = episode_edit
+        if self.privacy.blocked("sync"):
+            self.bridge.library_changed.emit(dict(payload, error="Incognito pauses library synchronization."))
+            return
+        privacy_epoch = self.privacy.epoch
         if not token or not account or not identity:
             self.bridge.library_changed.emit(dict(payload, error="Connect this AniList account in Settings to edit its library."))
             return
@@ -1746,7 +1799,7 @@ class Controller:
             try:
                 with self._anilist_sync_lock:
                     if (token != self.cfg.data.anilist_access_token.strip() or self.stop_event.is_set()
-                            or account != self._active_account):
+                            or account != self._active_account or privacy_epoch != self.privacy.epoch):
                         raise AniListError("Library change cancelled: account connection changed.")
                     target_status = status
                     if episode_edit:
@@ -1754,6 +1807,8 @@ class Controller:
                         result["result"] = client.change_episode_progress(identity, episode_edit["episode"],
                             episode_edit["watched"], account, episode_edit.get("restore"))
                         confirmed = result["result"]
+                        if privacy_epoch != self.privacy.epoch:
+                            raise AniListError("Privacy state changed; refresh AniList to reconcile the earlier request.")
                         target_status = confirmed["status"]
                         restore = episode_edit.get("restore")
                         log.set_progress_edit(identity, restore.get("local") if restore else
@@ -1764,6 +1819,8 @@ class Controller:
                                               "local": prior_edit}
                     else:
                         result["result"] = client.change_list_status(identity, status, account)
+                    if privacy_epoch != self.privacy.epoch:
+                        raise AniListError("Privacy state changed; refresh AniList to reconcile the earlier request.")
                     from .anime_sync import AnimeSyncQueue
                     AnimeSyncQueue(self.reading_tracker.path, account).cancel(identity)
                     sections = log.anilist_sections()
@@ -1982,6 +2039,7 @@ class Controller:
         title = (media.display_title() if media else None) or detection.cleaned_title or detection.raw_title
         return {
             "_account_generation": self._account_generation,
+            "_privacy_epoch": self.privacy.epoch,
             "title": title,
             "detected_title": detection.cleaned_title or detection.raw_title,
             "anilist_id": media.id if media else None,
@@ -2116,7 +2174,8 @@ class Controller:
             "private": bool(self.cfg.data.privacy_mode),
             "updated": int(time.time()),
         }
-        if self.cfg.data.privacy_mode or self._manual:
+        if self.cfg.data.privacy_mode or self._manual or self.privacy.blocked("cloud"):
+            base["private"] = True
             return base
         session = self._current
         if session is None:
@@ -2197,6 +2256,9 @@ class Controller:
         makes the presence visible to other users. Returns True when the plugin
         acknowledged the POST.
         """
+        if self.privacy.blocked("presence"):
+            return False
+        epoch = self.privacy.epoch
         now = int(time.time())
         # An explicit None clears paused playback timestamps. Only activities
         # without a start field (manual/idle) get a default elapsed timer.
@@ -2220,12 +2282,16 @@ class Controller:
             "status_display_type": 2,
         }
         activity = {k: v for k, v in vencord_activity.items() if v is not None}
-        return self.vencord.send(activity, self._signature(payload))
+        return self.vencord.send(activity, self._signature(payload),
+                                 current=lambda: self.privacy.epoch == epoch and not self.privacy.blocked("presence"))
 
     def _send_rpc(self, details, state, cover, title, start, end, buttons, activity_type=ActivityType.WATCHING):
         """Push an activity through the official RPC pipe (owner-only unless the
         application is verified). WATCHING so the status reads "Watching ..."
         instead of the default "Playing ..."."""
+        if self.privacy.blocked("presence"):
+            return
+        epoch = self.privacy.epoch
         if not self.discord.is_connected:
             self._connect_discord()
         payload = {
@@ -2239,6 +2305,7 @@ class Controller:
         }
         kwargs = {k: v for k, v in payload.items() if v is not None}
         self.discord.update(
+            current=lambda: self.privacy.epoch == epoch and not self.privacy.blocked("presence"),
             activity_type=activity_type,
             status_display_type=StatusDisplayType.DETAILS,
             **kwargs,
@@ -2282,6 +2349,28 @@ class Controller:
     def clear_rpc(self):
         """Public entry point for the UI 'Clear RPC' button."""
         self._clear_rpc()
+
+    @history_locked
+    def set_incognito(self, enabled, rules=None, duration="manual", minutes=30):
+        """Split measurements at the boundary; never flush private time after exit."""
+        profile = self.privacy.profile()
+        self.reading_tracker.reset()
+        for key in list(self._watch_accum):
+            self._flush_watch(key)
+        if self._current and (self.privacy.blocked("sync") or enabled and (rules or profile["rules"]).get("sync", True)):
+            self._private_sync_keys.add(self._current.key)
+        self.privacy.configure(enabled, rules if rules is not None else profile.get("rules"), duration, minutes)
+        self._last_sent = None
+        if self.privacy.blocked("detection"):
+            self._privacy_resume_guard = True
+        self._watch_accum.clear(); self._watch_progress.clear(); self._watch_meta.clear()
+        self._last_recent_key = None
+        self.reading_state = None
+        self._diagnostic = {"stage": "waiting"}
+        self.overlay.publish({}, self._account_generation)
+        if self.privacy.blocked("presence"):
+            self._clear_rpc()
+        self.bridge.privacy_changed.emit()
 
     def reconnect_discord(self):
         """Public entry point for the UI 'Reconnect Discord' button."""

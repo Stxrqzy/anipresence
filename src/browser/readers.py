@@ -47,6 +47,7 @@ class ReaderRegistry:
     """Index immutable library snapshots; replace the list after association edits."""
 
     def __init__(self):
+        self.integration_runtime = None
         self.adapters = (ChapterPathReader(), SavedPageReader())
         self._entries = None
         self._length = 0
@@ -63,7 +64,7 @@ class ReaderRegistry:
 
     def detect(self, url, entries):
         candidates = entries
-        if all(type(adapter) in (ChapterPathReader, SavedPageReader) for adapter in self.adapters):
+        if not self.integration_runtime and all(type(adapter) in (ChapterPathReader, SavedPageReader) for adapter in self.adapters):
             if entries is not self._entries or len(entries) != self._length:
                 self._index = {}
                 for entry in entries:
@@ -74,6 +75,12 @@ class ReaderRegistry:
             candidates = self._index.get(self.association_key(url), ())
         matches = []
         for entry in candidates:
+            if self.integration_runtime:
+                try: position = self.integration_runtime.reading(url, entry)
+                except (ValueError, TypeError): position = None
+                if position is not None:
+                    matches.append((entry, position, "Reviewed reading integration"))
+                    continue
             for adapter in self.adapters:
                 position = adapter.detect(url, entry)
                 if position is not None:

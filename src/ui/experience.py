@@ -87,6 +87,17 @@ class ExperienceSettings(QWidget):
         self.owner = owner
         body = QVBoxLayout(self)
         body.setContentsMargins(0, 0, 0, 0)
+        privacy = QPushButton("Incognito privacy controls…"); privacy.clicked.connect(owner._open_incognito)
+        body.addWidget(privacy)
+        marketplace = QPushButton("Integration Marketplace…"); marketplace.clicked.connect(owner._open_marketplace)
+        body.addWidget(marketplace)
+        touch = QComboBox()
+        for label, value in (("Touch · Automatic", "automatic"), ("Touch · Always", "always"), ("Touch · Never", "never")):
+            touch.addItem(label, value)
+        touch.setCurrentIndex(max(0, touch.findData(owner.cfg.data.touch_mode)))
+        touch.setAccessibleName("Touchscreen interaction mode")
+        touch.currentIndexChanged.connect(lambda: owner._touch.configure(touch.currentData()))
+        body.addWidget(touch)
         self.sidebar = QComboBox()
         for label, value in (("Responsive sidebar", "automatic"), ("Compact icons", "compact"), ("Expanded labels", "expanded")):
             self.sidebar.addItem(label, value)

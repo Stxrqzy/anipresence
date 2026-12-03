@@ -9,6 +9,7 @@ The bridge is best-effort: if the plugin isn't running the POST fails quickly
 and the app keeps working through the normal Discord pipe.
 """
 import logging
+import threading
 
 import requests
 
@@ -25,19 +26,23 @@ class VencordBridge:
     def __init__(self, url=DEFAULT_PLUGIN_URL, timeout=1.5):
         self._url = url
         self._timeout = timeout
+        self._lock = threading.RLock()
 
-    def send(self, activity, signature=None):
+    def send(self, activity, signature=None, current=lambda: True):
         """POST an activity payload to the plugin.
 
         Returns True when the plugin acknowledges it (HTTP 2xx); False on any
         network failure so the controller can treat the bridge as offline.
         """
         try:
-            resp = requests.post(
-                self._url,
-                json={"activity": activity, "sig": signature},
-                timeout=self._timeout,
-            )
+            with self._lock:
+                if not current():
+                    return False
+                resp = requests.post(
+                    self._url,
+                    json={"activity": activity, "sig": signature},
+                    timeout=self._timeout,
+                )
             return resp.ok
         except requests.RequestException as exc:
             logger.debug("vencord bridge send failed: %s", exc)
@@ -46,6 +51,7 @@ class VencordBridge:
     def clear(self):
         """Ask the plugin to clear the current activity."""
         try:
-            requests.post(self._url, json={"clear": True}, timeout=self._timeout)
+            with self._lock:
+                requests.post(self._url, json={"clear": True}, timeout=self._timeout)
         except requests.RequestException as exc:  # noqa: BLE001 - best-effort
             logger.debug("vencord bridge clear failed: %s", exc)

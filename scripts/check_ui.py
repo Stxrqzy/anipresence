@@ -8,12 +8,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
-    source = ROOT / "tests/test_ui_effects.py"
-    nodes = sys.argv[1:] or [node.name for node in ast.parse(source.read_text(encoding="utf-8")).body
-                            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
+    nodes = sys.argv[1:] or [
+        f"tests/{filename}::{node.name}"
+        for filename in ("test_ui_effects.py", "test_settings_features.py")
+        for node in ast.parse((ROOT / "tests" / filename).read_text(encoding="utf-8")).body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
     failures = []
     for name in nodes:
-        result = subprocess.run([sys.executable, "-m", "pytest", f"tests/test_ui_effects.py::{name}", "-q"],
+        target = name if "::" in name else f"tests/test_ui_effects.py::{name}"
+        result = subprocess.run([sys.executable, "-m", "pytest", target, "-q"],
                                 cwd=ROOT, capture_output=True, text=True, timeout=120)
         print(f"{'PASS' if result.returncode == 0 else 'FAIL'} {name}", flush=True)
         if result.returncode:

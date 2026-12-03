@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.6.0 — Privacy, organization & touch
+
+- Shared arc/saga navigator for V1/V2/V3 with inclusive, discontinuous episode
+  ranges, watched counts, current-arc expansion, cached TMDB previews, spoiler
+  shielding, remembered account view preferences and local JSON corrections.
+  Licensed offline coverage: One Piece through episode 1155, original Bleach,
+  and Hunter × Hunter (2011). Missing coverage stays unclassified.
+- Account-owned Integration Marketplace with exact-hash reviewed packages,
+  compatibility/revocation checks, transactional lifecycle actions and
+  constrained anime-title / associated-reading rules. Two integrations ship
+  offline; catalogue changes arrive with application releases.
+- Account-scoped Incognito policies and expiration; capture boundaries,
+  stale-work epochs, outbound guards, independent history/statistics flags,
+  notification/log suppression and a non-media restart boundary marker.
+- Native Qt touch scrolling, 44px minimum controls/list rows, long-press context
+  menus, automatic modality switching and duplicate-click suppression.
+- Reference-style Activity Explorer with four metrics, navigation rail, three
+  source-separated chart modes, compact navigation, bounded day/title batches,
+  search, JSON/CSV/HD/4K exports and cinematic Rewind.
+- Additive SQLite schema 4 preserves existing reading sessions and supports
+  independent history/statistics visibility. Backups include new preferences,
+  arc corrections and reviewed integration state.
+- No new runtime dependencies; bundled browser extension remains 1.9.0.
+
+See [v3.6 acceptance and limitations](docs/V3_6.md).
+
 ## 3.5.1 — Workspace UI polish
 
 - Reference-style Notifications, Customize Dashboard and Command Palette with

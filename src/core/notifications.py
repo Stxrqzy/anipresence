@@ -39,6 +39,8 @@ class NotificationCenter:
         return preferences((self.store.get("workspace", "notifications") or {}).get("body"))
 
     def add(self, category, dedup, title, message="", action="", media=None, now=None):
+        if not self.store.allowed("notifications"):
+            return None
         if category not in CATEGORIES or action not in ACTIONS or not isinstance(dedup, str) or len(dedup) > 300:
             raise ValueError("Invalid notification")
         if category in self.preferences()["disabled"]:

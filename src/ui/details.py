@@ -93,7 +93,7 @@ class Artwork(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        if hasattr(self,"episode_toggle"):self.episode_toggle.move(self.width()-42,10)
+        if hasattr(self,"episode_toggle"):self.episode_toggle.move(self.width()-self.episode_toggle.width()-10,10)
 
     def pixmap(self):
         window = self.window()
@@ -238,6 +238,10 @@ class DetailsPage(QScrollArea):
         self.ranges = QComboBox(); self.ranges.currentIndexChanged.connect(self.render_episodes)
         episode_bar.addStretch(); episode_bar.addWidget(self.ranges)
         self.body.addLayout(episode_bar)
+        from .arcs import ArcNavigator
+        self._arc_numbers = None
+        self.arc_navigator = ArcNavigator(self)
+        self.body.addWidget(self.arc_navigator)
         self.episode_note = text(); self.body.addWidget(self.episode_note)
         self.episodes_layout = QGridLayout(); self.episodes_layout.setSpacing(12); self.body.addLayout(self.episodes_layout)
         self.body.addWidget(text("Related anime", "cardHeading"))
@@ -263,6 +267,7 @@ class DetailsPage(QScrollArea):
             self.history.append(dict(self.entry))
             self.history = self.history[-20:]
         self.entry = dict(entry)
+        self._arc_numbers = None
         self.spoiler_reveal.blockSignals(True); self.spoiler_reveal.setChecked(False); self.spoiler_reveal.blockSignals(False)
         self.edit_feedback.hide();self._episode_undo=None
         self.generation += 1
@@ -330,6 +335,7 @@ class DetailsPage(QScrollArea):
         self.ranges.blockSignals(False)
         self.ranges.setVisible(count > 12)
         self.render_episodes()
+        self.arc_navigator.refresh()
         self.clear_layout(self.related_layout)
         for i, related in enumerate(e.get("related") or []):
             card = QFrame(); card.setObjectName("card")
@@ -370,6 +376,16 @@ class DetailsPage(QScrollArea):
     def refresh_spoilers(self):
         if self.entry:
             self.render_synopsis(); self.refresh_artwork()
+            self.arc_navigator.render()
+
+    def episode_numbers(self):
+        start = self.ranges.currentData()
+        if start is None:
+            return []
+        numbers = self._arc_numbers
+        if numbers is not None and start in numbers:
+            return numbers[numbers.index(start):numbers.index(start)+12]
+        return range(start, min(self.episode_count+1, start+12))
 
     def render_episodes(self):
         self.clear_layout(self.episodes_layout); self.cards = []
@@ -379,7 +395,7 @@ class DetailsPage(QScrollArea):
         if start is None:
             self.episodes_layout.addWidget(text("Episode information is not available yet."), 0, 0)
             return
-        for i, number in enumerate(range(start, min(self.episode_count+1, start+12))):
+        for i, number in enumerate(self.episode_numbers()):
             card = QFrame(); card.setObjectName("card")
             layout = QVBoxLayout(card); layout.setSpacing(8)
             art = Artwork(); art.setFixedHeight(130)
@@ -458,6 +474,7 @@ class DetailsPage(QScrollArea):
     def refresh_artwork(self):
         if not self.entry:
             return
+        self.arc_navigator.refresh_artwork()
         e = self.window()._artwork.enrich(self.entry, priority=0)
         self.hero.url = e.get("backdrop") or e.get("banner_url") or ""
         self.poster.url = e.get("cover") or e.get("cover_url") or ""

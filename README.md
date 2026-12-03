@@ -13,6 +13,25 @@ from the page title.
 
 ## Features
 
+### Version 3.6 · Privacy, organization & touch
+
+- **Arcs & sagas** in all details layouts: sourced offline mappings, current-arc
+  expansion, progress, spoiler protection and account-local corrections.
+- **Integration Marketplace** in Settings → Experience and Command Palette:
+  reviewed declarative detectors with install, update, rollback, enable/disable,
+  reinstall, reset and uninstall.
+- **Incognito** from the header, tray, mini companion, Command Palette or
+  configurable `Ctrl+Alt+I`: independent sharing/recording controls and expiration.
+- **Touch Automatic / Always / Never**: native kinetic scrolling, larger targets,
+  long-press menus and preserved mouse/keyboard interaction.
+- **Activity Explorer**: reference-style modal, source-separated charts,
+  responsive navigation, bounded history lists and all existing exports/Rewind.
+
+Read the [3.6 guide and acceptance report](docs/V3_6.md) for coverage, privacy
+semantics, migrations, measured performance and remaining hardware/live-service
+checks. The [integration developer guide](docs/INTEGRATIONS.md) documents the
+constrained package format and review process.
+
 ### Version 3.5 · The Intelligent Experience
 
 Smart Queue and session budgets, Smart Collections, backlog decisions, a five-view

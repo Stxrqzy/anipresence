@@ -99,6 +99,11 @@ class Config:
     minimize_to_tray: bool = True
     start_windows: bool = False
     privacy_mode: bool = False
+    incognito_profiles: dict = field(default_factory=dict)
+    hotkey_incognito: str = "Ctrl+Alt+I"
+    touch_mode: str = "automatic"
+    episode_views: dict = field(default_factory=dict)
+    spoiler_arc_names: bool = True
     idle_presence: bool = False
     mica_backdrop: bool = True
     cinematic_backdrop: bool = True

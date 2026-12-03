@@ -7,6 +7,8 @@ FIELDS = """id title { english romaji native } coverImage { large } bannerImage 
 
 
 def query(token, document, variables=None):
+    from ..core.privacy import check_outbound
+    check_outbound()
     response = requests.post("https://graphql.anilist.co", headers={"Authorization": "Bearer " + token},
                              json={"query": document, "variables": variables or {}}, timeout=25)
     if response.status_code in (401, 403):
