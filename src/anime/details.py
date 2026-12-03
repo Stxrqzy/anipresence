@@ -32,6 +32,20 @@ def plain_description(value):
     return re.sub(r"\n\s*\n+", "\n\n", plain).strip()
 
 
+def known_episode_count(entry):
+    """Use declared totals, or observed progress/airing evidence for ongoing shows."""
+    def number(value):
+        try:
+            return max(0, min(100000, int(value or 0)))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    total = number(entry.get("episodes")) or number(entry.get("episodes_total"))
+    if total:
+        return total
+    upcoming = number(entry.get("next_episode")) or number(entry.get("next_airing_episode"))
+    return max(0, upcoming-1, number(entry.get("episode")), number(entry.get("progress")))
+
+
 def entry_from_media(media):
     titles = media.get("title") or {}
     return {"anilist_id": media["id"],

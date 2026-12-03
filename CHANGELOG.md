@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.6.1 — Restore details loading from saved libraries
+
+- Fix cinematic details stopping at “Loading anime details…” when saved AniList
+  library tags contain objects rather than plain names. This previously prevented
+  the details request, episode list and bundled arc lookup from starting.
+- Accept both saved tag objects and fetched names, ignore empty tag values, and
+  show the anime's release status rather than its personal library status.
+- Keep ongoing shows' known episodes available using cached/fetched airing
+  information, current episode and progress when no final total exists. Bundled
+  arc coverage supplements that evidence without truncating later episodes;
+  uncovered episodes remain unclassified.
+- Add regression coverage for the reported Hunter × Hunter / One Piece saved-entry
+  format, both details implementations, offline fallback and repeated rendering.
+
+See [3.6.1 verification](docs/V3_6_1.md).
+
 ## 3.6.0 — Privacy, organization & touch
 
 - Shared arc/saga navigator for V1/V2/V3 with inclusive, discontinuous episode

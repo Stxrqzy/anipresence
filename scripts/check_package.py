@@ -51,10 +51,15 @@ def verify_files(folder):
         "src.ui.reading", "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
         "src.core.privacy", "src.core.arcs", "src.core.integrations",
         "src.ui.incognito", "src.ui.arcs", "src.ui.marketplace", "src.ui.touch",
+        "src.anime.details", "src.ui.details", "src.ui.cinema_details",
     }
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
     assert not {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence"} & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
+    for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs"):
+        frozen = archive.extract(module)
+        source = (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
+        assert frozen == compile(source, frozen.co_filename, "exec"), f"Frozen details code mismatch: {module}"
     for relative in ("assets/arcs.json", "assets/ARC-LICENSES.md", "assets/integrations/LICENSE.txt",
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations").glob("*.json")]):
         assert (folder / "_internal" / relative).read_bytes() == (ROOT / relative).read_bytes(), f"Data mismatch: {relative}"

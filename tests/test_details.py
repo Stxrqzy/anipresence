@@ -1,6 +1,19 @@
 from src.anime.details import load_details, plain_description
 from src.anime.tmdb import TMDBClient
 from src.config import ConfigManager
+import pytest
+
+
+@pytest.mark.parametrize("entry,expected", [
+    ({"episodes": 148, "episode": 149}, 148),
+    ({"episodes": None, "next_airing_episode": 1181, "episode": 1163}, 1180),
+    ({"next_episode": 100, "progress": 101}, 101),
+    ({"episode": 1163}, 1163),
+    ({"episodes": "unknown", "next_episode": None}, 0),
+])
+def test_episode_count_accepts_cached_and_fetched_ongoing_evidence(entry, expected):
+    from src.anime.details import known_episode_count
+    assert known_episode_count(entry) == expected
 
 
 def test_details_identity_relations_and_plain_synopsis(monkeypatch):

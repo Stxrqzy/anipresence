@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QRectF, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath
 from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QVBoxLayout, QHBoxLayout,
                               QGridLayout, QLabel, QPushButton, QComboBox, QSizePolicy, QAbstractButton)
-from ..anime.details import load_details
+from ..anime.details import load_details, known_episode_count
 from .tasks import LatestTask
 from .poster import draw_filled_pixmap
 
@@ -328,7 +328,7 @@ class DetailsPage(QScrollArea):
             ", ".join(e.get("genres") or []), ", ".join(e.get("studios") or [])) if v))
         self.render_synopsis()
         self.ranges.blockSignals(True); self.ranges.clear()
-        count = int(e.get("episodes") or e.get("episodes_total") or max(0, (e.get("next_episode") or 1)-1))
+        count = known_episode_count(e)
         self.episode_count = count
         for start in range(1, count+1, 12):
             self.ranges.addItem(f"{start}–{min(count, start+11)}", start)

@@ -141,6 +141,57 @@ def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path):
     assert not window.cfg.data.episode_views == {}
 
 
+def test_details_cached_tag_objects_load_episodes_and_arcs(make_window, monkeypatch):
+    from src.core.private_store import account_key
+    app, window = make_window(anilist_username="Alice", ui_layout="cinema", compact=True,
+                              smooth_animations=False, spoiler_protection=False,
+                              episode_views={account_key("Alice"): "grouped"})
+    entries = [
+        {"media_id": 11061, "title": "Hunter x Hunter (2011)", "episodes": 148,
+         "progress": 2, "episode": 3, "media_status": "FINISHED"},
+        {"media_id": 21, "title": "ONE PIECE", "episodes": None,
+         "progress": 1162, "episode": 1163, "next_airing_episode": 1181,
+         "media_status": "RELEASING"},
+    ]
+    for entry in entries:
+        entry.update(status="CURRENT", tags=[{"name": "Adventure", "isAdult": False},
+                                            "Ensemble Cast", {"name": None}, None])
+    window._library_modern.set_sections({"Watching": entries})
+    requested = []
+    def details(entry, *_):
+        requested.append(entry["media_id"])
+        if entry["media_id"] == 21:
+            raise OSError("Offline test")
+        return {"description": "Loaded synopsis.", "tags": ["Adventure", "Ensemble Cast"]}
+    monkeypatch.setattr("src.ui.details.load_details", details)
+    def wait(task):
+        if task.running:
+            loop = QEventLoop(); task.completed.connect(loop.quit)
+            QTimer.singleShot(4000, loop.quit); loop.exec()
+            task.completed.disconnect(loop.quit)
+        assert not task.running
+    for page in (window._details_v3, window._details_v2):
+        for entry in entries:
+            page.open(entry)
+            assert page.cards  # Cached rendering must not prevent either worker starting.
+            wait(page.task); wait(page.arc_navigator.task)
+            assert page.arc_navigator.document["anilist_id"] == entry["media_id"]
+            assert 0 < len(page.cards) <= 12
+            assert page.arc_navigator.tree.topLevelItemCount() == 1
+            assert page.notice.text() != "Loading anime details…"
+            if entry["media_id"] == 21:
+                assert page.episode_count == 1180
+                assert 1163 in [card[0] for card in page.cards]
+                assert page._arc_numbers[0] == 1156  # Preserve uncovered episodes.
+                assert page.notice.text() == "Offline test" and not page.retry.isHidden()
+            else:
+                assert page.synopsis.text() == "Loaded synopsis."
+        # Re-rendering must keep the selected ongoing episode beyond bundled coverage.
+        page.render()
+        assert 1163 in [card[0] for card in page.cards]
+    assert requested == [11061, 21, 11061, 21]
+
+
 def test_v36_activity_explorer_bounded_history_themes_and_navigation(make_window, tmp_path):
     from datetime import date, timedelta
     from src.ui.insights import InsightsDialog

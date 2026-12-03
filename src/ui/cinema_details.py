@@ -12,6 +12,7 @@ from .cinema import action, clear
 from .library import PosterGrid
 from .poster import draw_filled_pixmap
 from .playback import playback_state, resume_entry
+from ..anime.details import known_episode_count
 
 
 class Scene(QFrame):
@@ -142,15 +143,18 @@ class CinemaDetails(DetailsPage):
             f"{e['episodes']} episodes" if e.get("episodes") else "",e.get("format"),*(e.get("genres") or [])[:5]) if v))
         self.render_synopsis()
         aired=e.get("start_date") or {}
+        # Library snapshots retain AniList tag objects; fetched details use names.
+        tags = [tag.get("name") if isinstance(tag, dict) else tag for tag in e.get("tags") or []]
+        tags = [tag for tag in tags if isinstance(tag, str) and tag]
         self.facts.setText("\n\n".join(f"{label}\n{value}" for label,value in (
             ("Format",e.get("format")),("Episodes",e.get("episodes")),("Duration",f"{e['duration']} min per episode" if e.get("duration") else ""),
             ("Aired","–".join(str(aired.get(k) or "?") for k in ("year","month","day")) if aired else ""),
             ("Studio",", ".join(e.get("studios") or [])),("Season",e.get("season")),
-            ("Status",str(e.get("status") or "").replace("_"," ").title()),
-            ("Tags"," · ".join((e.get("tags") or [])[:25])),("Native",e.get("native_title"))) if value))
+            ("Status",str(e.get("media_status") or e.get("status") or "").replace("_"," ").title()),
+            ("Tags"," · ".join(tags[:25])),("Native",e.get("native_title"))) if value))
         self.compact_facts.setText(self.facts.text())
         self.ranges.blockSignals(True);self.ranges.clear()
-        self.episode_count=int(e.get("episodes") or e.get("episodes_total") or max(0,(e.get("next_episode") or 1)-1))
+        self.episode_count=known_episode_count(e)
         for start in range(1,self.episode_count+1,12):self.ranges.addItem(f"{start}–{min(start+11,self.episode_count)}",start)
         target=max(1,int(self.resume.get("episode") or 1))
         if self.episode_count:self.ranges.setCurrentIndex(min(self.ranges.count()-1,(target-1)//12))

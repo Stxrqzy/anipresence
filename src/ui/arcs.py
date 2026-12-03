@@ -61,8 +61,6 @@ class ArcNavigator(QWidget):
         if key != self.key or key[0] != self.details.window().controller._account_generation:
             return
         self.document = result.get("document")
-        if self.document and not self.details.episode_count:
-            self.details.episode_count = max((end for arc in self.document["arcs"] for _, end in arc["ranges"]), default=0)
         self.render()
         if result.get("error"):
             self.notice.setText("Arc metadata could not be loaded. Episode list remains available.")
@@ -76,6 +74,9 @@ class ArcNavigator(QWidget):
 
     def render(self):
         d = self.details; w = d.window()
+        if self.document and not (d.entry.get("episodes") or d.entry.get("episodes_total")):
+            coverage = max((end for arc in self.document["arcs"] for _, end in arc["ranges"]), default=0)
+            d.episode_count = max(d.episode_count, coverage)
         expanded, selected_id = set(), None
         same = self._tree_key == self.key and self.tree.topLevelItemCount() > 0
         if same:
