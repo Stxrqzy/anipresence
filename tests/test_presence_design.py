@@ -9,6 +9,25 @@ def sample():
                 url="https://example.com/episode-3",anilist_url="https://anilist.co/anime/7",cover_url="https://example.com/cover.jpg")
 
 
+def test_optional_arc_variables_omit_missing_clauses_and_respect_spoilers():
+    import copy
+    design = {"enabled": True, "profiles": {"watching": {
+        "details": "{title}", "state": "{episode} · {arc_name} · Arc {arc_episode}/{arc_total} · {arc_progress}%"}}}
+    original = copy.deepcopy(design)
+    cfg = Config(presence_design=design)
+    data = dict(sample(), arc_name="Future secret", arc_episode=2, arc_total=8, arc_progress=25, arc_start=2, progress=0)
+    assert "Future secret · Arc 2/8 · 25%" in build_presence(data, cfg)["state"]
+    assert build_presence(sample(), cfg)["state"] == "Episode 3 of 12"
+    cfg.spoiler_protection = True
+    state = build_presence(data, cfg)["state"]
+    assert "Future" not in state and "Arc" not in state and "%" not in state
+    assert "Future secret" in build_presence(dict(data, progress=2), cfg)["state"]
+    cfg.presence_design["spoiler_free"] = True
+    assert "Future" not in build_presence(data, cfg)["state"]
+    cfg.presence_design.pop("spoiler_free")
+    assert design == original
+
+
 def test_designer_profiles_match_live_payload_and_pause_removes_timestamps():
     config=Config(presence_design={"enabled":True,"profiles":{"watching":{"details":"{title} · {site}","state":"Episode {progress}/{total}"}}})
     payload=build_presence(sample(),config,now=1000)

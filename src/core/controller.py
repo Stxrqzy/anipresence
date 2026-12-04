@@ -190,6 +190,8 @@ class Controller:
         from .artwork import ArtworkService
         self.artwork = ArtworkService(APP_DIR, self.bridge.artwork_ready.emit)
         self.artwork.configure(cfg.data.tmdb_credential, cfg.data.cover_source)
+        from .arcs import ArcService
+        self.arcs = ArcService(self.artwork, cfg.data)
 
         # Localhost bridge the browser extension reports into. The token is
         # generated once per install and persisted so the extension can be
@@ -2049,6 +2051,7 @@ class Controller:
             "banner_url": getattr(media, "banner_url", "") if media else "",
             "episode": detection.episode,
             "episodes_total": media.episodes if media else None,
+            "media_status": media.media_status if media else "",
             "season": media.season if media else "",
             "season_year": media.season_year if media else None,
             "next_airing_at": media.next_airing_at if media else None,
@@ -2130,6 +2133,10 @@ class Controller:
             data = self._ui_payload()
             data["rewatching"] = any(e.get("status") == "REPEATING" and e.get("anilist_id") == data["anilist_id"]
                                      for rows in self.watchlog.anilist_sections().values() for e in rows)
+            from .presence import ARC_TOKENS
+            design = self.cfg.data.presence_design
+            requested = design.get("enabled") and any("{"+token+"}" in str(design.get("profiles", {})) for token in ARC_TOKENS)
+            data.update(self.arc_presence(data, request=requested))
         data["cover_url"] = self._preferred_cover(media)
         payload = build_presence(data, self.cfg.data)
         if not self._should_send(payload):
@@ -2137,6 +2144,23 @@ class Controller:
         self._update_rpc(payload["details"], payload["state"], payload["large_image"], payload["large_text"],
                          payload["start"], payload["end"], payload["buttons"], payload)
         self._last_sent = {"sig": self._signature(payload), "end": payload["end"], "at": time.time()}
+
+    def arc_presence(self, data, *, request=False):
+        """One history-aware arc context for broadcasting and the live designer."""
+        from .playback import playback_state
+        from .media_identity import media_id
+        identity = media_id(data)
+        if not identity:
+            return {}
+        with self._history_lock:
+            library = [e for rows in self.watchlog.anilist_sections().values() for e in rows]
+            reference = next((e for e in library if media_id(e) == identity), {})
+            entry = dict(reference, **data)
+            state = playback_state(entry, self.watchlog.history(self.recent.items()), library,
+                                   self.watchlog.progress_edit(identity))
+        if request:
+            self.arcs.get(entry)
+        return dict(self.arcs.presence(entry, state), progress=state["progress"])
 
     def _sync_reading_presence(self):
         reading = self.reading_state

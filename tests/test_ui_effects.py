@@ -115,10 +115,18 @@ def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     market.deleteLater(); privacy.deleteLater()
 
 
-def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path):
+def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
+    from test_arcs import fixture_data, client_for
+    from src.anime.tmdb_arcs import TMDBArcProvider
     app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False, spoiler_protection=True)
-    entry = {"anilist_id": 11061, "title": "Hunter × Hunter", "episodes": 148, "progress": 32, "episode": 33}
+    entry, show, responses = fixture_data()
+    entry.update(progress=0, episode=1)
+    document = TMDBArcProvider().fetch(client_for(responses, monkeypatch), show, entry)
+    service = window.controller.arcs
+    window._artwork._store(service.key(11061),
+        {"signature": service.signature(entry), "entry": entry, "document": document},
+        window._artwork.generation, ttl=86400)
     window._library_modern.set_sections({"Watching": [entry]})
     window.show(); app.processEvents()
     def wait(task):
@@ -127,17 +135,29 @@ def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path):
             task.completed.disconnect(loop.quit)
         assert not task.running
     for page in (window._details_v2, window._details_v3):
-        page.open(entry); wait(page.task); wait(page.arc_navigator.task)
+        page.open(entry); wait(page.task)
         nav = page.arc_navigator; nav.mode.setCurrentIndex(1)
-        root = nav.tree.topLevelItem(0); saga = root.child(0)
-        assert root.isExpanded() and saga.isExpanded()
-        assert "Heavens Arena" in saga.child(1).text(0)
-        assert "Phantom Troupe" not in saga.child(2).text(0)
+        root = nav.tree.topLevelItem(0); arc = root.child(0)
+        assert root.isExpanded() and arc.isExpanded()
+        assert arc.text(0) == "Arc 1" and root.child(1).text(0) == "Arc 2"
+        assert "Episode 1/1" not in arc.child(0).text(0)
+        assert nav.art.isHidden() and not nav.art.toolTip()
+        assert nav.description.isHidden()
+        assert [card[0] for card in page.cards] == [1, 3, 4]
         assert len(page.cards) <= 12
-        nav.tree.setCurrentItem(saga.child(2)); app.processEvents()
-        assert page.cards[0][0] == 39
+        nav.tree.setCurrentItem(root.child(1)); app.processEvents()
+        assert [card[0] for card in page.cards] == [2, 5, 6]
+        page.spoiler_reveal.setChecked(True)
+        assert nav.tree.topLevelItem(0).child(1).text(0) == "Second Arc"
+        assert not nav.art.isHidden() and "Episode still" in nav.art.toolTip()
+        assert not nav.description.isHidden()
+        nav.previous.click()
+        assert nav.selected_id == document["arcs"][0]["id"]
         nav.mode.setCurrentIndex(0)
         assert page._arc_numbers is None
+        page.open({"anilist_id": 999, "title": "No arc mapping", "episodes": 12}); wait(page.task)
+        assert nav.isHidden() and len(page.cards) == 12
+        assert not nav.document
     assert not window.cfg.data.episode_views == {}
 
 
@@ -174,22 +194,53 @@ def test_details_cached_tag_objects_load_episodes_and_arcs(make_window, monkeypa
         for entry in entries:
             page.open(entry)
             assert page.cards  # Cached rendering must not prevent either worker starting.
-            wait(page.task); wait(page.arc_navigator.task)
-            assert page.arc_navigator.document["anilist_id"] == entry["media_id"]
+            wait(page.task)
+            assert page.arc_navigator.document is None
             assert 0 < len(page.cards) <= 12
-            assert page.arc_navigator.tree.topLevelItemCount() == 1
+            assert page.arc_navigator.isHidden()
             assert page.notice.text() != "Loading anime details…"
             if entry["media_id"] == 21:
                 assert page.episode_count == 1180
                 assert 1163 in [card[0] for card in page.cards]
-                assert page._arc_numbers[0] == 1156  # Preserve uncovered episodes.
+                assert page._arc_numbers is None
                 assert page.notice.text() == "Offline test" and not page.retry.isHidden()
             else:
                 assert page.synopsis.text() == "Loaded synopsis."
-        # Re-rendering must keep the selected ongoing episode beyond bundled coverage.
+        # Re-rendering must keep the selected ongoing episode without arc coverage.
         page.render()
         assert 1163 in [card[0] for card in page.cards]
     assert requested == [11061, 21, 11061, 21]
+
+
+def test_cinema_episode_cards_stay_compact_with_loaded_metadata(make_window, monkeypatch, tmp_path):
+    app, window = make_window(ui_layout="cinema", compact=True, smooth_animations=False)
+    entry = {"anilist_id": 21, "title": "ONE PIECE", "episodes": 1154,
+             "episode": 1153, "progress": 1152, "media_status": "RELEASING"}
+    window._library_modern.set_sections({"Watching": [entry]})
+    def enrich(row, **kwargs):
+        return dict(row, episode_title="A very long episode title with a dramatic subtitle " * 4,
+                    episode_description="Episode description text " * 30)
+    monkeypatch.setattr(window._artwork, "enrich", enrich)
+    window._open_anime(entry)
+    page = window._details_v3
+    if page.task.running:
+        loop = QEventLoop(); page.task.completed.connect(loop.quit)
+        QTimer.singleShot(4000, loop.quit); loop.exec()
+        page.task.completed.disconnect(loop.quit)
+    for theme in ("dark", "light", "oled"):
+        window.cfg.set(theme=theme); window._apply_stylesheet()
+        for width, height in ((1500, 1000), (950, 850)):
+            window.resize(width, height); window.show(); app.processEvents()
+            page.reflow(); app.processEvents()
+            assert [c[0] for c in page.cards] == [1153, 1154]
+            for _, art, _, _, card in page.cards:
+                assert 145 <= card.height() <= 280
+                assert art.height() == 145
+                assert card.layout().itemAt(1).layout().itemAt(4).widget().height() >= 24
+            assert page.ranges.width() >= page.ranges.minimumSizeHint().width()
+        page.verticalScrollBar().setValue(page.verticalScrollBar().maximum())
+        app.processEvents()
+        page.grab().save(str(tmp_path / f"compact-episodes-{theme}.png"))
 
 
 def test_v36_activity_explorer_bounded_history_themes_and_navigation(make_window, tmp_path):

@@ -6,7 +6,7 @@ from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
                                QLineEdit, QComboBox, QCheckBox, QPushButton, QSpinBox,
                                QFrame, QScrollArea, QWidget)
-from ..core.presence import PROFILES, TOKENS, build_presence, validate_template, artwork_url
+from ..core.presence import PROFILES, TOKENS, ARC_TOKENS, build_presence, validate_template, artwork_url
 from .poster import draw_filled_pixmap
 
 
@@ -136,6 +136,9 @@ class PresenceDesigner(QDialog):
                     episode_title="An unexpected journey",website="Streaming site",current_time=360,duration=1440,
                     session_start=self.sample_start,url="https://anilist.co/anime/154587",anilist_url="https://anilist.co/anime/154587")
         data=dict(self.owner._current_payload or sample) if self.source.currentIndex()==0 else sample
+        if self.source.currentIndex()==0 and self.owner._current_payload:
+            requested = any("{"+token+"}" in self.details.text()+self.state.text() for token in ARC_TOKENS)
+            data.update(self.owner.controller.arc_presence(data, request=requested))
         data["paused"]=self.profile=="paused";data["rewatching"]=self.profile=="rewatching"
         self.preview.payload=build_presence(data,self.owner.cfg.data,self.draft,mode=self.profile)
         self.preview.update()

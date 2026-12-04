@@ -93,7 +93,9 @@ class CinemaDetails(DetailsPage):
         self.search_episode.returnPressed.connect(self.jump_episode)
         row.addWidget(self.search_episode,1);row.addWidget(self.ranges);epbody.addLayout(row);epbody.addWidget(self.episode_note)
         epbody.addWidget(self.arc_navigator)
-        self.episodes_layout=QGridLayout();self.episodes_layout.setSpacing(14);epbody.addLayout(self.episodes_layout);epbody.addStretch()
+        self.episodes_layout=QGridLayout();self.episodes_layout.setSpacing(14)
+        self.episodes_layout.setAlignment(Qt.AlignTop)
+        epbody.addLayout(self.episodes_layout);epbody.addStretch()
         self.panes.addWidget(episodes)
         self.related_grid=PosterGrid();self.recommendation_grid=PosterGrid()
         for grid in (self.related_grid,self.recommendation_grid):
@@ -179,8 +181,11 @@ class CinemaDetails(DetailsPage):
             self.episodes_layout.addWidget(text("Episode information is not available yet.","cinemaMuted"),0,0);return
         for i,number in enumerate(self.episode_numbers()):
             card=QFrame();card.setObjectName("card");row=QHBoxLayout(card);row.setContentsMargins(10,10,10,10)
-            art=Artwork();art.setMinimumWidth(130);art.setFixedHeight(145);row.addWidget(art,1)
+            card.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Maximum)
+            card.setMinimumHeight(165);card.setMaximumHeight(280)
+            art=Artwork();art.setMinimumWidth(130);art.setFixedHeight(145);row.addWidget(art,1,Qt.AlignTop)
             body=QVBoxLayout();title=text(f"Episode {number}","cardHeading");description=text("Description unavailable.","cinemaMuted")
+            title.setMaximumHeight(title.fontMetrics().lineSpacing()*3+8)
             description.setMaximumHeight(80)
             body.addWidget(title);body.addWidget(description);body.addStretch()
             state=self.progress_state["episodes"].get(number,{})
@@ -269,6 +274,7 @@ class CinemaDetails(DetailsPage):
         for i in range(self.panes.count()):
             page=self.panes.widget(i)
             page.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Preferred if page is active else QSizePolicy.Ignored)
+        self.panes.setMinimumHeight(0)
         self.panes.setMinimumHeight(active.minimumSizeHint().height() if self.panes.currentIndex()==0 else active.height())
         for i,(_,_,_,_,card) in enumerate(self.cards):
             self.episodes_layout.addWidget(card,i//self.columns(),i%self.columns())

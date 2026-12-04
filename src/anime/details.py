@@ -10,7 +10,7 @@ query ($id: Int, $search: String) {
     id title { english romaji native } synonyms
     description(asHtml: false) coverImage { extraLarge large } bannerImage
     episodes duration meanScore genres format status seasonYear season
-    startDate { year month day } tags { name isAdult }
+    startDate { year month day } endDate { year month day } tags { name isAdult }
     nextAiringEpisode { episode airingAt }
     trailer { id site }
     studios(isMain: true) { nodes { name } }
@@ -91,7 +91,7 @@ def load_details(entry, hide_adult=True):
                       next_episode=(media.get("nextAiringEpisode") or {}).get("episode"),
                       airing_at=(media.get("nextAiringEpisode") or {}).get("airingAt"),
                       trailer_url=trailer_url(media.get("trailer")),
-                      season=media.get("season"), start_date=media.get("startDate") or {},
+                      season=media.get("season"), start_date=media.get("startDate") or {}, end_date=media.get("endDate") or {},
                       native_title=(media.get("title") or {}).get("native") or "",
                       tags=[t["name"] for t in media.get("tags") or [] if not (hide_adult and t.get("isAdult"))],
                       studios=[s["name"] for s in (media.get("studios") or {}).get("nodes") or []])

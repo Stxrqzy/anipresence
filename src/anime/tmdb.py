@@ -2,6 +2,7 @@
 import re
 import time
 import requests
+from email.utils import parsedate_to_datetime
 from rapidfuzz.fuzz import ratio
 from ..core.media_identity import normalized_title
 
@@ -12,24 +13,74 @@ class TMDBClient:
         self.credential = credential.strip()
         self.timeout = timeout
         self.response_cache = {}
+        self.cache_ttl = 86400
+        self.stale = False
 
     def get(self, path, **params):
         cache_key = path + repr(sorted(params.items()))
         cached = self.response_cache.get(cache_key)
-        if cached and time.time()-cached["at"] < 86400:
+        if cached and cached.get("retry_at", 0) > time.time():
+            if cached.get("value") is not None:
+                self.stale = True
+                return cached["value"]
+            raise requests.RequestException("TMDB metadata is temporarily unavailable.")
+        if cached and cached.get("value") is not None and time.time()-cached.get("at", 0) < self.cache_ttl:
             return cached["value"]
+        if self.response_cache.get("!rate-limit", {}).get("retry_at", 0) > time.time():
+            if cached and cached.get("value") is not None:
+                self.stale = True
+                return cached["value"]
+            raise requests.RequestException("TMDB metadata is temporarily unavailable.")
         headers = {}
         if re.fullmatch(r"[a-fA-F0-9]{32}", self.credential):
             params["api_key"] = self.credential
         else:
             headers["Authorization"] = "Bearer " + self.credential
-        response = self.session.get("https://api.themoviedb.org/3" + path,
-                                    params={"language": "en-US", **params}, headers=headers,
-                                    timeout=self.timeout)
-        response.raise_for_status()
-        value = response.json()
-        self.response_cache[cache_key] = {"at": time.time(), "value": value}
-        return value
+        retry_after = 60
+        for attempt in range(3):
+            response = None
+            try:
+                response = self.session.get("https://api.themoviedb.org/3" + path,
+                                            params={"language": "en-US", **params}, headers=headers,
+                                            timeout=self.timeout)
+                if response.status_code == 429 or response.status_code >= 500:
+                    delay = response.headers.get("Retry-After", 2**attempt)
+                    try:
+                        retry_after = float(delay)
+                    except (ValueError, TypeError):
+                        try:
+                            retry_after = parsedate_to_datetime(delay).timestamp()-time.time()
+                        except (ValueError, TypeError, OverflowError):
+                            retry_after = 2**attempt
+                    retry_after = max(1, min(3600, retry_after))
+                    if attempt < 2 and retry_after <= 8:
+                        time.sleep(max(2**attempt, retry_after))
+                        continue
+                    if response.status_code == 429:
+                        self.response_cache["!rate-limit"] = {"retry_at": time.time()+retry_after}
+                response.raise_for_status()
+                value = response.json()
+                self.response_cache[cache_key] = {"at": time.time(), "value": value}
+                return value
+            except (requests.RequestException, ValueError):
+                if attempt < 2 and response is None:
+                    time.sleep(2**attempt)
+                    continue
+                break
+        self.response_cache[cache_key] = dict(cached or {}, retry_at=time.time()+retry_after)
+        if cached and cached.get("value") is not None:
+            self.stale = True
+            return cached["value"]
+        # requests exceptions may contain the API key; never propagate their text.
+        raise requests.RequestException("TMDB metadata is temporarily unavailable.") from None
+
+    def episode_groups(self, series_id):
+        return self.get(f"/tv/{int(series_id)}/episode_groups")
+
+    def episode_group(self, identity):
+        if not isinstance(identity, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", identity):
+            raise ValueError("Invalid TMDB episode group ID")
+        return self.get(f"/tv/episode_group/{identity}")
 
     @staticmethod
     def image(path, size="original"):

@@ -10,7 +10,7 @@ def test_tmdb_auth_supports_keys_and_read_access_tokens(monkeypatch, credential,
         assert url == "https://api.themoviedb.org/3/search/tv"
         assert (kwargs["params"].get("api_key") == credential) is is_key
         assert kwargs["headers"] == ({} if is_key else {"Authorization": "Bearer "+credential})
-        return type("Response", (), {"raise_for_status": lambda self: None,
+        return type("Response", (), {"status_code": 200, "raise_for_status": lambda self: None,
                                      "json": lambda self: {"results": []}})()
     monkeypatch.setattr(client.session, "get", get)
     assert client.get("/search/tv", query="Example") == {"results": []}

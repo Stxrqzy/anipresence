@@ -45,13 +45,19 @@ class SpoilerPolicy:
         if field == "description":
             return self.level == "strict" or self.config.spoiler_synopsis
         flag = {"episode_title": "spoiler_episode_titles", "episode_art": "spoiler_episode_images",
-                "episode_description": "spoiler_episode_descriptions"}.get(field)
+                 "episode_description": "spoiler_episode_descriptions", "arc_name": "spoiler_arc_names",
+                 "arc_art": "spoiler_arc_artwork", "arc_description": "spoiler_arc_descriptions"}.get(field)
         return bool(flag and (self.level == "strict" or
                              getattr(self.config, flag) and not completed(entry or {}, unit)))
 
     def sanitize(self, entry, *, revealed=False):
         result = dict(entry)
-        for field in ("episode_title", "episode_art", "episode_description", "description", "review", "character_description"):
-            if self.hides(field, entry, revealed=revealed):
+        for field in ("episode_title", "episode_art", "episode_description", "description", "review", "character_description",
+                      "arc_name", "arc_art", "arc_description"):
+            reference = dict(entry, episode=entry.get("arc_start") or entry.get("episode")) if field.startswith("arc_") else entry
+            if self.hides(field, reference, revealed=revealed):
+                result.pop(field, None)
+        if self.hides("arc_name", dict(entry, episode=entry.get("arc_start") or entry.get("episode")), revealed=revealed):
+            for field in ("arc_name", "arc_episode", "arc_total", "arc_progress"):
                 result.pop(field, None)
         return result

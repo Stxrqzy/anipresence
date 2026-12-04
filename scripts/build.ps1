@@ -13,7 +13,9 @@ python scripts/sync_sites.py --check
 if ($LASTEXITCODE -ne 0) { throw "Extension site registry is out of date" }
 Write-Host ">> Building version $version"
 
-python -m PyInstaller --noconfirm AniPresence.spec
+# Release installers must contain current source, including edits made since an
+# earlier build. Frozen-code verification caught stale incremental bytecode.
+python -m PyInstaller --clean --noconfirm AniPresence.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed (exit $LASTEXITCODE)" }
 
 # Runtime artifacts written by a test run must not be packaged.

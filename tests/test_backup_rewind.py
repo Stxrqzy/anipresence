@@ -90,7 +90,7 @@ def test_restore_failure_rolls_back_new_records_and_files(tmp_path, monkeypatch)
 
 
 def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path):
-    from src.core.arcs import ArcRepository, bundled
+    from src.core.arcs import validate
     from src.core.integrations import IntegrationManager
     from src.core.privacy import Privacy, DEFAULTS
     source = tmp_path / "source"; source.mkdir()
@@ -98,7 +98,10 @@ def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path
     cfg.set(anilist_accounts=["Alice"], anilist_username="Alice", touch_mode="always")
     path = source / "private.sqlite3"
     privacy = Privacy(cfg, path, "Alice")
-    ArcRepository(path, "Alice").save(21, bundled()[21])
+    legacy_arcs = validate({"schema": 1, "anilist_id": 21, "numbering": "anilist-entry",
+        "source": {"url": "https://example.org", "license": "test", "attribution": "test", "accessed": "2026-01-01"},
+        "arcs": [{"id": "legacy", "name": "Saved correction", "saga": "Saved saga", "ranges": [[1, 3]]}]})
+    PrivateStore(path, "Alice").put("arcs", "21", legacy_arcs)
     IntegrationManager(path, "Alice").install("retrocrush-episodes", "1.0.0")
     privacy.configure(True, dict(DEFAULTS, statistics=False))
     PrivateStore(path, "Alice").record_session("private-history", MediaKey("MANGA", 1),
@@ -115,7 +118,7 @@ def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path
     with restored.connect() as db:
         row = db.execute("SELECT history_visible,statistics_visible FROM reading_sessions").fetchone()
         assert tuple(row) == (0, 1)
-    assert ArcRepository(restored.path, "Alice").get(21) == bundled()[21]
+    assert restored.get("arcs", "21")["body"] == legacy_arcs
     assert IntegrationManager(restored.path, "Alice").active()[0]["version"] == "1.0.0"
     assert restored_cfg.data.touch_mode == "always"
     # Pre-v4 backups omit both flags and retain their historical visibility.

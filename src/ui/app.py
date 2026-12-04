@@ -2968,7 +2968,7 @@ class MainWindow(QMainWindow):
         artwork.setObjectName("card")
         art_layout = QVBoxLayout(artwork)
         art_layout.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
-        art_layout.addWidget(self._field_label("TMDB ARTWORK & EPISODE NAMES"))
+        art_layout.addWidget(self._field_label("TMDB ARTWORK, EPISODES & STORY ARCS"))
         self.tmdb_edit = QLineEdit(self.cfg.data.tmdb_credential)
         self.tmdb_edit.setEchoMode(QLineEdit.Password)
         self.tmdb_edit.setPlaceholderText("TMDB API key or API Read Access Token")
@@ -2981,10 +2981,26 @@ class MainWindow(QMainWindow):
         self.cover_source_combo.currentIndexChanged.connect(self._on_cover_source_changed)
         art_layout.addWidget(self._field_label("COVER SOURCE"))
         art_layout.addWidget(self.cover_source_combo)
-        hint = QLabel('Episode names and stills use TMDB with either cover source. '
+        hint = QLabel('Episode names, stills and available Story Arc groups use TMDB with either cover source. '
                       '<a href="https://www.themoviedb.org/settings/api">Get a TMDB key</a>.')
         hint.setWordWrap(True); hint.setOpenExternalLinks(True); hint.setObjectName("subLabel")
         art_layout.addWidget(hint)
+        for label, setting, minimum, maximum, suffix in (
+                ("Airing story-arc refresh", "tmdb_arc_airing_hours", 1, 168, " hours"),
+                ("Completed story-arc refresh", "tmdb_arc_completed_days", 1, 90, " days"),
+                ("Retry titles without story arcs", "tmdb_arc_negative_hours", 1, 168, " hours")):
+            row = QHBoxLayout(); row.addWidget(QLabel(label))
+            spin = QSpinBox(); spin.setRange(minimum, maximum); spin.setSuffix(suffix)
+            spin.setValue(getattr(self.cfg.data, setting))
+            spin.valueChanged.connect(lambda value, name=setting: self.cfg.set(**{name: value}))
+            row.addWidget(spin); art_layout.addLayout(row)
+        for label, setting in (("Hide future arc names", "spoiler_arc_names"),
+                               ("Hide future arc artwork", "spoiler_arc_artwork"),
+                               ("Hide future arc descriptions", "spoiler_arc_descriptions")):
+            check = QCheckBox(label+" · Spoiler Shield")
+            check.setChecked(getattr(self.cfg.data, setting))
+            check.toggled.connect(lambda enabled, name=setting: self.cfg.set(**{name: enabled}))
+            art_layout.addWidget(check)
         attribution = QLabel('This product uses the TMDB API but is not endorsed or certified by TMDB.')
         attribution.setWordWrap(True); attribution.setObjectName("subLabel")
         art_layout.addWidget(attribution)

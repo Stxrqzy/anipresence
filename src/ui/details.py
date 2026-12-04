@@ -236,6 +236,8 @@ class DetailsPage(QScrollArea):
         episode_bar = QHBoxLayout()
         episode_bar.addWidget(text("Episodes", "cardHeading"))
         self.ranges = QComboBox(); self.ranges.currentIndexChanged.connect(self.render_episodes)
+        self.ranges.setMinimumContentsLength(12)
+        self.ranges.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         episode_bar.addStretch(); episode_bar.addWidget(self.ranges)
         self.body.addLayout(episode_bar)
         from .arcs import ArcNavigator
@@ -488,6 +490,7 @@ class DetailsPage(QScrollArea):
         for number, art, title, description, card in self.cards:
             request=self.window().cfg.data.ui_layout!="cinema" or (self.isVisible() and not art.visibleRegion().isEmpty())
             row = self.window()._artwork.enrich(dict(self.entry, episode=number, episode_title=""), episode=True, priority=1,request=request)
+            row.update({k: v for k, v in self.arc_navigator.episode_metadata(number).items() if v})
             reference = dict(self.entry, episode=number, progress=state.get("progress", 0))
             if state.get("episodes", {}).get(number, {}).get("watched"):
                 reference["progress"] = number

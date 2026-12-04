@@ -1,0 +1,323 @@
+{
+  "checked_at": "2026-12-04T00:50:38.156039+00:00",
+  "titles": [
+    {
+      "title": "One Piece",
+      "anilist_id": 21,
+      "tmdb_id": 37854,
+      "story_collections": [
+        {
+          "id": "5ad0df1cc3a36825ac00c087",
+          "name": "Story Arc",
+          "episode_count": 1219,
+          "group_count": 55
+        },
+        {
+          "id": "5ae1bc83c3a36876a700ce68",
+          "name": "Sagas",
+          "episode_count": 1219,
+          "group_count": 12
+        },
+        {
+          "id": "64eab6c2c613ce00c9f2756f",
+          "name": "Season, Arc & Saga Combos",
+          "episode_count": 1219,
+          "group_count": 14
+        },
+        {
+          "id": "6a0ba6db72b02f968033a9d1",
+          "name": "Arcs (Official)",
+          "episode_count": 1138,
+          "group_count": 21
+        }
+      ],
+      "matched_tmdb_id": 37854,
+      "mapped_episodes": 1180,
+      "mapping_evidence": "Ongoing main entry: exact title and original start year",
+      "result": "Available",
+      "collection_id": "5ad0df1cc3a36825ac00c087",
+      "collection_name": "Story Arc",
+      "arcs": 55,
+      "covered_episodes": 1180,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Naruto",
+      "anilist_id": 20,
+      "tmdb_id": 46260,
+      "story_collections": [
+        {
+          "id": "6346b1a9b3e627007dd23fea",
+          "name": "Manga Story Arcs",
+          "episode_count": 129,
+          "group_count": 5
+        },
+        {
+          "id": "6346b26bf3b49a009054c666",
+          "name": "Story Arcs with Filler",
+          "episode_count": 222,
+          "group_count": 24
+        },
+        {
+          "id": "667d66b6032655aba179454a",
+          "name": "Official Story Arcs",
+          "episode_count": 220,
+          "group_count": 9
+        },
+        {
+          "id": "67efa441b3e035286cd94460",
+          "name": "Italian Sagas",
+          "episode_count": 220,
+          "group_count": 5
+        },
+        {
+          "id": "684c2b3a8d1f28663e3fdfe3",
+          "name": "Seasons",
+          "episode_count": 220,
+          "group_count": 4
+        },
+        {
+          "id": "6b05b302081e235520dd54b9",
+          "name": "Official Arcs w/ Specials",
+          "episode_count": 0,
+          "group_count": 1
+        }
+      ],
+      "matched_tmdb_id": 46260,
+      "mapped_episodes": 220,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "667d66b6032655aba179454a",
+      "collection_name": "Official Story Arcs",
+      "arcs": 9,
+      "covered_episodes": 220,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Naruto Shippuden",
+      "anilist_id": 1735,
+      "tmdb_id": 31910,
+      "story_collections": [
+        {
+          "id": "6346b703b3e62700828222e9",
+          "name": "Story Arcs",
+          "episode_count": 304,
+          "group_count": 14
+        },
+        {
+          "id": "6b0eb7f7b826c0e839ee61b3",
+          "name": "Story Arcs (Post War Arcs combined)",
+          "episode_count": 500,
+          "group_count": 21
+        }
+      ],
+      "matched_tmdb_id": 31910,
+      "mapped_episodes": 500,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "6b0eb7f7b826c0e839ee61b3",
+      "collection_name": "Story Arcs (Post War Arcs combined)",
+      "arcs": 21,
+      "covered_episodes": 500,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Bleach",
+      "anilist_id": 269,
+      "tmdb_id": 30984,
+      "story_collections": [
+        {
+          "id": "5b850a9ac3a368656004dd1b",
+          "name": "Arcs",
+          "episode_count": 420,
+          "group_count": 21
+        },
+        {
+          "id": "63aabe5a09dda4007cb99ccf",
+          "name": "Arcs (No Filler)",
+          "episode_count": 251,
+          "group_count": 12
+        },
+        {
+          "id": "6a548e2cbd28857418347e9a",
+          "name": "Story Arc",
+          "episode_count": 366,
+          "group_count": 25
+        },
+        {
+          "id": "6b0166953b38eb8d991f836b",
+          "name": "Story Arc",
+          "episode_count": 0,
+          "group_count": 0
+        }
+      ],
+      "matched_tmdb_id": 30984,
+      "mapped_episodes": 366,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "6a548e2cbd28857418347e9a",
+      "collection_name": "Story Arc",
+      "arcs": 25,
+      "covered_episodes": 366,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Hunter x Hunter (2011)",
+      "anilist_id": 11061,
+      "tmdb_id": 46298,
+      "story_collections": [
+        {
+          "id": "5d632e2dbc8abc176c25c686",
+          "name": "French Arcs",
+          "episode_count": 148,
+          "group_count": 7
+        },
+        {
+          "id": "5f3d826d2da8460031c7c7c0",
+          "name": "Story Arcs",
+          "episode_count": 148,
+          "group_count": 6
+        },
+        {
+          "id": "64528f7cd48cee0136d8bfd4",
+          "name": "Japanese Story Arcs",
+          "episode_count": 148,
+          "group_count": 9
+        },
+        {
+          "id": "683354c7b8500c9085eb2f71",
+          "name": "Chinese Arcs",
+          "episode_count": 148,
+          "group_count": 8
+        }
+      ],
+      "matched_tmdb_id": 46298,
+      "mapped_episodes": 148,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "5f3d826d2da8460031c7c7c0",
+      "collection_name": "Story Arcs",
+      "arcs": 6,
+      "covered_episodes": 148,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Dragon Ball Z",
+      "anilist_id": 813,
+      "tmdb_id": 12971,
+      "story_collections": [
+        {
+          "id": "5dd00992b76cbb001678f294",
+          "name": "Arcs",
+          "episode_count": 301,
+          "group_count": 10
+        },
+        {
+          "id": "62ef7c7c813cb600806d28f0",
+          "name": "Saga",
+          "episode_count": 291,
+          "group_count": 9
+        },
+        {
+          "id": "67e47121a6dd9b08080015d0",
+          "name": "Italian Sagas",
+          "episode_count": 291,
+          "group_count": 6
+        }
+      ],
+      "matched_tmdb_id": 12971,
+      "mapped_episodes": 291,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "62ef7c7c813cb600806d28f0",
+      "collection_name": "Saga",
+      "arcs": 9,
+      "covered_episodes": 291,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Demon Slayer",
+      "anilist_id": 101922,
+      "tmdb_id": 85937,
+      "story_collections": [
+        {
+          "id": "63469edcf621b20079f9ba41",
+          "name": "Story Arcs",
+          "episode_count": 55,
+          "group_count": 9
+        },
+        {
+          "id": "6a41d1a35b1d3784b9905dc2",
+          "name": "Crunchyroll",
+          "episode_count": 0,
+          "group_count": 0
+        }
+      ],
+      "matched_tmdb_id": 85937,
+      "mapped_episodes": 26,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "63469edcf621b20079f9ba41",
+      "collection_name": "Story Arcs",
+      "arcs": 6,
+      "covered_episodes": 26,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Jujutsu Kaisen",
+      "anilist_id": 113415,
+      "tmdb_id": 95479,
+      "story_collections": [
+        {
+          "id": "6346a813f3b49a007c95a105",
+          "name": "Story Arcs",
+          "episode_count": 59,
+          "group_count": 7
+        },
+        {
+          "id": "69be0e38375d5b92060e2827",
+          "name": "Saga Espa\u00f1ola",
+          "episode_count": 69,
+          "group_count": 4
+        }
+      ],
+      "matched_tmdb_id": 95479,
+      "mapped_episodes": 24,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "6346a813f3b49a007c95a105",
+      "collection_name": "Story Arcs",
+      "arcs": 4,
+      "covered_episodes": 24,
+      "ambiguous_episodes": []
+    },
+    {
+      "title": "Attack on Titan",
+      "anilist_id": 16498,
+      "tmdb_id": 1429,
+      "story_collections": [
+        {
+          "id": "63469b5dd34eb3007e7bce8a",
+          "name": "Story Arcs",
+          "episode_count": 89,
+          "group_count": 11
+        },
+        {
+          "id": "685382dd5c6142bc005d88fa",
+          "name": "All Episodes + OVAs Intended Anime Order",
+          "episode_count": 97,
+          "group_count": 13
+        }
+      ],
+      "matched_tmdb_id": 1429,
+      "mapped_episodes": 25,
+      "mapping_evidence": "Exact entry start date and episode count; end date checked (season endpoint \u00b11 day)",
+      "result": "Available",
+      "collection_id": "63469b5dd34eb3007e7bce8a",
+      "collection_name": "Story Arcs",
+      "arcs": 6,
+      "covered_episodes": 25,
+      "ambiguous_episodes": []
+    }
+  ]
+}

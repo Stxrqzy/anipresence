@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.6.2 — TMDB story arcs and compact episode cards
+
+- Replace bundled wiki arc mappings and the correction editor with TMDB Story Arc
+  Episode Groups. Preserve source names, order, IDs and nonconsecutive membership;
+  compare competing collections and leave ambiguous episodes unassigned.
+- Share one asynchronous, persistent service for episode grouping, current/adjacent
+  arcs, membership-based progress, completion and optional Rich Presence variables.
+- Add configurable airing/completed/negative cache lifetimes, request deduplication,
+  bounded exponential retries, Retry-After handling and stale-cache fallback.
+- Apply spoiler controls to arc names, descriptions, actual artwork source episodes,
+  episode children, tooltips and presence. Existing presets are preserved.
+- Fix cinematic episode-card stretching and the narrow episode-range selector.
+- Verify live type-5 retrieval and entry mapping for all nine requested anime;
+  see [coverage, architecture and verification](docs/V3_6_2.md).
+
 ## 3.6.1 — Restore details loading from saved libraries
 
 - Fix cinematic details stopping at “Loading anime details…” when saved AniList

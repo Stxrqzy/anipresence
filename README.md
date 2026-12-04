@@ -13,10 +13,20 @@ from the page title.
 
 ## Features
 
+### Version 3.6.2 · TMDB story arcs
+
+- **Story arcs** use TMDB type-5 Episode Groups, with explicit episode membership,
+  conservative AniList-entry mapping, grouped/list navigation and account-aware progress.
+- Future arc names, episode stills and descriptions respect Spoiler Shield.
+  Optional Rich Presence placeholders never change existing presets.
+- Shared asynchronous TMDB caching supports configurable expiry, retry/backoff and
+  offline results. Missing or uncertain coverage keeps the ordinary episode list.
+- Cinematic episode cards stay compact with loaded metadata.
+
+See the [architecture, live anime coverage and release report](docs/V3_6_2.md).
+
 ### Version 3.6 · Privacy, organization & touch
 
-- **Arcs & sagas** in all details layouts: sourced offline mappings, current-arc
-  expansion, progress, spoiler protection and account-local corrections.
 - **Integration Marketplace** in Settings → Experience and Command Palette:
   reviewed declarative detectors with install, update, rollback, enable/disable,
   reinstall, reset and uninstall.

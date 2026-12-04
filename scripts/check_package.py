@@ -51,16 +51,20 @@ def verify_files(folder):
         "src.ui.reading", "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
         "src.core.privacy", "src.core.arcs", "src.core.integrations",
         "src.ui.incognito", "src.ui.arcs", "src.ui.marketplace", "src.ui.touch",
-        "src.anime.details", "src.ui.details", "src.ui.cinema_details",
+        "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.anime.tmdb_arcs",
     }
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
     assert not {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence"} & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
-    for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs"):
+    for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
+                   "src.anime.tmdb_arcs", "src.anime.tmdb", "src.core.arcs", "src.core.artwork",
+                   "src.core.presence", "src.core.spoilers", "src.core.controller", "src.config",
+                   "src.ui.presence_designer", "src.ui.app"):
         frozen = archive.extract(module)
         source = (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
         assert frozen == compile(source, frozen.co_filename, "exec"), f"Frozen details code mismatch: {module}"
-    for relative in ("assets/arcs.json", "assets/ARC-LICENSES.md", "assets/integrations/LICENSE.txt",
+    assert not (folder / "_internal/assets/arcs.json").exists(), "Legacy bundled arc source in package"
+    for relative in ("assets/integrations/LICENSE.txt",
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations").glob("*.json")]):
         assert (folder / "_internal" / relative).read_bytes() == (ROOT / relative).read_bytes(), f"Data mismatch: {relative}"
     return {"version": __version__, "frozen_modules": len(expected),

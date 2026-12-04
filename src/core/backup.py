@@ -25,6 +25,8 @@ PREFERENCES = {
     "taste_profiles", "franchise_orders", "mini_companion", "smooth_animations", "glass_effects",
     "hotkey_toggle", "hotkey_pause", "hotkey_clear", "hotkey_next", "hotkey_bookmark",
     "hotkey_incognito", "touch_mode", "incognito_profiles", "episode_views", "spoiler_arc_names",
+    "spoiler_arc_artwork", "spoiler_arc_descriptions", "tmdb_arc_airing_hours",
+    "tmdb_arc_completed_days", "tmdb_arc_negative_hours",
 }
 COLLECTIONS = {
     "reading", "journal", "bookmarks", "collections", "guides", "guides_revisions", "guide_progress",

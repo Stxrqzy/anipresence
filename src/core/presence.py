@@ -1,5 +1,6 @@
 """One payload renderer shared by the live broadcaster and the designer."""
 import string
+import re
 import time
 from urllib.parse import urlsplit
 from ..anime.titles import format_episode_progress, next_airing_label
@@ -10,7 +11,8 @@ PROFILES = {
     "rewatching": {"details": "{title}", "state": "Rewatching · {episode}"},
     "spoiler": {"details": "{title}", "state": "{status} · Spoiler-free"},
 }
-TOKENS = ("title", "episode", "episode_name", "site", "airing", "status", "progress", "total")
+ARC_TOKENS = ("arc_name", "arc_episode", "arc_total", "arc_progress")
+TOKENS = ("title", "episode", "episode_name", "site", "airing", "status", "progress", "total", *ARC_TOKENS)
 
 
 def validate_template(value):
@@ -32,6 +34,12 @@ def artwork_url(value):
 
 def render_template(template, values):
     validate_template(template)
+    # Optional arc clauses disappear as a unit, including labels such as
+    # "Arc episode /" or "%" when no confident mapping/progress is available.
+    if any("{"+token+"}" in template for token in ARC_TOKENS):
+        clauses = re.split(r"\s*[·|\n]\s*|\s+[—–-]\s+", template)
+        template = " · ".join(clause for clause in clauses
+            if not any("{"+token+"}" in clause and values.get(token, "") == "" for token in ARC_TOKENS))
     rendered = template.format_map(values)
     return " · ".join(part.strip() for part in rendered.split("·") if part.strip())[:128]
 
@@ -75,7 +83,9 @@ def build_presence(data, config, design=None, now=None, mode=None):
         values = dict(title=title, episode=episode, episode_name=episode_name, site=data.get("website") or "",
                       airing=airing, status="Paused" if paused else "Rewatching" if data.get("rewatching") else "Watching",
                       progress="" if spoiler else str(data.get("episode") or ""),
-                      total="" if spoiler else str(data.get("episodes_total") or ""))
+                       total="" if spoiler else str(data.get("episodes_total") or ""))
+        values.update({token: "" if spoiler or data.get(token) is None else str(data[token])
+                       for token in ARC_TOKENS})
         defaults = PROFILES.get(profile, PROFILES["watching"])
         templates = (design.get("profiles") or {}).get(profile) or defaults
         try:
