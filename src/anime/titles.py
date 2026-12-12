@@ -12,8 +12,7 @@ _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _STOP_TOKENS = {
     "watch", "watching", "stream", "streaming", "online", "free", "hd",
     "sub", "dub", "subbed", "dubbed", "english", "japanese", "episode",
-    "ep", "episodes", "season", "s", "crunchyroll", "gogoanime", "9anime",
-    "aniwave",
+    "ep", "episodes", "season", "s", "crunchyroll", "gogoanime",
 }
 
 

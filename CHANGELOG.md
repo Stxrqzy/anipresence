@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.0.1 — Extensions
+
+- Replace the Marketplace dialog with a native, account-scoped page. Each tab
+  remembers its query, filters, ordering, selection and scroll position.
+  Add local artwork, integrated details, session diagnostics and Test Detection.
+- Save update preferences automatically. Show signed update progress,
+  permission review, playback queues and rollback. Import, validate and reload
+  SDK projects from Developer; include the SDK manual offline.
+- Reduce the default inventory from 22 to 17. Retire five closed services by
+  exact 4.0.0 descriptor hash. Keep modified records and prior uninstall choices.
+- Fix title, season and episode matching, navigation previews, host boundaries,
+  AnimePahe and WCO redirects. Bridge 2.0.1 and CDP read the selected episode on
+  WatchCartoonOnline. Reload Bridge and refresh tabs after upgrading.
+  See the [site audit](docs/SUPPORTED_SITES.md) for evidence and limitations.
+
 ## 4.0.0 — The Community Update
 
 - Make the desktop, browser protocol and Companion anime-only. Archive old

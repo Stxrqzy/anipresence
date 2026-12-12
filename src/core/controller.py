@@ -35,7 +35,7 @@ from ..anime.titles import (
 from ..browser.cdp import ChromeClient, ChromeError
 from ..browser.detectors import DetectorRegistry, PageContext, VideoState
 from ..browser.extension import ExtensionBridge, ensure_token
-from ..browser.sites import ANIPM_ALLOWED, correction_key, correction_aliases
+from ..browser.sites import ANIPM_ALLOWED, REGISTRY, correction_key, correction_aliases
 from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
 from ..discord.rpc import DiscordClient
@@ -59,10 +59,16 @@ def history_locked(method):
 MISS_TTL = 300.0
 
 # JS evaluated in every page target: real video state + page metadata.
-PAGE_INFO_JS = "(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED)) + r""";
+PAGE_INFO_JS = ("(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED)) +
+                "; const WCO_HOSTS = " + json.dumps(REGISTRY["watchcartoononline"]["hosts"])) + r""";
   const v = document.querySelector('video');
   // Keep this reader in sync with browser-extension/content.js.
-  function readAniPmEpisode() {
+  function readEpisode() {
+    if (WCO_HOSTS.includes(location.hostname)) {
+      const selection = document.querySelector('#youarewatching');
+      const match = selection && selection.textContent.trim().match(/^Episode\s+([1-9]\d{0,3})$/i);
+      return match ? Number(match[1]) : null;
+    }
     if (!ANIPM_HOSTS.includes(location.hostname)) return null;
     const ordinal = document.querySelector('.ytw-title__n');
     const heading = document.querySelector('h1.ytw-title');
@@ -93,7 +99,7 @@ PAGE_INFO_JS = "(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED
   }
   return {
     title: document.title || '',
-    episode: readAniPmEpisode(),
+    episode: readEpisode(),
     episodeTitle: readAniPmEpisodeTitle(),
     visibility: document.visibilityState || '',
     focused: document.hasFocus ? document.hasFocus() : false,
@@ -374,7 +380,8 @@ class Controller:
     # ------------------------------------------------------------------ tick
     def _tick(self):
         with self._history_lock:
-            reported_version = self.extension.diagnostics()["version"] or "2.0.0"
+            diagnostics = self.extension.diagnostics()
+            reported_version = diagnostics["version"] or diagnostics["expected"]
             if reported_version != self.integrations.extension_version:
                 self.integrations.extension_version = reported_version
                 self.integrations.checked = 0
@@ -695,6 +702,19 @@ class Controller:
             confidence = min(confidence, detection.extraction_confidence * 100)
         self._update_session(detection, media, confidence, generation, privacy_epoch)
 
+    @history_locked
+    def test_extension(self, identity, generation, epoch):
+        """Read existing browser reports only. No page commands, network, RPC or sync."""
+        if (generation != self._account_generation or epoch != self.privacy.epoch
+                or self.integrations.account != self._active_account or self.privacy.active()
+                or self.cfg.data.privacy_mode or not self.cfg.data.detection_enabled):
+            raise ValueError("Test Detection requires the active profile and normal detection outside privacy mode.")
+        contexts = [PageContext(payload.get("url") or "", payload.get("title") or "",
+                                episode=payload.get("episode"), episode_title=payload.get("episodeTitle") or "",
+                                extension_data=payload.get("extensionData"))
+                    for _, payload in self.extension.live_tabs() if (payload.get("video") or {}).get("hasVideo")]
+        return self.integrations.probe(identity, contexts, self.registry.detectors[-1])
+
     def _tick_extension(self, ext, generation=None, privacy_epoch=None):
         privacy_epoch = self.privacy.epoch if privacy_epoch is None else privacy_epoch
         """Detection from the browser-extension bridge (normal browser tabs)."""
@@ -818,6 +838,7 @@ class Controller:
         if override.get("title"):
             detection.cleaned_title = override["title"]
             detection.raw_title = override["title"]
+            detection.season = None
         if override.get("episode") not in (None, ""):
             if str(override["episode"]) != str(detection.episode):
                 detection.episode_title = ""
@@ -1248,6 +1269,11 @@ class Controller:
         search = detection.cleaned_title or detection.raw_title
         if not search:
             return None, 0.0
+
+        if getattr(detection, "season", None) and detection.season > 1:
+            import re
+            if not re.search(r"\b(?:season\s*|s)\d+|\b\d+(?:st|nd|rd|th) season\b", search, re.I):
+                search += f" Season {detection.season}"
 
         key = normalize_search(search)
         cached = self.cache.get(key)

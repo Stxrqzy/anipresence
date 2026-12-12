@@ -169,7 +169,6 @@ class QuickSearch(ReferenceDialog):
                              ("account", "Open account and sync settings")])
             commands.extend([("mini", "Open floating mini companion"), ("bookmarks", "Open Scene Bookmarks"),
                              ("incognito", "Toggle Incognito privacy"), ("privacy", "Configure Incognito protections"),
-                             ("marketplace", "Open Extensions Marketplace"),
                              ("bookmark_current", "Bookmark current scene"), ("rewind", "Open cinematic Rewind"),
                               ("backup", "Backup and restore private data")])
             from .anime_hub import AnimeHub
@@ -231,8 +230,6 @@ class QuickSearch(ReferenceDialog):
             self.reject();return
         self.accept()
         command = entry.get("command")
-        if command == "marketplace":
-            self.owner._open_marketplace(); return
         if command == "incognito":
             self.owner._toggle_incognito(); return
         if command == "privacy":

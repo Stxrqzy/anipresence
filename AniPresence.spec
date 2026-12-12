@@ -12,6 +12,7 @@ a = Analysis(
            ('assets/wordmark.png', 'assets'), ('assets/theme-atlas.webp', 'assets'),
              ('assets/themes', 'assets/themes'),
              ('assets/integrations', 'assets/integrations'),
+             ('docs/sdk/1.0.0/README.md', 'docs/sdk/1.0.0'),
              ('anipresence_sdk/schemas', 'anipresence_sdk/schemas'),
            ('assets/chevron-dark.svg', 'assets'), ('assets/chevron-light.svg', 'assets')],
     hiddenimports=['PySide6.QtCharts'],

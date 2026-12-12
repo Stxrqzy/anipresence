@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "watchcartoononline": {"hosts": ["watchcartoononline.com", "www.watchcartoononline.com"]},
   "anipm": {
     "label": "ani.pm",
     "preferred": "anipm.pk",

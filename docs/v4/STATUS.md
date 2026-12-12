@@ -1,4 +1,33 @@
-# 4.0.0 implementation and verification ledger
+# 4.0 implementation and verification ledger
+
+## 4.0.1 · Extensions
+
+See the [release notes](../../CHANGELOG.md) and [site audit](../SUPPORTED_SITES.md).
+The new page uses the existing account-bound manager, detector runtime, registry
+and Studio. The catalogue is a Qt table model with painted rows. Package fetches
+and validation use the existing worker queue. No new playback poller is needed.
+
+| Check | Local evidence |
+|---|---|
+| Python and Qt | 760 passed outside `test_ui_effects.py` and 68 in it. Five subsequent cases passed for historical hashes/backups, artwork and navigation, developer reload, signed offline retry/update/rollback and privacy transitions. Changed paths rerun separately. |
+| UI | Offscreen Qt captures in Classic, Modern and Cinema; dark, light and OLED; 100%, 125%, 150%; 665×550 through 1310×875. Checked compact, expanded and hidden sidebars, TV mode, mouse, keyboard and Qt touch configuration. No physical touchscreen test. |
+| Bridge 2.0.1 | Chromium and Firefox archives checked against source. Command, picker, SDK collector, CDP/Bridge DOM fixtures and generated registry checks passed. Chrome and Edge used local iframe media, overlay, popup, side panel and seek tests. Firefox used an isolated temporary add-on and authenticated local media report. |
+| SDK and Companion | Offline SDK docs built. Installed SDK 1.0.0 wheel passed seven CLI actions on each of five templates, including reproducible packages. 12 Companion tests passed. |
+| Local players | mpv and VLC reported advancing playback and episode 12.50. VLC twice missed the 20-second startup deadline before passing on retry. |
+| Static checks | Ruff critical checks across source, scripts, tests and SDK; full configured Ruff checks and isolated mypy with `--check-untyped-defs --follow-imports=skip --ignore-missing-imports` on the three page modules and `native_v400.py`. |
+| Windows installer | `scripts/build.ps1` succeeded. Inno Unpacker checked 313 entries, including the installation script. `scripts/check_package.py --compare-bundle` matched all 312 application files, checked 95 required modules, 17 SVGs, SDK documentation and both browser copies. |
+| Extracted startup | Six clean exits across Classic, Modern and Cinema, fresh and schema-4 profiles (6.75–9.31 seconds to visible window). Fresh Classic and Cinema opened Extensions. No installation registration or shortcuts changed. |
+| Previous versions | Actual 3.6.2 → 4.0.1 → restart preserved the pairing token and recovery archive. Actual 4.0.0 → 4.0.1 → restart reduced 22 defaults to 17, preserving a disabled adapter, settings, install dates and custom sites. No integration revisions changed on restart. |
+
+Local `installer/AniPresence-Setup-4.0.1.exe` (48,264,174 bytes) SHA-256:
+`5f4ab94e39e70dbbbfef9c218a32dffdbed59f0a19d5bd5b77baab723dc855ed`.
+The installer product version and `installer/update.json` agree. No public release was uploaded.
+
+AniList lookup, synchronization and Discord behavior were exercised with fixtures,
+not live account writes. Public playback and registry deployment limits are
+recorded in the site audit and [setup guide](../community/SETUP.md).
+
+## Historical release · 4.0.0
 
 **4.0.0 — The Community Update** · Local Windows build, based on `v3.6.2`.
 See the [user guide](GUIDE.md), [migration and recovery instructions](MIGRATION.md)

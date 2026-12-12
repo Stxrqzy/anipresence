@@ -19,6 +19,7 @@ from anipresence_sdk.packages import MAX_ARCHIVE, read_package
 from anipresence_sdk.trust import MAX_REGISTRY, _https, authorize_package, verify
 from anipresence_sdk.validation import canonical, compatible, permission_changes, read_json, settings, version
 
+from ..browser.sites import BRIDGE_VERSION
 from .private_store import RevisionConflict
 
 CACHE_BYTES = 128_000_000
@@ -321,6 +322,8 @@ class RegistryStore:
                         "package": projected, "digest": digest(projected),
                         "reviewed": "Signed registry · "+record["publisher"],
                         "publisher": record["publisher"], "revoked": bool(blocked), "reason": blocked,
+                        "icon": package["files"]["icon.png"],
+                        "changelog": package["files"]["CHANGELOG.md"].decode("utf-8", "replace")[:8000],
                         "source": row["source"], "package_sha256": row["digest"], "official": False}
                 except ValueError:
                     continue
@@ -423,7 +426,7 @@ class RegistryStore:
             if not changed.rowcount:
                 raise RevisionConflict("Extension changed; refresh and retry")
 
-    def activate_pending(self, cancel=None, *, app_version=None, bridge_version="2.0.0"):
+    def activate_pending(self, cancel=None, *, app_version=None, bridge_version=BRIDGE_VERSION):
         from .. import __version__
         activated = []
         for row in self.store.list("integrations", limit=500):

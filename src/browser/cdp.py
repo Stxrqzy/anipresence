@@ -8,8 +8,7 @@ guessing from the page title.
 
 Iframes appear as their own CDP targets with a ``parentId`` pointing at the
 containing page - that is how we read video state for sandboxed/cross-origin
-players (GoGoAnime, AnimePahe, AniWave and friends) whose player lives on a
-different domain than the anime page.
+players hosted on a different domain than the anime page.
 """
 import json
 import logging

@@ -136,10 +136,13 @@ def _validate(value):
                 raise ValueError("Invalid arc correction identity")
         elif collection == "integrations":
             from .integrations import validate
-            package = validate(body.get("package"))
+            from .migrations.native_v400 import historical
+            package = body.get("package")
+            if not historical(package):
+                package = validate(package)
             if identity != package["id"] or type(body.get("enabled")) is not bool:
                 raise ValueError("Invalid installed extension")
-            if body.get("previous"):
+            if body.get("previous") and not historical(body["previous"]):
                 validate(body["previous"])
         elif collection == "bookmarks":
             from .bookmarks import validate_bookmark

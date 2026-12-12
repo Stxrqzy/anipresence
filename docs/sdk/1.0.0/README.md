@@ -1,11 +1,31 @@
 # AniPresence Plugin SDK 1.0.0
 
 **Local SDK:** SDK/CLI, account-scoped desktop activation, browser
-snapshot collection, Marketplace and local Developer Studio are connected.
+snapshot collection, the Extensions page and local Developer Studio are connected.
 Official detectors use the same desktop extension manager. Authorized element
 picking, snapshot fixtures and local submission handoffs are connected and tested
 with deterministic browser doubles. Website compatibility needs live verification.
 There is no published SDK package, registry or GitHub Pages site to download.
+
+## Desktop workflow in 4.0.1
+
+Open **Extensions → Developer**. Select **Create Extension** for a starter or
+**Import** for a folder or `.apext`. Import validates the manifest, rules and
+fixtures, stores a disabled account-local snapshot and keeps the project files
+on disk. Review the domains and capabilities before enabling development mode
+in Studio and enabling the extension in Installed. The Developer list tracks
+imported snapshots, not arbitrary folders on your computer.
+
+Use the row menu to validate a folder, run fixtures or reload its changes.
+Permission expansions require explicit re-import and review. Failed validation
+leaves the working snapshot in place. **Logs** shows session operations.
+**Test Detection** evaluates a current Bridge report without tracking, network
+requests or player commands. Use Studio's live inspection for captured fixtures.
+
+Include `icon.png` (PNG, up to 512 × 512) and `CHANGELOG.md`. Use a square icon,
+center the mark with clear padding and use artwork you can distribute. AniPresence
+reads these locally from the imported or verified package, never a remote URL.
+Changing bytes changes the package SHA-256; publish a new version for revisions.
 
 ## Install locally
 

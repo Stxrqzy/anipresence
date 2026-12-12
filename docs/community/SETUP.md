@@ -65,7 +65,7 @@ Implemented locally:
   cancellation, update-all, rollback and deferred activation.
 
 Still required: create/configure the repositories and environments, independently
-provision keys, select public artifact hosting and deploy it. The Marketplace
+provision keys, select public artifact hosting and deploy it. The Extensions page
 and opt-in scheduler read `assets/integrations/trust.json`, which initially
 contains no sources. See the scaffold README for the exact variables, secret
 and publication order. No resource has been deployed.

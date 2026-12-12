@@ -71,7 +71,7 @@ class Config:
     font_path: str = ""
     streaming_site: str = "ani.pm"
     streaming_search_url: str = ""
-    navigation_version: int = 2
+    navigation_version: int = 3
     ui_layout: str = "cinema"       # V1 classic | V2 modern | V3 cinema
     sidebar_hidden: bool = False
     sidebar_mode: str = "automatic"
@@ -184,7 +184,10 @@ class ConfigManager:
         if raw.get("navigation_version", 1) < 2:
             if self.data.current_tab >= 1:
                 self.data.current_tab += 1
-            self.data.navigation_version = 2
+        if raw.get("navigation_version", 1) < 3:
+            if self.data.current_tab == 7:
+                self.data.current_tab = 0
+            self.data.navigation_version = 3
         if "artwork_theme" not in raw:
             self.data.artwork_theme = {
                 "#34d399": "Spring Bloom", "#fb923c": "Summer Sunset", "#f87171": "Autumn Ember",

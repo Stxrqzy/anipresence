@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .private_store import PrivateStore
 from .. import __version__
+from ..browser.sites import BRIDGE_VERSION
 
 FIELDS = {"schema", "id", "name", "version", "description", "author", "license",
           "homepage", "min_app", "max_app", "min_extension", "kind", "hosts", "rules"}
@@ -122,13 +123,13 @@ def registry():
     from ..browser.official import packages
     for package in packages().values():
         result[(package["id"], package["version"])] = dict(package=copy.deepcopy(package), digest=digest(package),
-            reviewed="Bundled native adapter · inherited detector behavior · live site not certified",
+            reviewed="Bundled native adapter · fixture tested · live playback not certified",
             revoked=False, reason="", official=True, desktop_update=True)
     return result
 
 
 class IntegrationManager:
-    def __init__(self, path, account, app_version=__version__, extension_version="2.0.0", catalogue=None,
+    def __init__(self, path, account, app_version=__version__, extension_version=BRIDGE_VERSION, catalogue=None,
                  bootstrap=True, registry_store=None):
         self.store = PrivateStore(path, account)
         self.app_version, self.extension_version = app_version, extension_version
@@ -160,7 +161,8 @@ class IntegrationManager:
                 self.catalogue[(package["id"], package["version"])] = {
                     "package": package, "digest": body["digest"], "reviewed": "Local development · synthetic fixtures",
                     "revoked": False, "reason": "", "development": True, "official": False,
-                    "folder": body.get("folder"), "package_sha256": body.get("package_sha256")}
+                    "folder": body.get("folder"), "package_sha256": body.get("package_sha256"),
+                    "fixtures": body.get("fixtures"), "validated_at": body.get("validated_at")}
             except (ValueError, KeyError, TypeError):
                 continue
         if bootstrap:
@@ -171,6 +173,8 @@ class IntegrationManager:
         marker = "official_extensions_v1"
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            from .migrations.native_v400 import migrate
+            migrate(db, self.store)
             if db.execute("SELECT 1 FROM documents WHERE owner=? AND collection='workspace' AND identity=?",
                           (self.store.owner, marker)).fetchone():
                 return
@@ -265,7 +269,9 @@ class IntegrationManager:
             record["installed_version"] = "No" if row is None else "Invalid"
             record["update_available"] = False
             try: self.trusted(record["package"]); record["health"] = "Reviewed · ready"
-            except ValueError as exc: record["health"] = str(exc)
+            except ValueError as exc:
+                record["health"] = str(exc)
+                record["unavailable"] = True
             if row:
                 try:
                     body = row["body"]
@@ -273,7 +279,8 @@ class IntegrationManager:
                     if package["id"] != identity or type(body.get("enabled")) is not bool:
                         raise ValueError("Invalid installed integration state")
                     record["installed_version"] = package["version"]
-                    record["update_available"] = version(package["version"]) < version(record["package"]["version"])
+                    record["update_available"] = (not record.get("unavailable")
+                                                  and version(package["version"]) < version(record["package"]["version"]))
                     self.trusted(package)
                     if record.get("source"):
                         self.remote.authorize(package, record["source"], require_receipt=True)
@@ -422,11 +429,13 @@ class IntegrationManager:
             return result
         for identity, row in self.installed().items():
             body = row["body"]
-            if body.get("origin") != "registry":
+            if body.get("origin") != "registry" or body.get("pending"):
                 continue
             try:
                 checkpoint(cancel)
                 source = body["registry_source"]
+                if self.remote.sources.get(source, {}).get("channel") != self.update_preferences()["channel"]:
+                    continue
                 listing = self.remote.listing(source)
                 choices = sorted((item for item in listing["packages"] if item["id"] == identity
                                   and version(item["version"]) > version(body["package"]["version"])),
@@ -552,13 +561,23 @@ class IntegrationManager:
         changed = prior.get("digest") != digest(package)
         saved_previous = ({key: value for key, value in prior.items() if key != "previous"}
                           if changed and prior else prior.get("previous"))
-        body = {"package": package, "digest": digest(package), "folder": folder,
+        body = {"package": package, "digest": digest(package), "folder": folder, "validated_at": time.time(),
                 "previous": saved_previous,
                 "package_sha256": hashlib.sha256(raw).hexdigest(), "fixtures": tests["count"]}
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             from .extension_registry import checkpoint
             checkpoint(cancel)
+            # Presentation data is local, bounded by the SDK package reader and
+            # separate from executable plans, portable preferences and trust.
+            db.execute("""CREATE TABLE IF NOT EXISTS development_artwork(
+                owner TEXT, identity TEXT, digest TEXT, icon BLOB, changes TEXT,
+                PRIMARY KEY(owner,identity,digest))""")
+            db.execute("DELETE FROM development_artwork WHERE owner=? AND identity=? AND digest<>?",
+                       (self.store.owner, identity, (saved_previous or {}).get("package_sha256") or ""))
+            db.execute("INSERT OR REPLACE INTO development_artwork VALUES(?,?,?,?,?)",
+                       (self.store.owner, identity, body["package_sha256"], files["icon.png"],
+                        files["CHANGELOG.md"].decode("utf-8", "replace")[:8000]))
             for collection, old, value in (
                     ("extension_development", previous, body),
                     ("integrations", installed, {**existing, "package": package,
@@ -656,10 +675,12 @@ class IntegrationManager:
 
 class IntegrationRuntime:
     """One immutable snapshot per account, refreshed by the detection worker."""
-    def __init__(self, path, app_version=__version__, extension_version="2.0.0"):
+    def __init__(self, path, app_version=__version__, extension_version=BRIDGE_VERSION):
         self.path = path; self.account = None; self.packages = (); self.checked = 0
         self.app_version, self.extension_version = app_version, extension_version
         self.health = {}
+        self.attempts = {}
+        self.last_errors = {}
         self.preferences = {"preferred": {}, "priorities": {}}
         self.errors = {}
         self.last_conflict = None
@@ -701,7 +722,7 @@ class IntegrationRuntime:
             self.checked = time.monotonic()
             return
         if account != self.account:
-            self.health = {}; self.errors = {}; self.last_conflict = None
+            self.health = {}; self.attempts = {}; self.last_errors = {}; self.errors = {}; self.last_conflict = None
             self.invalidate_snapshots()
         manager = IntegrationManager(self.path, account, self.app_version, self.extension_version)
         self._pending = any(row["body"].get("pending") for row in manager.installed().values())
@@ -715,7 +736,13 @@ class IntegrationRuntime:
                 # A revoked/expired deferred version cannot replace the current one.
                 self.errors["updates"] = "Deferred activation needs review in Extensions"
                 self._pending = False  # Retry when catalogue/preferences/installed revisions change.
+        previous = {p["id"]: p for p in self.packages}
         self.packages = tuple(manager.active())
+        active = {p["id"]: p for p in self.packages}
+        for identity in previous:
+            if previous[identity] != active.get(identity):
+                for log in (self.health, self.attempts, self.errors, self.last_errors):
+                    log.pop(identity, None)
         self.preferences = manager.preferences()
         self.sdk = {}
         for package in self.packages:
@@ -738,11 +765,42 @@ class IntegrationRuntime:
     def collection_plans(self):
         return [dict(runtime.collection_plan(), scope=self.scope) for runtime in list(self.sdk.values())[:64]]
 
-    def matched(self, package):
+    def _record(self, identity, *, success=False, error=""):
         from .privacy import blocked
         if self.account is None or blocked(self.path, self.account, "history"):
             return
-        self.health[package["id"]] = time.time()
+        now = time.time()
+        self.attempts[identity] = now
+        if success:
+            self.health[identity] = now
+            self.errors.pop(identity, None)
+        if error:
+            self.errors[identity] = error
+            self.last_errors[identity] = (now, error)
+
+    def probe(self, identity, contexts, custom):
+        """One adapter, isolated from live arbitration, session and health writes."""
+        trial = copy.copy(self)
+        trial.packages = tuple(p for p in self.packages if p["id"] == identity)
+        if not trial.packages:
+            return "Enable a compatible extension and wait for the next detection tick."
+        trial.health, trial.errors, trial.attempts, trial.last_errors = {}, {}, {}, {}
+        for context in contexts:
+            result = trial.anime(context, custom)
+            if result:
+                fields = ["title" if result.cleaned_title else "identity"]
+                if result.episode:
+                    fields.append("episode")
+                if result.season:
+                    fields.append("season")
+                if result.anilist_id:
+                    fields.append("AniList ID")
+                return "Matched this snapshot: " + ", ".join(fields) + ". No tracking changes."
+        if identity in trial.errors:
+            return trial.errors[identity]
+        if identity in trial.attempts:
+            return "Matching domain, but no episode metadata was extracted from this snapshot."
+        return "No matching Bridge video. Start an episode on a supported domain and try again."
 
     @staticmethod
     def url(package, url):
@@ -785,12 +843,13 @@ class IntegrationRuntime:
                 if match:
                     matching.append((priority, identity, detector))
             except Exception:
-                self.errors[identity] = "Adapter failed for the current snapshot"
+                self._record(identity, error="Adapter failed for the current snapshot")
         contenders = list(dict.fromkeys(identity for _, identity, _ in matching))
         self.last_conflict = None
         for _, identity, detector in matching:
             package = installed[identity]
             try:
+                self._record(identity)
                 if detector is not None:
                     if detector.is_navigation(context):
                         self.last_conflict = None
@@ -800,14 +859,13 @@ class IntegrationRuntime:
                     result = self._declarative_anime(package, context)
                 if result:
                     result.extension_id = identity
-                    self.matched(package)
-                    self.errors.pop(identity, None)
+                    self._record(identity, success=True)
                     self.last_conflict = {"winner": identity, "preferred": identity == preferred,
                                           "candidates": contenders} if len(contenders) > 1 else None
                     return result
             except Exception:
                 # No page URL, title, credentials or arbitrary provider errors in diagnostics.
-                self.errors[identity] = "Adapter failed for the current snapshot"
+                self._record(identity, error="Adapter failed for the current snapshot")
         return None
 
     def _declarative_anime(self, package, context):

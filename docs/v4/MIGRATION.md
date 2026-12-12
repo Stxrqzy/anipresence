@@ -1,4 +1,21 @@
-# Reading archive migration v1
+# Profile migrations
+
+## Extensions in 4.0.1
+
+The database remains schema 5. On an account's first use, the integration
+manager compares the complete canonical SHA-256 of each 4.0.0 native descriptor
+against `native_v400.py`. It swaps the 16 retained descriptors in place and
+removes only the five [retired defaults](../SUPPORTED_SITES.md) in the same
+transaction. Missing packages remain uninstalled. Account settings, enabled
+flags, install dates, development projects, custom domains and watch history are
+preserved. Modified records do not become trusted. Schema-2 backups can carry
+historical descriptors for migration, never to authorize old implementations.
+Use a pre-upgrade profile copy if returning to 4.0.0.
+
+Navigation version 3 uses page 7 for Extensions. Version 2's retired Reading
+selection still resets to Overview. This does not alter the reading archive.
+
+## Reading archive migration v1
 
 Implementation: `src/core/migrations/reading_v1.py`.
 

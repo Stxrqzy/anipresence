@@ -59,6 +59,13 @@ class Detection:
     episode_title: str = ""  # name of the selected episode, when the site provides it
     extension_id: str = ""   # owning official/community extension in the unified manager
     extraction_confidence: float = None
+    season: int = None
+
+    def __post_init__(self):
+        if self.season is None:
+            match = re.search(r"\b(?:season\s*|S)(\d{1,3})(?:\b|E\d)", self.raw_title or "", re.I)
+            if match:
+                self.season = int(match[1]) or None
 
 
 # Path segments that denote a site's home/browse/listing page rather than a
@@ -71,7 +78,7 @@ NAV_SEGMENTS = {
     "trending", "popular", "top", "top-rated", "new", "newest", "recent",
     "latest", "random", "az-list", "azlist", "a-z", "schedule", "calendar",
     "movies", "series", "shows", "anime", "subbed", "dubbed", "help",
-    "about", "faq", "contact", "login", "signup", "register",
+    "about", "faq", "contact", "login", "signup", "register", "hub", "storefront", "season",
 }
 
 
@@ -85,6 +92,8 @@ def is_navigation_page(ctx_or_url):
     url = ctx_or_url.url if hasattr(ctx_or_url, "url") else str(ctx_or_url or "")
     path = urlsplit(url).path
     segments = [s for s in path.split("/") if s]
+    if segments and re.fullmatch(r"(?:en|fr|ja|de|es|it|pt|zh|ko|ar|id|th)(?:-[a-z]{2})?", segments[0], re.I):
+        segments.pop(0)
     first = segments[0].lower() if segments else ""
     return first in NAV_SEGMENTS
 
@@ -105,7 +114,7 @@ class PageContext:
 
     @property
     def host(self):
-        return urlsplit(self.url).netloc.lower()
+        return urlsplit(self.url).hostname or ""
 
     @property
     def path(self):
@@ -127,17 +136,24 @@ def _extract_title_episode_from_page_title(page_title):
     if not page_title:
         return None, None
     t = page_title.strip()
+    t = re.sub(r"^(?:Prime Video|Watch Cartoon Online|HIDIVE)\s*[:|–-]\s*", "", t, flags=re.I)
+    t = re.sub(r"\s*[-–—·]\s*(?:BiliBili|AnimePahe|Disney\+|KickAssAnime|HIDIVE|Prime Video)$", "", t, flags=re.I)
+    if t.casefold() in {"netflix", "hulu", "prime video", "disney+", "hidive", "animepahe",
+                        "crunchyroll", "bilibili", "just a moment...", "attention required! | cloudflare"}:
+        return None, None
 
     ep = parse_episode(t)
-    m = re.search(r"\b(?:Episode|EP)\s+(\d{1,4})\b", t, re.I)
+    m = re.search(r"\b(?:Episode|EP)\.?\s*\d{1,4}\b|\bS\d{1,3}[:\s_.-]*E\d{1,4}\b|第\s*\d{1,4}\s*[話集]", t, re.I)
     head = t[: m.start()] if m else re.split(r"\s*[|]\s*", t)[0]
 
     head = re.sub(r"^(?:Watch|Watching|Stream|Streaming)\s+", "", head, flags=re.I)
     head = re.sub(
         r"\s*(?:English|Japanese)\s*(?:Sub|Dub)(?:bed)?\s*$", "", head, flags=re.I
     )
-    head = re.sub(r"\s+\b(?:on|at)\b\s+\S+\s*$", "", head, flags=re.I)
-    head = strip_trailing_season(head).strip(" -–|")
+    # Only remove a service suffix. "Attack on Titan" is a complete title.
+    head = re.sub(r"\s+(?:on|at)\s+(?:Crunchyroll|HIDIVE|Hulu|Netflix|Disney\+|Prime Video|Bilibili)\s*$",
+                  "", head, flags=re.I)
+    head = strip_trailing_season(head.strip(" :–—-|·")).strip(" -–|")
     if not head:
         head = re.split(r"\s*[|]\s*", t)[0].strip()
     return (head or None), ep
@@ -151,8 +167,13 @@ class BaseDetector:
     hosts = []  # list[re.Pattern] matched against the hostname
 
     def matches(self, url):
-        host = urlsplit(url).netloc.lower()
-        return any(p.search(host) for p in self.hosts)
+        try:
+            parts = urlsplit(url)
+            return (parts.scheme in ("http", "https") and parts.username is None
+                    and parts.port in (None, 80, 443)
+                    and any(p.search(parts.hostname or "") for p in self.hosts))
+        except ValueError:
+            return False
 
     def is_navigation(self, ctx):
         """True when this tab is a browse/home page that must be ignored.
@@ -177,13 +198,14 @@ class CrunchyrollDetector(BaseDetector):
     def detect(self, ctx):
         parsed = self._from_next_data(ctx)
         if parsed:
-            series_title, episode = parsed
+            series_title, episode, season, subtitle = parsed
             return Detection(
                 self.name, ctx.url,
                 raw_title=ctx.document_title,
                 cleaned_title=series_title,
                 episode=episode,
                 source="next_data",
+                season=season, episode_title=subtitle,
             )
         # Fallback: page title ('Watch One Piece on Crunchyroll').
         title, ep = _extract_title_episode_from_page_title(ctx.document_title)
@@ -208,6 +230,10 @@ class CrunchyrollDetector(BaseDetector):
             return None
 
         found = []
+        watch = re.search(r"/watch/([^/]+)", ctx.path)
+
+        def number(value):
+            return int(value) if re.fullmatch(r"[1-9]\d{0,3}", str(value)) else None
 
         def walk(node):
             if isinstance(node, dict):
@@ -225,7 +251,9 @@ class CrunchyrollDetector(BaseDetector):
                         elif isinstance(title, str):
                             series = title
                     if isinstance(series, str) and series:
-                        found.append((series, episode))
+                        subtitle = node.get("title")
+                        found.append((str(node.get("id") or ""), series, number(episode),
+                                      number(node.get("seasonNumber")), subtitle[:128] if isinstance(subtitle, str) else ""))
                 for value in node.values():
                     walk(value)
             elif isinstance(node, list):
@@ -235,8 +263,12 @@ class CrunchyrollDetector(BaseDetector):
         walk(data)
         if not found:
             return None
-        series, episode = found[0]
-        return series, episode
+        if watch:
+            for item in found:
+                if item[0] == watch[1]:
+                    return item[1:]
+        # Adjacent recommendations are not evidence of the selected episode.
+        return found[0][1:] if len(found) == 1 and not found[0][0] else None
 
 
 class HidiveDetector(BaseDetector):
@@ -245,12 +277,13 @@ class HidiveDetector(BaseDetector):
     hosts = [re.compile(r"(?:^|\.)hidive\.com$")]
 
     def detect(self, ctx):
-        m = re.search(r"^/stream/(?P<title>[^/]+)/(?P<season>[^/]+)/(?P<ep>\d+)(?:/|$)", ctx.path)
+        m = re.search(r"^/stream/(?P<title>[^/]+)/(?:season-?)?(?P<season>\d{1,3})/(?P<ep>\d{1,4})(?:/|$)", ctx.path)
         if m:
             return Detection(
                 self.name, ctx.url,
                 raw_title=ctx.document_title,
                 cleaned_title=clean_slug(m.group("title")),
+                season=int(m.group("season")),
                 episode=int(m.group("ep")),
                 source="url",
             )
@@ -264,10 +297,10 @@ class HidiveDetector(BaseDetector):
 class GoGoAnimeDetector(BaseDetector):
     """GoGoAnime mirrors: /<slug>-episode-<n>."""
     name = "GoGoAnime"
-    hosts = [re.compile(r"(?:^|\.)(?:gogoanime|gogo-stream|gogoplay)\w*\.")]
+    hosts = [re.compile(r"(?:^|\.)(?:gogoanime|gogo-stream|gogoplay)\d*\.[a-z]{2,24}$")]
 
     def detect(self, ctx):
-        m = re.search(r"^/(?P<slug>.+?)-episode-(?P<ep>\d+)(?:/|$)", ctx.path, re.I)
+        m = re.search(r"/(?P<slug>[^/]+?)-episode-(?P<ep>\d{1,4})(?:/|$)", ctx.path, re.I)
         if m:
             return Detection(
                 self.name, ctx.url,
@@ -286,7 +319,7 @@ class GoGoAnimeDetector(BaseDetector):
 class AnimePaheDetector(BaseDetector):
     """AnimePahe: /an/<slug>/<ep> or /an/<slug>."""
     name = "AnimePahe"
-    hosts = [re.compile(r"(?:^|\.)animepahe\.(?:ru|com|net|org)")]
+    hosts = [re.compile(r"(?:^|\.)animepahe\.(?:ru|com|org|su|pw)$")]
 
     def detect(self, ctx):
         m1 = re.search(r"^/(?:an|a)/(?P<slug>[^/]+)/(?P<ep>\d+)(?:/|$)", ctx.path)
@@ -308,73 +341,20 @@ class AnimePaheDetector(BaseDetector):
         return None
 
 
-class AniWave9AnimeDetector(BaseDetector):
-    """AniWave / 9anime: /watch/<slug> with an ?ep= query param."""
-    name = "AniWave"
-    hosts = [re.compile(r"(?:^|\.)(?:aniwave|9anime)\w*\.")]
-
-    def detect(self, ctx):
-        params = parse_qs(ctx.query)
-        ep = int(params.get("ep", [""])[0]) if params.get("ep") and params["ep"][0].isdigit() else None
-
-        title, t_ep = _extract_title_episode_from_page_title(ctx.document_title)
-        if t_ep and ep is None:
-            ep = t_ep
-        source = "page"
-        if not title:
-            m = re.search(r"^/watch/(?P<slug>.+?)/?(?:/|$)", ctx.path)
-            if m:
-                slug = re.sub(r"\.[A-Za-z0-9]{6,}$", "", m.group("slug"))  # strip site id
-                title = clean_slug(slug)
-                source = "slug"
-        if not title:
-            return None
-        website = "AniWave" if "aniwave" in ctx.host else "9anime"
-        return Detection(website, ctx.url, raw_title=ctx.document_title,
-                         cleaned_title=title, episode=ep, source=source)
-
-
-class HiAnimeDetector(BaseDetector):
-    """HiAnime / AniWatch / Zoro.to: /watch/<slug> with ?ep=."""
-    name = "HiAnime"
-    hosts = [re.compile(r"(?:^|\.)(?:hianime|aniwatch|zoro)\w*\.")]
-
-    def detect(self, ctx):
-        params = parse_qs(ctx.query)
-        ep = int(params.get("ep", [""])[0]) if params.get("ep") and params["ep"][0].isdigit() else None
-        title, t_ep = _extract_title_episode_from_page_title(ctx.document_title)
-        if t_ep and ep is None:
-            ep = t_ep
-        source = "page"
-        if not title:
-            m = re.search(r"^/watch/(?P<slug>.+?)/?(?:/|$)", ctx.path)
-            if m:
-                title = clean_slug(m.group("slug"))
-                source = "slug"
-        if not title:
-            return None
-        website = "HiAnime" if ("hianime" in ctx.host or "aniwatch" in ctx.host) else "Zoro"
-        return Detection(website, ctx.url, raw_title=ctx.document_title,
-                         cleaned_title=title, episode=ep, source=source)
-
-
 class NetflixDetector(BaseDetector):
     """Netflix: title comes from the page title (DRM hides episode numbers)."""
     name = "Netflix"
     hosts = [re.compile(r"(?:^|\.)netflix\.com$")]
 
+    def is_navigation(self, ctx):
+        # Public title pages include autoplay previews and episode lists.
+        return not re.search(r"/watch/[^/]+", ctx.path)
+
     def detect(self, ctx):
         t = ctx.document_title or ""
-        m = (
-            re.search(r"^Watching\s+(?P<title>.+?)\s*[|]\s*", t, re.I)
-            or re.search(r"^Watch\s+(?P<title>.+?)\s*[|]\s*", t, re.I)
-            or re.search(r"^(?P<title>.+?)\s*[|]\s*Netflix", t, re.I)
-        )
-        title = m.group("title").strip() if m else (re.sub(r"\s*[|].*$", "", t).strip() if t else None)
-        title = strip_trailing_season(title) if title else None
+        title, episode = _extract_title_episode_from_page_title(t)
         if not title:
             return None
-        episode = parse_episode(t) or parse_episode(title)
         return Detection(self.name, ctx.url, raw_title=t, cleaned_title=title,
                          episode=episode, source="page")
 
@@ -388,8 +368,7 @@ class HuluDetector(BaseDetector):
         t = ctx.document_title or ""
         m = re.search(r"^Watch\s+(?P<title>.+?)\s+(?:Streaming|Online)", t, re.I) \
             or re.search(r"^(?P<title>.+?)\s*[|]\s*", t)
-        title = m.group("title").strip() if m else (re.sub(r"\s*[|].*$", "", t).strip() if t else None)
-        title = strip_trailing_season(title) if title else None
+        title, _ = _extract_title_episode_from_page_title(m.group("title") if m else t)
         if not title:
             return None
         episode = parse_episode(t) or parse_episode(title)
@@ -400,7 +379,7 @@ class HuluDetector(BaseDetector):
 class BilibiliDetector(BaseDetector):
     """Bilibili.tv: /play/bilibili/<id> with the title in the page title."""
     name = "Bilibili"
-    hosts = [re.compile(r"(?:^|\.)bilibili\.(?:tv|com)")]
+    hosts = [re.compile(r"(?:^|\.)bilibili\.(?:tv|com)$")]
 
     def detect(self, ctx):
         title, ep = _extract_title_episode_from_page_title(ctx.document_title)
@@ -418,29 +397,27 @@ class MiruroDetector(BaseDetector):
     fuzzy-searching the title.
     """
     name = "Miruro"
-    hosts = [re.compile(r"(?:^|\.)miruro\.\w+")]
+    hosts = [re.compile(r"(?:^|\.)miruro\.[a-z]{2,24}$")]
 
     def detect(self, ctx):
         anilist_id = None
         title = None
         source = "page"
 
-        m = re.search(r"^/watch/(?P<id>\d+)/(?P<slug>[^/?]+)/?(?:/|$)", ctx.path)
-        if not m:
-            m = re.search(r"^/info/(?P<id>\d+)/(?P<slug>[^/?]+)/?(?:/|$)", ctx.path)
+        m = re.search(r"^/(?:watch|info)/(?P<id>[1-9]\d{0,7})(?:/(?P<slug>[^/?]+))?/?$", ctx.path)
         if m:
             anilist_id = int(m.group("id"))
-            title = clean_slug(m.group("slug"))
+            title = clean_slug(m.group("slug") or "")
             source = "url"
         else:
-            m = re.search(r"^/info(?:/|$)", ctx.path)
+            m = re.search(r"^/(?:watch|info)/?$", ctx.path)
             if m:
                 params = parse_qs(ctx.query)
-                if params.get("id") and params["id"][0].isdigit():
+                if params.get("id") and re.fullmatch(r"[1-9]\d{0,7}", params["id"][0]):
                     anilist_id = int(params["id"][0])
 
         params = parse_qs(ctx.query)
-        ep = int(params["ep"][0]) if (params.get("ep") and params["ep"][0].isdigit()) else None
+        ep = int(params["ep"][0]) if (params.get("ep") and re.fullmatch(r"[1-9]\d{0,3}", params["ep"][0])) else None
 
         if not title:
             title, t_ep = _extract_title_episode_from_page_title(ctx.document_title)
@@ -599,14 +576,11 @@ class AniPmDetector(BaseDetector):
 KNOWN_SITES = [
     (re.compile(r"(?:^|\.)primevideo\.com$"), "Prime Video"),
     (re.compile(r"(?:^|\.)disneyplus\.com$"), "Disney+"),
-    (re.compile(r"(?:^|\.)wco(?:stream|fun)?\."), "WcoFun"),
-    (re.compile(r"(?:^|\.)watchcartoononline"), "WatchCartoonOnline"),
-    (re.compile(r"(?:^|\.)kissanime\w*\."), "KissAnime"),
-    (re.compile(r"(?:^|\.)animetwist\w*\."), "AnimeTwist"),
-    (re.compile(r"(?:^|\.)animedao\w*\."), "AnimeDao"),
-    (re.compile(r"(?:^|\.)animekisa\w*\."), "AnimeKisa"),
-    (re.compile(r"(?:^|\.)gogoanime\w*\."), "GoGoAnime"),
-    (re.compile(r"(?:^|\.)kaa\w*\."), "KickAssAnime"),
+    (re.compile(r"(?:^|\.)(?:wco(?:stream|fun)?\.[a-z]{2,24}|wcoflix\.tv)$"), "WCOFun"),
+    (re.compile(r"(?:^|\.)watchcartoononline\.[a-z]{2,24}$"), "WatchCartoonOnline"),
+    (re.compile(r"(?:^|\.)animetwist\.[a-z]{2,24}$"), "AnimeTwist"),
+    (re.compile(r"(?:^|\.)gogoanime\d*\.[a-z]{2,24}$"), "GoGoAnime"),
+    (re.compile(r"(?:^|\.)kaa\.[a-z]{2,24}$"), "KickAssAnime"),
 
 ]
 
@@ -615,9 +589,17 @@ def _generic_detect(ctx, site_name):
     """Generic page-title + URL-slug extraction shared by known/custom sites."""
     title, ep = _extract_title_episode_from_page_title(ctx.document_title)
     source = "page"
-    if not title:
+    if (site_name == "WatchCartoonOnline" and ctx.host in ("www.watchcartoononline.com", "watchcartoononline.com")
+            and type(ctx.episode) is int and 1 <= ctx.episode <= 9999):
+        ep = ctx.episode
+        source = "dom"
+    if not title and not ctx.document_title:
         segments = [s for s in ctx.path.split("/") if s]
-        if segments:
+        if segments and not re.fullmatch(r"[\da-f-]{8,}|\d+|watch|play", segments[-1], re.I):
+            number = re.search(r"-episode-(\d{1,4})(?:-|$)", segments[-1], re.I)
+            if number:
+                ep = int(number[1])
+                segments[-1] = segments[-1][:number.start()]
             title = clean_slug(segments[-1])
             source = "slug"
     if not title:
@@ -704,8 +686,6 @@ class DetectorRegistry:
             NetflixDetector(),
             HuluDetector(),
             GoGoAnimeDetector(),
-            AniWave9AnimeDetector(),
-            HiAnimeDetector(),
             AnimePaheDetector(),
             MiruroDetector(),
             AniPmDetector(),

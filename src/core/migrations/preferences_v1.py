@@ -38,7 +38,7 @@ def transform_preferences(value):
     navigation = result.get("navigation_version", 2)
     if type(navigation) is not int or navigation < 1:
         raise MigrationError("Invalid legacy navigation version")
-    if navigation >= 2 and result.get("current_tab") == 7:
+    if navigation == 2 and result.get("current_tab") == 7:
         result["current_tab"] = 0
     for key in ("sidebar_order", "sidebar_hidden_pages"):
         if key in result:

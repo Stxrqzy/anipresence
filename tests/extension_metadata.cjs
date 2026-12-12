@@ -20,12 +20,16 @@ for (const [host, ordinal, heading, selected, expected, expectedTitle] of [
   ['ani.vg', '5.', '5. A named episode', '4', 5, 'A named episode'],
   ['ani.nz.evil.test', '5.', '5. A named episode', '4', null, ''],
   ['other.example', '5.', '5. A named episode', '5', null, ''],
+  ['www.watchcartoononline.com', null, 'Episode 12', null, 12, ''],
+  ['watchcartoononline.com', null, 'Episode 12.5', null, null, ''],
+  ['watchcartoononline.com.invalid', null, 'Episode 12', null, null, ''],
 ]) {
   let report, interval;
   const document = {
     title: 'Watch NARUTO · ani.pm',
     querySelector(selector) {
       if (selector === 'video') return null;
+      if (selector === '#youarewatching') return heading && {textContent: heading};
       if (selector === '.ytw-title__n') return ordinal && {textContent: ordinal};
       if (selector === 'h1.ytw-title') return heading && {textContent: heading};
       if (selector.includes('[data-episode-number]')) {

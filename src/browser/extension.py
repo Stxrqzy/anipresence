@@ -388,6 +388,7 @@ class ExtensionBridge:
     # ------------------------------------------------------------- diagnostics
     def diagnostics(self):
         """Local bridge health; never exposes the bridge token or page URLs."""
+        from .sites import BRIDGE_VERSION
         now = time.time()
         with self._lock:
             readers = sorted({str(e['payload'].get('readerVersion') or 'unknown')[:32]
@@ -396,7 +397,7 @@ class ExtensionBridge:
                 'running': self.running, 'port': self.bound_port,
                 'connected': bool(self._last_report and now - self._last_report <= 90),
                 'last_report': self._last_report, 'version': self._extension_version,
-                'expected': '2.0.0', 'readers': readers,
+                'expected': BRIDGE_VERSION, 'readers': readers,
                 'rejected': self._notified_reject > self._last_report,
             }
 

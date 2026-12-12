@@ -2,6 +2,8 @@
 import threading
 import time
 
+from ..browser.sites import BRIDGE_VERSION
+
 
 class ExtensionUpdateService:
     INTERVAL = 6*3600
@@ -30,7 +32,7 @@ class ExtensionUpdateService:
         self.cancel()
 
     def tick(self, account, scope, *, playback_active, blocked=False,
-             app_version=None, bridge_version="2.0.0"):
+             app_version=None, bridge_version=BRIDGE_VERSION):
         """Called by the existing controller tick. Does not read the network/DB."""
         with self.lock:
             if self.closed or not self.configured:
@@ -61,11 +63,15 @@ class ExtensionUpdateService:
                         if remaining > 0:
                             delay = min(remaining, self.INTERVAL)
                         else:
+                            checked = False
                             for identity, source in manager.remote.sources.items():
                                 checkpoint(cancel)
                                 if source["channel"] == preferences["channel"]:
                                     manager.refresh_registry(identity, cancel)
+                                    checked = True
                             checkpoint(cancel)
+                            if not checked:
+                                raise ValueError("No registry for this channel")
                             result = manager.update_all(cancel, defer=lambda: preferences["defer_playback"] and self.playback_active)
                             checkpoint(cancel)
                             # Keep operational status, never page/episode/account credentials.

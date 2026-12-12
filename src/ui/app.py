@@ -1155,9 +1155,6 @@ class MainWindow(QMainWindow):
                 button.setText(name)
                 button.setFixedHeight(32 if self.height()<650 else 38 if self.height()<800 else 46)
                 button.update()
-            self._extensions_button.compact = narrow
-            self._extensions_button.setFixedHeight(32 if self.height()<650 else 38 if self.height()<800 else 46)
-            self._extensions_button.update()
             self._sidebar_account.compact = narrow
             self._sidebar_account.setFixedHeight(52 if self.height()<800 else 64)
             self._sidebar_layout.setSpacing(6 if self.height()<800 else 8)
@@ -1275,11 +1272,25 @@ class MainWindow(QMainWindow):
         from .incognito import IncognitoDialog
         dialog = IncognitoDialog(self); dialog.exec(); dialog.deleteLater()
 
-    def _open_marketplace(self):
-        from .marketplace import MarketplaceDialog
-        dialog = MarketplaceDialog(self); dialog.exec(); dialog.deleteLater()
+    def _open_extensions(self):
+        self._navigate(self._extensions_tab_index)
+
+    def _extensions_account(self, *_):
+        page = self._extensions
+        if page and not page.current_account():
+            page.shutdown()
+            self._extensions_host.layout().removeWidget(page)
+            page.hide()
+            page.deleteLater()
+            self._extensions = None
+        if self._extensions is None and self.tabbar.currentIndex() == self._extensions_tab_index:
+            from .marketplace import ExtensionsPage
+            self._extensions = ExtensionsPage(self)
+            self._extensions_host.layout().addWidget(self._extensions)
 
     def _refresh_incognito(self, *_):
+        if getattr(self, "_extensions", None):
+            self._extensions.privacy_changed()
         if hasattr(self, "incognito_button"):
             active = self.controller.privacy.active()
             self.incognito_button.setText("Incognito · On" if active else "Incognito")
@@ -1576,6 +1587,10 @@ class MainWindow(QMainWindow):
         self.log_view.setMaximumBlockCount(2000)
         log_layout.addWidget(self.log_view, 1)
         self.stack.addWidget(log_page)
+        self._extensions_host = QWidget()
+        QVBoxLayout(self._extensions_host)
+        self._extensions = None
+        self.stack.addWidget(self._extensions_host)
         from .details import DetailsPage
         self._details = DetailsPage()
         self.stack.addWidget(self._details)
@@ -1603,6 +1618,8 @@ class MainWindow(QMainWindow):
         self.tabbar.addTab("Log")
         self._log_tab_index = self.tabbar.count() - 1
         self._settings_tab_index = self.tabbar.count() - 2
+        self._extensions_tab_index = self.tabbar.addTab("Extensions")
+        self.bridge.recent.connect(self._extensions_account)
         self.tabbar.currentChanged.connect(self._on_tab_changed)
         self.tabbar.tabBarClicked.connect(lambda index: self._on_tab_changed(index) if self.stack.currentWidget() is self._details else None)
         self._build_navigation_shell(outer)
@@ -1960,11 +1977,11 @@ class MainWindow(QMainWindow):
         nav.setContentsMargins(10, 12, 10, 12)
         nav.setSpacing(8)
         self._nav_buttons = []
-        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log"]
+        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log", "Extensions"]
         self._page_descriptions = [
             "Your anime, in the moment.", "Discover your next favourite.", "Pick up where you left off.",
             "Your AniList collection, all in one place.", "A little perspective on your watch time.",
-            "Make AniPresence feel like you.", "Connection and detection updates.", "Your next chapter, all in one place."]
+            "Make AniPresence feel like you.", "Connection and detection updates.", "Official adapters and community extensions."]
         for index, name in enumerate(self._page_names):
             if index == self._settings_tab_index:
                 nav.addStretch(1)
@@ -1978,10 +1995,7 @@ class MainWindow(QMainWindow):
             nav.addWidget(button)
             self._nav_buttons.append(button)
         self._sidebar_account = SidebarButton("Default profile\nAniList · Accounts", self, profile=True)
-        self._extensions_button = SidebarButton("Extensions", self)
-        self._extensions_button.setToolTip("Extensions Marketplace")
-        self._extensions_button.setAccessibleName("Extensions Marketplace")
-        self._extensions_button.clicked.connect(self._open_marketplace)
+        self._extensions_button = self._nav_buttons[self._extensions_tab_index]
         nav.insertWidget(nav.indexOf(self._nav_buttons[self._settings_tab_index]), self._extensions_button)
         self._sidebar_account.setIconSize(QSize(34, 34))
         self._sidebar_account.clicked.connect(self._show_account_menu)
@@ -2007,7 +2021,7 @@ class MainWindow(QMainWindow):
         self._cinema_nav.setObjectName("surfaceContent")
         bar = QHBoxLayout(self._cinema_nav); bar.setContentsMargins(8, 0, 8, 8); bar.setSpacing(4)
         self._cinema_nav_buttons = []
-        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity")):
+        for i, name in enumerate(self._page_names):
             button = QPushButton(name); button.setObjectName("cinemaNav"); button.setCheckable(True)
             button.setToolTip(self._page_names[i])
             button.clicked.connect(lambda checked=False,index=i:self._navigate(index))
@@ -2024,12 +2038,11 @@ class MainWindow(QMainWindow):
 
     def _sync_navigation(self, index):
         from .modern import navigation_icon
-        self._extensions_button.setIcon(navigation_icon(9, "#706581" if self._applied_theme == "light" else "#b9b0cf"))
         for i, button in enumerate(self._nav_buttons):
             button.setChecked(i == index)
             color = ("#504263" if self._applied_theme == "light" else "#ffffff") if i == index else (
                 "#706581" if self._applied_theme == "light" else "#b9b0cf")
-            button.setIcon(navigation_icon(i, color))
+            button.setIcon(navigation_icon(9 if i == self._extensions_tab_index else i, color))
         self._page_title.setText(self._page_names[index])
         self._page_description.setText(self._page_descriptions[index])
         if self.cfg.data.ui_layout=="cinema" and hasattr(self,"_details") and self.stack.currentWidget() is self._details:
@@ -2040,9 +2053,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_cinema_nav_buttons"):
             for i, button in enumerate(self._cinema_nav_buttons):
                 button.setChecked(i == index)
-                button.setIcon(navigation_icon(i, "#aaaaaa"))
+                button.setIcon(navigation_icon(9 if i == self._extensions_tab_index else i, "#aaaaaa"))
                 button.setText("" if self.width()<900 else
-                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity")[i])
+                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity","Extensions")[i])
 
     def _navigate(self, index):
         if self.tabbar.currentIndex() == index:
@@ -2142,7 +2155,8 @@ class MainWindow(QMainWindow):
         self._details = self._details_v3 if cinema else self._details_v2
         self._sync_sidebar()
         self._cinema_nav.hide()
-        self._page_heading.setVisible(modern and (cinema or not was_details))
+        self._page_heading.setVisible(modern and (cinema or not was_details)
+                                      and self.tabbar.currentIndex() != self._extensions_tab_index)
         self._tabs_host.setVisible(not modern)
         self._classic_actions.setVisible(not modern)
         self._modern_actions.setVisible(modern)
@@ -3302,6 +3316,7 @@ class MainWindow(QMainWindow):
             self._settings_sections.append(section); layout.addWidget(section)
             if content is misc: self._account_section = section
             if content is updates: self._updates_section = section
+            if content is custom: self._custom_sites_section = section
         self.settings_search.textChanged.connect(self._filter_settings)
         layout.addStretch(1)
 
@@ -4201,7 +4216,11 @@ class MainWindow(QMainWindow):
                                                           for day, seconds in data))
 
     def _on_tab_changed(self, index):
-        self._page_heading.setVisible(self.cfg.data.ui_layout != "classic")
+        extensions = index == self._extensions_tab_index
+        self._page_heading.setVisible(self.cfg.data.ui_layout != "classic" and not extensions)
+        if extensions:
+            self._extensions_account()
+            self._extensions.refresh()
         self._tab_anim_stop()
         snapshot = self.isVisible() and self.cfg.data.smooth_animations and self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
@@ -4457,6 +4476,8 @@ class MainWindow(QMainWindow):
         self._brand.configure(self.cfg.data.accent, self._applied_theme)
         self._continue_frame.configure(self.cfg.data.accent)
         self._library_modern.configure(self._applied_theme == "light")
+        if self._extensions:
+            self._extensions.apply_theme()
         self._sync_navigation(self.tabbar.currentIndex())
         self._scrolling.install()
         if getattr(self, "_chart_view", None) is not None and hasattr(self, "_chart_days"):
@@ -4596,6 +4617,9 @@ class MainWindow(QMainWindow):
 
     def _do_rebuild(self):
         current_tab = self.tabbar.currentIndex()
+        extensions = self._extensions
+        if extensions:
+            extensions.setParent(None)
         detail_entry = dict(self._details.entry) if self.stack.currentWidget() is self._details else None
         detail_history = list(self._details.history)
         self._details.generation += 1
@@ -4618,6 +4642,10 @@ class MainWindow(QMainWindow):
             except (TypeError, RuntimeError):
                 pass
         self._build_ui()
+        if extensions:
+            self._extensions = extensions
+            self._extensions_host.layout().addWidget(extensions)
+            extensions.show()
         self._connect_signals()
         self._scrolling.install()
         self._populate_anilist_accounts()
@@ -5482,6 +5510,9 @@ class MainWindow(QMainWindow):
 
     def _on_update_status(self, result):
         self._update_state = result
+        if self._extensions and self._extensions.checking_desktop:
+            self._extensions.message(result.get("message", ""))
+            self._extensions.checking_desktop = result.get("stage") == "checking"
         if result.get('stage') not in ('checking', 'downloading'):
             self._update_busy = False
         self._render_update_status()
@@ -6228,6 +6259,8 @@ class MainWindow(QMainWindow):
             return
         self._save_window_state()
         self._unregister_hotkey()
+        if self._extensions:
+            self._extensions.shutdown()
         self._stop_tunnel()
         if self._login_flow:
             self._login_flow.cancel()

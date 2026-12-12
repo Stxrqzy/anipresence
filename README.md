@@ -9,17 +9,21 @@ AniPresence Bridge or Chromium's DevTools Protocol.
 
 ## Features
 
-### Version 4.0.0 · The Community Update
+### Version 4.0.1 · Extensions
 
-- **Extensions** brings the existing anime detectors into one Marketplace.
-  Manage them by account, review permissions and build a site Extension in
-  Developer Studio with the [AniPresence Plugin SDK](docs/sdk/1.0.0/README.md).
+- **Extensions** opens a full page from the sidebar, Classic tabs or `Ctrl+K` → `> extensions`.
+  Discover adapters, manage Installed versions by account, review Updates and
+  build local projects in Developer Studio with the [Plugin SDK](docs/sdk/1.0.0/README.md).
+  Use **Test Detection** on an open Bridge video to check extraction without
+  starting a tracking session. Enabled means selected, not verified working.
+- **17 bundled Extensions** include 16 native adapters (one for custom sites)
+  and RetroCrush. See [supported sites and verification limits](docs/SUPPORTED_SITES.md).
 - **Smart Episode Timeline** shows measured viewing, gaps, bookmarks and
   available skip intervals. Start a separate rewatch, rate an episode or TMDB
   arc, or share a position through a compatible paired Companion.
 - **Anime Universe** connects titles in your library. Explore Taste DNA,
   AniList Radar, optional achievements and saved AnimeThemes tracks.
-- **Bridge 2.0** adds popup and side-panel controls. Reload the browser
+- **Bridge 2.0.1** adds selected-episode detection on WatchCartoonOnline. Reload the browser
   extension and refresh existing tabs after upgrading.
 
 **Before upgrading:** close AniPresence and copy `%APPDATA%\AniPresence`.
@@ -399,12 +403,9 @@ with episode progress and scores, and reorganized Settings cards.
 - **Classic** remains available through Settings → Appearance.
 
 - **Real player-state detection** — reads the live `<video>` element with CDP.
-  Works even for cross-origin iframe players (GoGoAnime, AnimePahe, AniWave…)
-  by attaching to each iframe's own DevTools target.
-- **Supported sites** — Crunchyroll, Netflix, Hulu, HIDIVE, AniWave/9anime,
-  GoGoAnime mirrors, AnimePahe, HiAnime/AniWatch/Zoro, Miruro, ani.pm, Bilibili,
-  plus a generic extractor for Prime Video, Disney+, WcoFun, KissAnime and
-  friends.
+  Can also read video state from an iframe's own DevTools target.
+- **Supported sites** — see the [adapter and domain matrix](docs/SUPPORTED_SITES.md)
+  for metadata sources, legacy status, regional and playback limitations.
 - **ani.pm episodes** — reads the active episode from the player heading or
   selected playlist entry, including opaque `?ep=` links and episode switches
   without a page reload. Named episodes show their title beside the episode number
@@ -907,14 +908,14 @@ development repositories, host a public HTTPS JSON feed instead:
 
 ```json
 {
-  "version": "4.0.0",
-  "url": "https://your-host.example/AniPresence-Setup-4.0.0.exe",
+  "version": "4.0.1",
+  "url": "https://your-host.example/AniPresence-Setup-4.0.1.exe",
   "sha256": "<64-character SHA-256 hash>"
 }
 ```
 
 `scripts/build.ps1` creates `installer/update.json` with the installer hash and
-the expected GitHub release-asset URL. Publish the installer on release `v4.0.0`
+the expected GitHub release-asset URL. Publish the installer on release `v4.0.1`
 (or the version being built), or upload both files to your own host and adjust
 the feed URL. This app does not embed GitHub credentials for private releases.
 
@@ -961,7 +962,7 @@ keep it in sync:
 
 ```powershell
 # e.g. ISCC.exe with Inno Setup installed elsewhere
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=4.0.0 AniPresence.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=4.0.1 AniPresence.iss
 ```
 
 ---

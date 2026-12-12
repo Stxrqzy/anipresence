@@ -40,7 +40,7 @@ def apply_navigation(owner):
     cfg = owner.cfg.data
     defaults = [i for group in NAVIGATION_GROUPS.values() for i in group]
     order = navigation_order(cfg)
-    bottom = (owner._settings_tab_index, owner._log_tab_index)
+    bottom = (owner._extensions_tab_index, owner._settings_tab_index, owner._log_tab_index)
     hidden = {i for i in cfg.sidebar_hidden_pages if type(i) is int and i in defaults}
     signature = tuple(order), tuple(sorted(hidden))
     if signature == getattr(owner, "_sidebar_custom_signature", None):
@@ -68,7 +68,6 @@ def apply_navigation(owner):
         button = owner._nav_buttons[i]
         layout.addWidget(button); button.setVisible(i not in hidden)
     layout.addStretch(1)
-    layout.addWidget(owner._extensions_button)
     for i in bottom:
         layout.addWidget(owner._nav_buttons[i])
         owner._nav_buttons[i].show()
@@ -90,7 +89,7 @@ class ExperienceSettings(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         privacy = QPushButton("Incognito privacy controls…"); privacy.clicked.connect(owner._open_incognito)
         body.addWidget(privacy)
-        marketplace = QPushButton("Extensions Marketplace…"); marketplace.clicked.connect(owner._open_marketplace)
+        marketplace = QPushButton("Extensions"); marketplace.clicked.connect(owner._open_extensions)
         body.addWidget(marketplace)
         hub = QPushButton("Anime Universe · Taste DNA, Radar & collections")
         hub.clicked.connect(lambda: owner._open_anime_hub())

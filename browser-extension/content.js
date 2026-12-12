@@ -9,7 +9,7 @@
   const REPORT_INTERVAL = 3000;
   const MAX_URL = 2000;
   // Captured in this script, so old tabs are detectable after an extension update.
-  const READER_VERSION = "2.0.0";
+  const READER_VERSION = "2.0.1";
   let extensionPlans = [];
   let extensionPlansAt = 0;
 
@@ -38,7 +38,12 @@
   }
 
   // Keep this reader in sync with PAGE_INFO_JS in src/core/controller.py.
-  function readAniPmEpisode() {
+  function readEpisode() {
+    if (globalThis.AniPresenceSites.watchcartoononline.includes(location.hostname)) {
+      const selection = document.querySelector('#youarewatching');
+      const match = selection && selection.textContent.trim().match(/^Episode\s+([1-9]\d{0,3})$/i);
+      return match ? Number(match[1]) : null;
+    }
     if (!globalThis.AniPresenceSites.anipm.includes(location.hostname)) return null;
     const ordinal = document.querySelector('.ytw-title__n');
     const heading = document.querySelector('h1.ytw-title');
@@ -89,7 +94,7 @@
       isTop: window === window.top,
       url: location.href.slice(0, MAX_URL),
       title: document.title || "",
-      episode: readAniPmEpisode(),
+      episode: readEpisode(),
       episodeTitle: readAniPmEpisodeTitle(),
       visibility: document.visibilityState || "hidden",
       focused: document.hasFocus ? document.hasFocus() : false,

@@ -1,4 +1,4 @@
-# AniPresence 4.0.0 — The Community Update
+# AniPresence 4.0.1 — The Community Update
 
 ## Upgrade from 3.x
 
@@ -98,13 +98,23 @@ provider; only metadata is saved.
 
 ## Extensions
 
-Open **Extensions** in the sidebar or Settings. **Discover** lists available
+Open **Extensions** in the sidebar, Classic tabs or Settings → Experience.
+Each tab retains its search, filter, sort and scroll position during navigation.
+Use Ctrl+F to search, Enter for details, Escape to return, F5 to refresh
+and Shift+F10, a right-click or a long press for row actions.
+**Discover** lists available
 Extensions. Search by name, domain or author, filter, sort and choose **View
 details** to inspect version, domains, capability, compatibility and digest.
 **Installed** manages the current account. A lower priority override runs
 earlier. Prefer a specific Extension for an exact host to resolve an overlap;
 details show the latest competing matches. Restore defaults or clear the host
 preference to undo the override.
+
+**Diagnostics** reports the latest attempt, successful extraction and adapter
+error in this session. Enabled is a preference. A match says only that the
+adapter extracted metadata. **Test Detection** uses open Bridge video reports
+outside private modes; it neither controls the player nor posts to Discord or
+AniList. It does not inspect CDP-only metadata. See the [site audit](../SUPPORTED_SITES.md).
 
 The bundled catalogue works offline. Official native adapters use the existing
 desktop detectors and require a desktop update for implementation changes.
@@ -113,8 +123,8 @@ installation upgrades with its existing domain scope. Review the additional
 domain before explicitly updating from 1.0.
 
 **Updates** supports stable and preview channels, manual checks, update-all and
-optional automatic checks every six hours. Save the channel and playback
-deferral preferences. Cancel an ongoing check here or a queued activation from
+optional automatic checks every six hours. Channel, automatic updates and playback
+deferral save automatically. Cancel an ongoing check here or a queued activation from
 details. Review new domains or capabilities for the exact package digest.
 Rollback requires a compatible, trusted previous version. A revoked version
 cannot run. The local build ships without a production registry key: no remote
@@ -123,7 +133,8 @@ list is expected until a maintainer [provisions a registry](../community/SETUP.m
 ## Create an Extension
 
 1. Choose **Create Extension**. Supply an ID, exact domain, template and parent
-   directory. The wizard generates a local project.
+   directory. The wizard generates a local project. **Developer → Import** also
+   accepts an existing folder or `.apext` and registers a disabled snapshot.
 2. Use **Developer → Open Developer Studio** to open a folder or inspect an
    `.apext` package. Edit JSON in a folder, save and run **Validate / Test**.
    Inspect the collection plan and declared permissions.

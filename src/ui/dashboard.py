@@ -179,7 +179,7 @@ class DashboardEditor(ReferenceDialog):
 class NavigationEditor(DashboardEditor):
     def __init__(self, owner):
         sections = {i: name for i, name in enumerate(owner._page_names)
-                    if i not in (owner._settings_tab_index, owner._log_tab_index)}
+                    if i not in (owner._settings_tab_index, owner._log_tab_index, owner._extensions_tab_index)}
         from .experience import navigation_order
         order = navigation_order(owner.cfg.data)
         super().__init__(owner, sections, order, owner.cfg.data.sidebar_hidden_pages)

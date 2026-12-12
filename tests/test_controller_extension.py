@@ -90,6 +90,70 @@ def test_controller_tick_extension_direct(tmp_path, app, monkeypatch):
     assert detection.video.has_video
 
 
+def test_extension_matrix_player_and_anilist_matching(tmp_path, app, monkeypatch):
+    """Replay public title patterns and synthetic video; no commercial stream required."""
+    from src.anime.anilist import Media
+    from src.browser.official import packages
+    ctrl = make_controller(tmp_path)
+    ctrl.registry.set_custom_sites([{"name": "Mine", "host": "mine.example"}])
+    searches = []
+    def lookup(term, **kwargs):
+        searches.append(term)
+        return [Media(16498, title_english="Attack on Titan")]
+    monkeypatch.setattr(ctrl.anilist, "search_media", lookup)
+    monkeypatch.setattr(ctrl.anilist, "get_media", lambda media_id: Media(media_id, title_english="Attack on Titan"))
+    delivered = []
+    monkeypatch.setattr(ctrl, "_update_session", lambda *args: delivered.append(args))
+    cases = {
+        "crunchyroll": ("www.crunchyroll.com/en/watch/A", "Watch Attack on Titan Episode 1 on Crunchyroll"),
+        "hidive": ("hidive.com/stream/attack-on-titan/season-1/1", ""),
+        "netflix": ("netflix.com/watch/12", "Watching Attack on Titan S1E1 | Netflix"),
+        "hulu": ("hulu.com/watch/12", "Watch Attack on Titan Episode 1 Streaming Online"),
+        "gogoanime": ("gogoanime.example/watch/attack-on-titan-episode-1", ""),
+        "animepahe": ("animepahe.pw/play/opaque/opaque", "Attack on Titan - Episode 1 - AnimePahe"),
+        "miruro": ("miruro.cx/watch?id=16498&ep=1", "Attack on Titan - Miruro"),
+        "anipm": ("ani.pm/ani/attack-on-titan-16498-share?ep=token", "Watch Attack on Titan Episode 1"),
+        "bilibili": ("www.bilibili.tv/en/play/1", "Attack on Titan EP1 - BiliBili"),
+        "prime-video": ("primevideo.com/detail/show", "Prime Video: Attack on Titan S1E1"),
+        "disney-plus": ("disneyplus.com/play/item", "Attack on Titan S1:E1 | Disney+"),
+        "wcofun": ("wcoflix.tv/attack-on-titan-episode-1-english-subbed", ""),
+        "watchcartoononline": ("www.watchcartoononline.com/detail/4178", "Watch Cartoon Online - Attack on Titan"),
+        "animetwist": ("animetwist.example/watch/item", "Attack on Titan Episode 1"),
+        "kickassanime": ("kaa.lt/watch/item", "Attack on Titan Ep. 1 - KickAssAnime"),
+        "custom-sites": ("mine.example/watch/item", "Attack on Titan Episode 1"),
+        "retrocrush-episodes": ("www.retrocrush.tv/watch/item", "Attack on Titan Episode 1 | RetroCrush"),
+    }
+    assert {key.removeprefix("official-") for key in packages()} == set(cases)-{"retrocrush-episodes"}
+    for name, (path, title) in cases.items():
+        payload = dict(_payload(), url="https://"+path, title=title, episode=1 if name == "watchcartoononline" else None)
+        ctrl._tick_extension([("tab", payload)])
+        assert delivered, name
+        detection, media, score, *_ = delivered.pop()
+        assert detection.extension_id.removeprefix("official-") == name
+        assert detection.cleaned_title.casefold() == "attack on titan" and detection.episode == 1, name
+        assert media.id == 16498 and score >= ctrl.cfg.data.min_match_score
+        assert (detection.video.current_time, detection.video.duration) == (45, 1200)
+    ctrl._tick_extension([("tab", dict(_payload(), url="https://netflix.com/watch/1", title="Attack on Titan S2E4 | Netflix"))])
+    assert searches[-1].casefold() == "attack on titan season 2"
+    assert delivered[-1][0].season == 2
+
+
+def test_manual_test_uses_only_current_bridge_video_without_publishing(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    monkeypatch.setattr(ctrl.extension, "live_tabs", lambda: [("1", _payload())])
+    generation, epoch = ctrl._account_generation, ctrl.privacy.epoch
+    assert "episode" in ctrl.test_extension("official-gogoanime", generation, epoch)
+    assert "No matching" in ctrl.test_extension("official-netflix", generation, epoch)
+    assert ctrl._current is None and not ctrl.integrations.health and not ctrl.integrations.attempts
+    with pytest.raises(ValueError):
+        ctrl.test_extension("official-gogoanime", generation-1, epoch)
+    with pytest.raises(ValueError):
+        ctrl.test_extension("official-gogoanime", generation, epoch-1)
+    ctrl.cfg.set(detection_enabled=False)
+    with pytest.raises(ValueError):
+        ctrl.test_extension("official-gogoanime", generation, epoch)
+
+
 def test_overlay_controller_validates_skips_bookmarks_and_account_boundary(tmp_path, app, monkeypatch):
     from src.anime.anilist import Media
     from src.core.journal import Journal

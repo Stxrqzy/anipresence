@@ -49,7 +49,8 @@ def verify_files(folder):
         "src.core.media", "src.core.overlay", "src.core.private_store", "src.core.backup_schema",
         "src.core.migrations.backup_v1", "src.core.migrations.backup_v2", "src.core.migrations.backup_file",
         "src.core.migrations.startup", "src.core.migrations.reading_v1", "src.core.migrations.preferences_v1",
-        "src.ui.controller_navigation",
+        "src.ui.controller_navigation", "src.core.migrations.native_v400",
+        "src.ui.extension_catalogue", "src.ui.extension_details",
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
         "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
@@ -75,19 +76,41 @@ def verify_files(folder):
                    "src.core.presence", "src.core.spoilers", "src.core.controller", "src.config",
                    "src.ui.presence_designer", "src.ui.app", "src.core.timeline", "src.core.integrations",
                    "src.core.extension_registry", "src.ui.marketplace", "src.ui.extension_studio",
-                   "src.core.migrations.reading_v1", "anipresence_sdk.runtime"):
+                   "src.core.migrations.reading_v1", "anipresence_sdk.runtime", "src.ui.extension_catalogue",
+                   "src.ui.extension_details", "src.core.migrations.native_v400", "src.browser.detectors",
+                   "src.browser.official", "src.browser.extension", "src.browser.sites"):
         frozen = archive.extract(module)
         source = (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
         assert frozen == compile(source, frozen.co_filename, "exec"), f"Frozen details code mismatch: {module}"
     assert not (folder / "_internal/assets/arcs.json").exists(), "Legacy bundled arc source in package"
     assert not (folder / "_internal/assets/integrations/webtoon-1.0.0.json").exists()
     assert list((folder / "_internal/jsonschema_specifications/schemas").rglob("metaschema.json")), "Missing JSON Schema data"
-    for relative in ("assets/integrations/LICENSE.txt",
+    from src.browser.official import packages
+    icons = folder / "_internal/assets/integrations/icons"
+    assert {p.stem for p in icons.glob("*.svg")} == set(packages()) | {"retrocrush-episodes"}
+    assert list((folder / "_internal").rglob("qsvg.dll")), "Missing SVG support"
+    for relative in ("assets/integrations/LICENSE.txt", "docs/sdk/1.0.0/README.md",
+                     *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations/icons").glob("*.svg")],
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "anipresence_sdk/schemas").glob("*.json")],
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations").glob("*.json")]):
         assert (folder / "_internal" / relative).read_bytes() == (ROOT / relative).read_bytes(), f"Data mismatch: {relative}"
-    return {"version": __version__, "frozen_modules": len(expected),
+    return {"version": __version__, "frozen_modules": len(expected), "extension_icons": len(list(icons.glob("*.svg"))),
             "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
+
+
+def compare_installer(folder, bundle):
+    """Verify every distributed application file against the build before launching it."""
+    import filecmp
+
+    expected = {p.relative_to(bundle): p for p in bundle.rglob("*") if p.is_file()}
+    expected[Path("anipresence-orbit.ico")] = ROOT / "assets/logo.ico"
+    expected.update({Path("extension") / p.name: p for p in (ROOT / "browser-extension").iterdir()
+                     if p.is_file() and p.name != "settings.json"})
+    extracted = {p.relative_to(folder) for p in folder.rglob("*") if p.is_file()}
+    assert extracted == set(expected), f"Unexpected installer file set: {extracted ^ set(expected)}"
+    for name, source in expected.items():
+        assert filecmp.cmp(source, folder / name, shallow=False), f"Installer payload mismatch: {name}"
+    return len(expected)
 
 
 def launch(folder, output, layout, tab, *, upgrade=False):
@@ -109,12 +132,13 @@ def launch(folder, output, layout, tab, *, upgrade=False):
         "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
         "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
         "hotkey_toggle": "", "hotkey_pause": "", "hotkey_clear": "", "hotkey_next": "", "hotkey_bookmark": "", "hotkey_incognito": "",
-        "ui_layout": layout, "current_tab": tab, "navigation_version": 2,
+        "ui_layout": layout, "current_tab": tab, "navigation_version": 2 if upgrade else 3,
         **({"reading_measurement_enabled": True, "dashboard_order": ["hero", "reading", "watching"]} if upgrade else {}),
     }), encoding="utf-8")
     startup = run_application(folder, profile, __version__)
     settings = json.loads(config.read_text(encoding="utf-8"))
     assert settings["ui_layout"] == layout and "reading_measurement_enabled" not in settings
+    assert settings["navigation_version"] == 3 and settings["current_tab"] == (0 if upgrade and tab == 7 else tab)
     with closing(sqlite3.connect(data / "private.sqlite3")) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='reading_sessions'").fetchone()
@@ -227,21 +251,73 @@ def check_previous_profile(previous, folder, output):
             "visible_startup_seconds": [old, upgrade, restart]}
 
 
+def check_extensions_profile(previous, folder, output):
+    """Exercise a real 4.0.0 inventory and restart with disposable custom settings."""
+    from src.browser.official import packages
+    from src.core.migrations.native_v400 import historical
+    profile = output / "from-4.0.0"
+    data = profile / "AniPresence"
+    data.mkdir(parents=True)
+    config = data / "config.json"
+    custom = [{"name": "My site", "host": "anime.example"}]
+    config.write_text(json.dumps({
+        "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
+        "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
+        "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
+        "ui_layout": "cinema", "navigation_version": 2, "current_tab": 0, "custom_sites": custom,
+    }), encoding="utf-8")
+    old = run_application(previous, profile, "4.0.0")
+    database = data / "private.sqlite3"
+
+    def inventory(db):
+        return {identity: (revision, json.loads(body)) for identity, revision, body in db.execute(
+            "SELECT identity, revision, body FROM documents WHERE collection='integrations'")}
+
+    with closing(sqlite3.connect(database)) as db:
+        before = inventory(db)
+        assert len(before) == 22 and sum(historical(body["package"]) for _, body in before.values()) == 21
+        disabled = dict(before["official-hulu"][1], enabled=False, settings={"preserved": True})
+        db.execute("UPDATE documents SET body=? WHERE identity='official-hulu'", (json.dumps(disabled),))
+        db.commit()
+    upgrade = run_application(folder, profile, __version__)
+    with closing(sqlite3.connect(database)) as db:
+        after = inventory(db)
+        assert set(after) == set(packages()) | {"retrocrush-episodes"}
+        for identity, package in packages().items():
+            source = disabled if identity == "official-hulu" else before[identity][1]
+            assert after[identity][1] == dict(source, package=package)
+        assert after["retrocrush-episodes"] == before["retrocrush-episodes"]
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    assert settings["custom_sites"] == custom
+    config.write_text(json.dumps(dict(settings, current_tab=7)), encoding="utf-8")
+    restart = run_application(folder, profile, __version__)
+    with closing(sqlite3.connect(database)) as db:
+        assert inventory(db) == after
+    return {"previous": "4.0.0", "extensions": [len(before), len(after)], "settings_preserved": True,
+            "visible_startup_seconds": [old, upgrade, restart]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--previous-directory", type=Path, help="Extracted 3.6.2 application for a profile upgrade test")
+    parser.add_argument("--v400-directory", type=Path, help="Extracted 4.0.0 application for native descriptor migration")
+    parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
     assert not output.exists() or not any(output.iterdir()), "Use an empty verification output folder"
     output.mkdir(parents=True, exist_ok=True)
     report = verify_files(folder)
+    if args.compare_bundle:
+        report["matched_files"] = compare_installer(folder, args.compare_bundle.resolve())
     if sys.platform == "win32":
         report["launches"] = [launch(folder, output, layout, tab, upgrade=upgrade) for upgrade in (False, True)
                               for layout, tab in (("cinema", 7), ("modern", 3), ("classic", 7))]
         if args.previous_directory:
             report["previous_profile"] = check_previous_profile(args.previous_directory.resolve(), folder, output)
+        if args.v400_directory:
+            report["extensions_upgrade"] = check_extensions_profile(args.v400_directory.resolve(), folder, output)
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

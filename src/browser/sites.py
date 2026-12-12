@@ -12,6 +12,7 @@ def extension_directory():
 
 
 REGISTRY = json.loads((extension_directory() / "sites.json").read_text(encoding="utf-8"))
+BRIDGE_VERSION = json.loads((extension_directory() / "manifest.json").read_text(encoding="utf-8"))["version"]
 ANIPM_HOSTS = tuple(REGISTRY["anipm"]["hosts"])
 ANIPM_ALLOWED = frozenset((*ANIPM_HOSTS, *REGISTRY["anipm"]["legacyHosts"]))
 ANIPM_LABEL = REGISTRY["anipm"]["label"]

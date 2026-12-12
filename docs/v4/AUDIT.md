@@ -1,5 +1,8 @@
 # 4.0.0 Community Update — pre-change audit
 
+Historical inventory only. For the current site list and 4.0.1 verification
+results, see [Supported sites](../SUPPORTED_SITES.md).
+
 Baseline: `b6eee4aed7aa2f5b7bf9ed2c7ee302aad89af29f` (`v3.6.2`).
 This document records source inspection, not live website certification.
 

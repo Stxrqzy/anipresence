@@ -92,7 +92,6 @@ def test_organization_queue_collection_and_editor_modes(make_window, tmp_path):
 
 def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     from src.ui.incognito import IncognitoDialog
-    from src.ui.marketplace import MarketplaceDialog
     from src.ui.mini_companion import MiniCompanion
     from src.core.integrations import IntegrationManager
     app, window = make_window(anilist_username="Alice", anilist_accounts=["Alice", "Bob"], smooth_animations=False)
@@ -104,19 +103,22 @@ def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     privacy = IncognitoDialog(window)
     privacy.enabled.setChecked(True); privacy.save(); app.processEvents()
     assert window.controller.privacy.active() and "On" in window.incognito_button.text()
-    market = MarketplaceDialog(window); wait(market.task)
+    window._open_extensions()
+    market = window._extensions
+    wait(market.task)
     assert [market.tabs.tabText(i) for i in range(4)] == ["Discover", "Installed", "Updates", "Developer"]
-    assert market.list.rowCount() == 22  # 21 native official packages and RetroCrush.
-    market.search.setText("Crunchyroll"); assert market.list.rowCount() == 1
+    assert market.list.model().rowCount() == 17
+    market.search.setText("Crunchyroll"); assert market.list.model().rowCount() == 1
     market.run("install"); wait(market.task)
-    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 22
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 17
     market.run("disable"); wait(market.task)
-    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 21
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 16
     window.controller.switch_anilist_account("Bob"); app.processEvents()
     assert not window.controller.privacy.active()
-    assert market.result() == market.DialogCode.Rejected
-    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()) == 22
-    market.deleteLater(); privacy.deleteLater()
+    assert market.closed and window._extensions.account == "Bob" and not window._extensions.search.text()
+    wait(window._extensions.task)
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()) == 17
+    privacy.deleteLater()
 
 
 def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path, monkeypatch):
@@ -646,7 +648,7 @@ def test_reading_navigation_and_controller_removed_preserving_legacy_records(mak
         page = window.stack.currentWidget()
         window._open_anime(entry)
         assert window.stack.currentWidget() is page
-        assert window.tabbar.count() == 7
+        assert window.tabbar.count() == 8
     window.controller.switch_anilist_account("Bob")
     window._populate_anilist_accounts()
     assert store.get("reading", "anilist:MANGA:12") == old
@@ -663,7 +665,7 @@ def test_removed_guides_migrate_dashboard_and_do_not_surface(make_window, tmp_pa
     app, window = make_window(ui_layout="cinema", current_tab=8, sidebar_order=[8,5,6,7,0],
                               dashboard_layouts={account_key(""): profile}, smooth_animations=False)
     window.show(); app.processEvents()
-    assert window.tabbar.count() == 7 and "Guides" not in window._page_names
+    assert window.tabbar.count() == 8 and "Guides" not in window._page_names
     assert "guides" not in SECTIONS and "guides" not in SCOPES
     assert layout_for(window.cfg, "")["order"][0] == "hero"
     store = PrivateStore(tmp_path / "private.sqlite3", "")

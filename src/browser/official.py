@@ -14,16 +14,13 @@ BESPOKE = (
     ("official-netflix", legacy.NetflixDetector, "Public page title and explicit episode labels; no DRM bypass."),
     ("official-hulu", legacy.HuluDetector, "Public page title and explicit episode labels; no DRM bypass."),
     ("official-gogoanime", legacy.GoGoAnimeDetector, "GoGoAnime, gogo-stream and gogoplay mirrors; URL/title and legacy generic fallback."),
-    ("official-aniwave", legacy.AniWave9AnimeDetector, "AniWave and 9anime aliases; episode query, page title and watch slug."),
-    ("official-hianime", legacy.HiAnimeDetector, "HiAnime, AniWatch and Zoro aliases; episode query, page title and watch slug."),
-    ("official-animepahe", legacy.AnimePaheDetector, "AnimePahe ru/com/net/org families; /an/ and /a/ routes."),
+    ("official-animepahe", legacy.AnimePaheDetector, "Episode routes and public player titles, including .su and .pw redirects."),
     ("official-miruro", legacy.MiruroDetector, "Embedded AniList IDs, watch/info routes, episode query and page title."),
     ("official-anipm", legacy.AniPmDetector, "ani.pm/anipm.pk/ani.nz/ani.vg aliases; live DOM episode, title, route and identity rules."),
     ("official-bilibili", legacy.BilibiliDetector, "Bilibili tv/com families; public page-title episode metadata."),
 )
 GENERIC_IDS = ("official-prime-video", "official-disney-plus", "official-wcofun",
-               "official-watchcartoononline", "official-kissanime", "official-animetwist",
-               "official-animedao", "official-animekisa", "official-gogoanime", "official-kickassanime")
+               "official-watchcartoononline", "official-animetwist", "official-gogoanime", "official-kickassanime")
 CUSTOM_ID = "official-custom-sites"
 
 
@@ -42,7 +39,7 @@ def packages():
 
     def add(identity, name, hosts, description):
         result[identity] = {
-            "schema": 1, "id": identity, "name": name, "version": "1.0.0",
+            "schema": 1, "id": identity, "name": name, "version": "1.0.1",
             "description": description+" Trusted built-in adapter; implementation updates require a desktop update.",
             "author": "AniPresence", "license": "Bundled application adapter",
             "homepage": "https://github.com/Stxrqzy/anipresence",
@@ -54,7 +51,7 @@ def packages():
     for index, identity in enumerate(GENERIC_IDS):
         pattern, name = legacy.KNOWN_SITES[index]
         if identity not in result:
-            add(identity, name, [pattern.pattern], "Legacy page-title and final-path-slug extraction.")
+            add(identity, name, [pattern.pattern], "Reads episode labels and series titles from the page or URL.")
     add(CUSTOM_ID, "Your custom anime sites", ["User-configured domains"],
         "Uses your existing custom site names and escaped domain matchers. Manual match corrections remain in Settings.")
     return result
@@ -62,8 +59,9 @@ def packages():
 
 def steps(custom=None):
     """Retain every original priority, including GoGoAnime's later fallback."""
-    result = [(index*100, identity, implementation())
-              for index, (identity, implementation, _) in enumerate(BESPOKE)]
-    result.extend((1100+index, identity, KnownSiteAdapter(index)) for index, identity in enumerate(GENERIC_IDS))
+    result = [(priority, identity, implementation())
+              for priority, (identity, implementation, _) in zip((0, 100, 200, 300, 400, 700, 800, 900, 1000), BESPOKE, strict=True)]
+    result.extend((priority, identity, KnownSiteAdapter(index)) for index, (priority, identity) in
+                  enumerate(zip((1100, 1101, 1102, 1103, 1105, 1108, 1109), GENERIC_IDS, strict=True)))
     result.append((1200, CUSTOM_ID, custom if custom is not None else legacy.CustomSiteDetector()))
     return result

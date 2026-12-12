@@ -19,3 +19,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Extension icons (separate from the package definitions above):
+The Crunchyroll, Netflix, Prime Video and Bilibili glyphs are adapted from
+Simple Icons 13.21.0 (https://github.com/simple-icons/simple-icons/tree/13.21.0),
+CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+The other 13 SVGs are original AniPresence illustrations, distributed under
+the MIT terms above. Brand names and trademarks belong to their owners.
