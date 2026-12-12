@@ -1,4 +1,16 @@
 {
   "schema": 1,
-  "sources": []
+  "sources": [
+    {
+      "id": "community-stable",
+      "url": "https://stxrqzy.github.io/anipresence-extensions/stable.json",
+      "channel": "stable",
+      "keys": {
+        "anipresence-registry-v1": "XHN9TJzMrzS6q3mcei3DWBYHF2+/XBjNp8JoNicxnFg="
+      },
+      "download_domains": [
+        "stxrqzy.github.io"
+      ]
+    }
+  ]
 }
