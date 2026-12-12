@@ -47,9 +47,11 @@ def known_episode_count(entry):
 
 
 def entry_from_media(media):
+    if media.get("type", "ANIME") != "ANIME":
+        raise ValueError("Expected anime catalogue metadata")
     titles = media.get("title") or {}
     return {"anilist_id": media["id"],
-            "media_type": media.get("type") or "ANIME",
+            "media_type": "ANIME",
             "title": titles.get("english") or titles.get("romaji") or titles.get("native") or "Unknown",
             "title_english": titles.get("english") or "",
             "aliases": [*filter(None, titles.values()), *(media.get("synonyms") or [])],
@@ -77,6 +79,8 @@ def trailer_url(trailer):
 
 
 def load_details(entry, hide_adult=True):
+    if entry.get("media_type", "ANIME") != "ANIME":
+        raise ValueError("Anime details require an anime entry")
     client = AniListClient()
     try:
         identity = media_id(entry)
@@ -98,7 +102,7 @@ def load_details(entry, hide_adult=True):
         result["related"] = [
             dict(entry_from_media(edge["node"]), relation=edge["relationType"].replace("_", " ").title())
             for edge in (media.get("relations") or {}).get("edges") or []
-            if edge["node"].get("type") in ("ANIME", "MANGA") and not (hide_adult and edge["node"].get("isAdult"))]
+            if edge["node"].get("type") == "ANIME" and not (hide_adult and edge["node"].get("isAdult"))]
         order={"Prequel":0,"Sequel":1,"Parent":2,"Side Story":3,"Spin Off":4}
         result["related"].sort(key=lambda e:(order.get(e["relation"],5),e.get("season_year") or 9999,e["title"]))
         result["recommendations"] = [

@@ -49,6 +49,13 @@ def feed_episodes(snapshot, newest_first=False, unique=True):
                    "cover": (media.get("coverImage") or {}).get("extraLarge") or (media.get("coverImage") or {}).get("large") or ""}
 
 
+def numbered_or_special(value):
+    label = str(value)
+    if label.isascii() and label.isdecimal() and len(label) <= 8:
+        return int(label)
+    return label
+
+
 def reconcile(titles, local_days, local_episodes, snapshot, references=()):
     events = list(feed_episodes(snapshot))
     rows, resolver = merge_title_rows(titles, [*local_episodes.values(), *references, *events])
@@ -60,7 +67,7 @@ def reconcile(titles, local_days, local_episodes, snapshot, references=()):
     measured_rows = defaultdict(list)
     for entry in local_episodes.values():
         identity = resolver.key(entry)
-        key = (identity[1], entry["episode"])
+        key = (identity[1], numbered_or_special(entry["episode"]))
         measured.add(key)
         episodes[key] = max(episodes.get(key, ""), max(entry.get("days") or {"": 0}))
         measured_rows[identity].append(entry)
@@ -88,7 +95,8 @@ def reconcile(titles, local_days, local_episodes, snapshot, references=()):
         mapped = mapped_days[identity]
         beyond_import = 0
         for entry in measured_rows[identity]:
-            if row.get("imported_progress") is not None and entry["episode"] > row["imported_progress"]:
+            unit = numbered_or_special(entry["episode"])
+            if row.get("imported_progress") is not None and (isinstance(unit, str) or unit > row["imported_progress"]):
                 beyond_import += sum(entry["days"].values())
         for day, seconds in list(row["estimated_days"].items()):
             legacy = max(0, row["days"].get(day, 0)-mapped[day])
@@ -107,7 +115,7 @@ def reconcile(titles, local_days, local_episodes, snapshot, references=()):
             identity = resolver.key(entry)[1]
             progress[identity] = max(progress.get(identity, 0), max(0, int(entry.get("progress") or 0)))
     unique_total = sum(progress.values()) + sum(
-        1 for identity, episode in episodes if episode > progress.get(identity, 0))
+        1 for identity, episode in episodes if isinstance(episode, str) or episode > progress.get(identity, 0))
     return {"titles": sorted(rows.values(), key=lambda e: e["seconds"], reverse=True),
             "days": combined_days, "episodes": episodes, "feed": snapshot,
             "unique_episode_total": unique_total}

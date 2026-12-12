@@ -96,7 +96,7 @@ class BrowsePanel(QWidget):
         layout.addWidget(self.filter_box)
         self.filters_button.setChecked(True)
         self.filters_button.toggled.connect(self.filter_box.setVisible)
-        self.filters_button.toggled.connect(lambda _:QTimer.singleShot(0,self.fit_header))
+        self.filters_button.toggled.connect(lambda _:QTimer.singleShot(0,self,self.fit_header))
         self.message = QLabel("Discover anime from AniList"); self.message.setObjectName("subLabel"); self.message.setWordWrap(True)
         layout.addWidget(self.message)
         self.grid = PosterGrid(); root.addWidget(self.grid, 1)
@@ -250,7 +250,7 @@ class BrowsePanel(QWidget):
             self.spotlight.show_entry(self.entries[0])
         self.retry.hide()
         self.window()._scrolling.install()
-        QTimer.singleShot(0,self.fit_header)
+        QTimer.singleShot(0,self,self.fit_header)
 
     def sync_library(self):
         sections = self.window().controller.watchlog.anilist_sections()
@@ -298,7 +298,7 @@ class BrowsePanel(QWidget):
         for i,button in enumerate(self.discovery_buttons.values()):
             columns=2 if self.width()<550 else 3 if self.width()<950 else 6
             self.discovery_row.addWidget(button,i//columns,i%columns)
-        QTimer.singleShot(0,self.fit_header)
+        QTimer.singleShot(0,self,self.fit_header)
 
     def fit_header(self):
         # Keep controls at their natural height. On compact windows they scroll

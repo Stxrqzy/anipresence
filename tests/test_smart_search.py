@@ -12,8 +12,8 @@ def test_visible_deterministic_interpretation():
     assert any("12 episodes" in label for label in parsed.labels)
 
 
-def test_reading_language_and_uninterpreted_title_are_kept_visible():
-    parsed = interpret("ongoing manhwa under 50 chapters Tower", "MANGA")
-    assert parsed.filters["country"] == "KR"
-    assert parsed.filters["chapters_max"] == 49
-    assert parsed.filters["search"] == "Tower"
+def test_uninterpreted_terms_stay_visible_in_anime_search():
+    parsed = interpret("ongoing manhwa under 50 chapters Tower")
+    assert parsed.filters["media_type"] == "ANIME"
+    assert "country" not in parsed.filters and "chapters_max" not in parsed.filters
+    assert parsed.filters["search"] == "manhwa under 50 chapters Tower"

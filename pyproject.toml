@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anipresence-sdk"
+version = "1.0.0"
+description = "AniPresence Plugin SDK for bounded declarative anime extensions"
+requires-python = ">=3.11"
+dependencies = [
+  "cryptography>=46.0.0,<47",
+  "regex>=2025.11.3,<2027",
+  "jsonschema>=4.25.0,<5",
+  "beautifulsoup4>=4.14.0,<5",
+]
+
+[project.scripts]
+anipresence-ext = "anipresence_sdk.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["anipresence_sdk*"]
+
+[tool.setuptools.package-data]
+anipresence_sdk = ["schemas/*.json"]

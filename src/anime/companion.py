@@ -2,7 +2,7 @@
 import requests
 from .details import trailer_url
 
-FIELDS = """id title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
+FIELDS = """id type title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
   status studios(isMain:true) { nodes { name } } trailer { id site } nextAiringEpisode { episode airingAt }"""
 
 
@@ -38,10 +38,13 @@ def library(token, user_id):
             media = item.get("media")
             if not media:
                 continue
+            if media.get("type", "ANIME") != "ANIME":
+                raise ValueError("Expected anime library metadata")
             title = media.get("title") or {}
             airing = media.get("nextAiringEpisode") or {}
             entries[media["id"]] = {
-                "anilist_id": media["id"], "title": title.get("english") or title.get("romaji") or title.get("native") or "Unknown",
+                "anilist_id": media["id"], "media_type": "ANIME",
+                "title": title.get("english") or title.get("romaji") or title.get("native") or "Unknown",
                 "cover": (media.get("coverImage") or {}).get("large", ""), "banner_url": media.get("bannerImage") or "",
                 "episodes": media.get("episodes"), "genres": media.get("genres") or [], "mean_score": media.get("meanScore"),
                 "format": media.get("format"), "season_year": media.get("seasonYear"), "media_status": media.get("status"),

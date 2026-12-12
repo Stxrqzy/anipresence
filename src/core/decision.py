@@ -2,23 +2,23 @@
 import hashlib
 
 from ..anime.taste import rank_candidates
-from .organization import number
+from .organization import number, is_anime_entry
 
 MOODS = {"Any": (), "Comforting": ("Slice of Life", "Comedy"), "Exciting": ("Action", "Adventure"),
          "Thoughtful": ("Drama", "Mystery", "Psychological"), "Romantic": ("Romance",),
          "Otherworldly": ("Fantasy", "Sci-Fi", "Supernatural")}
 
 
-def decide(entries, library, preferences=None, *, kind="ANIME", mood="Any", genres=(),
+def decide(entries, library, preferences=None, *, mood="Any", genres=(),
            minutes=None, minimum_score=0, year_from=None, year_to=None, max_units=None,
-           releasing="", familiar=True, surprise="", reading_minutes=10):
-    if mood not in MOODS or kind not in {"ANIME", "MANGA"}:
+           releasing="", familiar=True, surprise=""):
+    if mood not in MOODS:
         raise ValueError("Invalid decision preference")
     candidates = []
     for entry in entries:
-        if entry.get("media_type", "ANIME") != kind or entry.get("status") in {"COMPLETED", "DROPPED"}:
+        if not is_anime_entry(entry) or entry.get("status") in {"COMPLETED", "DROPPED"}:
             continue
-        commitment = number(entry.get("duration_minutes")) if kind == "ANIME" else reading_minutes
+        commitment = number(entry.get("duration_minutes"))
         score, year = number(entry.get("mean_score")), number(entry.get("season_year"))
         if minimum_score and (score is None or score < minimum_score):
             continue
@@ -32,8 +32,8 @@ def decide(entries, library, preferences=None, *, kind="ANIME", mood="Any", genr
             continue
         if minutes and (not commitment or commitment > minutes):
             continue
-        candidates.append(dict(entry, commitment_minutes=commitment, time_estimated=kind == "MANGA"))
-    ranked = rank_candidates(candidates, [e for e in library if e.get("media_type", "ANIME") == kind],
+        candidates.append(dict(entry, commitment_minutes=commitment, time_estimated=False))
+    ranked = rank_candidates(candidates, [e for e in library if is_anime_entry(e)],
                              preferences, include_listed=True)
     for entry in ranked:
         match = sorted(set(entry.get("genres") or []) & set(MOODS[mood]))
@@ -43,8 +43,7 @@ def decide(entries, library, preferences=None, *, kind="ANIME", mood="Any", genr
         if match:
             reasons.insert(0, "Mood match: "+", ".join(match))
         if minutes:
-            reasons.append("One episode/chapter fits your time budget" +
-                           (" using your reading-time estimate" if kind == "MANGA" else ""))
+            reasons.append("One episode fits your time budget")
         entry["decision_reasons"] = reasons
     ranked.sort(key=lambda e: (-e["decision_score"], e.get("media_key") or str(e["anilist_id"])))
     if surprise and ranked:

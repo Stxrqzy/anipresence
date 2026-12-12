@@ -111,14 +111,6 @@ def _declare_user32():
     return user32
 from PySide6.QtWidgets import QSizePolicy
 
-try:  # QtCharts is optional; the stats chart degrades to a plain label if absent.
-    from PySide6.QtCharts import (
-        QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis,
-    )
-    QTCHARTS_OK = True
-except Exception:  # noqa: BLE001
-    QTCHARTS_OK = False
-
 from .. import __version__
 from ..anime.titles import format_episode_progress, format_season, next_airing_label
 from ..config import APP_DIR, ConfigManager, redact_urls
@@ -1163,6 +1155,9 @@ class MainWindow(QMainWindow):
                 button.setText(name)
                 button.setFixedHeight(32 if self.height()<650 else 38 if self.height()<800 else 46)
                 button.update()
+            self._extensions_button.compact = narrow
+            self._extensions_button.setFixedHeight(32 if self.height()<650 else 38 if self.height()<800 else 46)
+            self._extensions_button.update()
             self._sidebar_account.compact = narrow
             self._sidebar_account.setFixedHeight(52 if self.height()<800 else 64)
             self._sidebar_layout.setSpacing(6 if self.height()<800 else 8)
@@ -1545,7 +1540,7 @@ class MainWindow(QMainWindow):
         self._analytics = AnalyticsPanel(self.controller, self._cover_cache_path)
         self._analytics.view_all.connect(self._show_all_stats)
         stats_layout.addWidget(self._analytics)
-        insights_button = QPushButton("Anime / Reading / Combined insights & Wrapped")
+        insights_button = QPushButton("Anime insights & Wrapped")
         insights_button.clicked.connect(self._open_insights)
         stats_layout.insertWidget(0, insights_button)
         stats_layout.addWidget(self._stats_classic)
@@ -1594,9 +1589,6 @@ class MainWindow(QMainWindow):
         self._details_v3 = CinemaDetails()
         for page in (self._cinema_overview, self._cinema_history, self._cinema_stats, self._details_v3):
             self.stack.addWidget(page)
-        from .reading import ReadingPage
-        self._reading = ReadingPage()
-        self.stack.addWidget(self._reading)
 
         self.tabbar.addTab("Main")
         self.tabbar.addTab("Browse")
@@ -1611,8 +1603,6 @@ class MainWindow(QMainWindow):
         self.tabbar.addTab("Log")
         self._log_tab_index = self.tabbar.count() - 1
         self._settings_tab_index = self.tabbar.count() - 2
-        self.tabbar.addTab("Reading")
-        self._reading_tab_index = self.tabbar.count() - 1
         self.tabbar.currentChanged.connect(self._on_tab_changed)
         self.tabbar.tabBarClicked.connect(lambda index: self._on_tab_changed(index) if self.stack.currentWidget() is self._details else None)
         self._build_navigation_shell(outer)
@@ -1970,7 +1960,7 @@ class MainWindow(QMainWindow):
         nav.setContentsMargins(10, 12, 10, 12)
         nav.setSpacing(8)
         self._nav_buttons = []
-        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log", "Reading"]
+        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log"]
         self._page_descriptions = [
             "Your anime, in the moment.", "Discover your next favourite.", "Pick up where you left off.",
             "Your AniList collection, all in one place.", "A little perspective on your watch time.",
@@ -1988,6 +1978,11 @@ class MainWindow(QMainWindow):
             nav.addWidget(button)
             self._nav_buttons.append(button)
         self._sidebar_account = SidebarButton("Default profile\nAniList · Accounts", self, profile=True)
+        self._extensions_button = SidebarButton("Extensions", self)
+        self._extensions_button.setToolTip("Extensions Marketplace")
+        self._extensions_button.setAccessibleName("Extensions Marketplace")
+        self._extensions_button.clicked.connect(self._open_marketplace)
+        nav.insertWidget(nav.indexOf(self._nav_buttons[self._settings_tab_index]), self._extensions_button)
         self._sidebar_account.setIconSize(QSize(34, 34))
         self._sidebar_account.clicked.connect(self._show_account_menu)
         nav.addSpacing(14)
@@ -2012,7 +2007,7 @@ class MainWindow(QMainWindow):
         self._cinema_nav.setObjectName("surfaceContent")
         bar = QHBoxLayout(self._cinema_nav); bar.setContentsMargins(8, 0, 8, 8); bar.setSpacing(4)
         self._cinema_nav_buttons = []
-        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity", "Reading")):
+        for i, name in enumerate(("Home", "Browse", "History", "Watchlist", "Watch time", "Settings", "Activity")):
             button = QPushButton(name); button.setObjectName("cinemaNav"); button.setCheckable(True)
             button.setToolTip(self._page_names[i])
             button.clicked.connect(lambda checked=False,index=i:self._navigate(index))
@@ -2029,6 +2024,7 @@ class MainWindow(QMainWindow):
 
     def _sync_navigation(self, index):
         from .modern import navigation_icon
+        self._extensions_button.setIcon(navigation_icon(9, "#706581" if self._applied_theme == "light" else "#b9b0cf"))
         for i, button in enumerate(self._nav_buttons):
             button.setChecked(i == index)
             color = ("#504263" if self._applied_theme == "light" else "#ffffff") if i == index else (
@@ -2046,7 +2042,7 @@ class MainWindow(QMainWindow):
                 button.setChecked(i == index)
                 button.setIcon(navigation_icon(i, "#aaaaaa"))
                 button.setText("" if self.width()<900 else
-                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity","Reading")[i])
+                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity")[i])
 
     def _navigate(self, index):
         if self.tabbar.currentIndex() == index:
@@ -2228,7 +2224,7 @@ class MainWindow(QMainWindow):
         self.progress.setTextVisible(not modern)
         self._update_header_for_width()
         self._update_cover_size()
-        QTimer.singleShot(0, self._update_cover_size)
+        QTimer.singleShot(0, self, self._update_cover_size)
         if hasattr(self, "_last_recent"):
             self._on_recent(self._last_recent)
         if was_details:
@@ -2370,10 +2366,6 @@ class MainWindow(QMainWindow):
             self._library_modern.grid.viewport().update()
         if hasattr(self, "_browse") and self._browse.isVisible():
             self._browse.grid.viewport().update()
-        if hasattr(self, "_reading") and self._reading.isVisible():
-            self._reading.grid.viewport().update()
-            self._reading.cover.update()
-            self._reading.hero.update()
         if hasattr(self,"_quick_search") and self._quick_search.isVisible():
             self._quick_search.results.viewport().update()
         if hasattr(self, "_continue_frame") and self._continue_frame.isVisible():
@@ -2660,7 +2652,8 @@ class MainWindow(QMainWindow):
         )
         self.import_btn.clicked.connect(self._on_import_anilist)
 
-        # Daily hours chart (QtCharts) — degrades to a hint label if missing.
+        # Share the bounded painted chart with the other layouts. Replacing
+        # QtCharts graphs repeatedly triggered native failures during UI rebuilds.
         chart_card = QFrame()
         chart_card.setObjectName("card")
         cc = QVBoxLayout(chart_card)
@@ -2676,21 +2669,12 @@ class MainWindow(QMainWindow):
         source_hint.setObjectName("subLabel")
         source_hint.setWordWrap(True)
         cc.addWidget(source_hint)
-        self._chart_view = None
-        self._chart_hint = None
-        if QTCHARTS_OK:
-            view = QChartView()
-            view.setRenderHint(QPainter.Antialiasing)
-            # Keep axes and labels fully visible in a normally-sized window.
-            view.setMinimumHeight(300)
-            view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            self._chart_view = view
-            cc.addWidget(view)
-        else:
-            hint = QLabel("Charts are unavailable (QtCharts missing).")
-            hint.setObjectName("subLabel")
-            self._chart_hint = hint
-            cc.addWidget(hint)
+        from .v3_pages import MetricChart
+        self._chart_view = MetricChart("bars")
+        self._chart_view.setMinimumHeight(300)
+        self._chart_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._chart_view.setAccessibleName("Daily watch activity in hours")
+        cc.addWidget(self._chart_view)
         layout.addWidget(chart_card)
 
         # Sub-tabs under the chart: local watch time + AniList list sections.
@@ -3722,9 +3706,7 @@ class MainWindow(QMainWindow):
     def _open_anime(self, entry):
         if not entry:
             return
-        if entry.get("media_type") == "MANGA":
-            self._navigate(self._reading_tab_index)
-            self._reading.open(entry)
+        if entry.get("media_type", "ANIME") != "ANIME":
             return
         from ..core.media_identity import MediaIdentity
         entry = dict(entry)
@@ -3758,9 +3740,9 @@ class MainWindow(QMainWindow):
         dialog = InsightsDialog(self)
         dialog.exec(); dialog.deleteLater()
 
-    def _open_smart_search(self, kind="ANIME"):
+    def _open_smart_search(self):
         from .smart_search import SmartSearchDialog
-        dialog = SmartSearchDialog(self, kind)
+        dialog = SmartSearchDialog(self)
         dialog.exec(); dialog.deleteLater()
 
     def _open_organization(self, page="Queue", entry=None, collection_id=None):
@@ -3773,6 +3755,12 @@ class MainWindow(QMainWindow):
         from .library_editor import LibraryEditorDialog
         dialog = LibraryEditorDialog(self)
         dialog.exec(); dialog.deleteLater()
+
+    def _open_anime_hub(self, page="Universe"):
+        from .anime_hub import AnimeHub
+        dialog = AnimeHub(self, page)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _open_bookmarks(self, entry=None, identity=None):
         from .bookmarks import BookmarkDialog
@@ -3793,11 +3781,11 @@ class MainWindow(QMainWindow):
             return
         snapshot = self.controller.bookmark_snapshot()
         if not snapshot:
-            self._notify("Scene bookmark", "No supported active watching or reading session.")
+            self._notify("Scene bookmark", "No supported active anime session.")
             return
         from ..core.bookmarks import Bookmarks
         from ..core.private_store import PrivateStore
-        path = self.controller.reading_tracker.path
+        path = self.controller.private_path
         self._bookmark_writer.submit(snapshot["generation"], lambda: Bookmarks(
             PrivateStore(path, snapshot["account"])).save(snapshot["body"]))
 
@@ -4207,58 +4195,16 @@ class MainWindow(QMainWindow):
                 self._chart_caption.setText(f"WATCH ACTIVITY · {start:%b %d} – {end:%b %d}")
             except ValueError:
                 self._chart_caption.setText("WATCH ACTIVITY · LAST 14 DAYS")
-        series = QBarSeries()
-        barset = QBarSet("Hours")
-        accent = QColor(self.cfg.data.accent)
-        if not accent.isValid():
-            accent = QColor("#7c5cff")
-        barset.setColor(accent)
-        barset.setBorderColor(accent)
-        for _, seconds in data:
-            barset.append(round(seconds / 3600.0, 2))
-        series.append(barset)
-
-        chart = QChart()
-        chart.addSeries(series)
-        chart.legend().setVisible(False)
-        chart.setBackgroundVisible(False)
-        chart.setPlotAreaBackgroundVisible(False)
-        chart.setMargins(QMargins(0, 0, 0, 0))
-        chart.layout().setContentsMargins(0, 0, 0, 0)
-        chart.setBackgroundRoundness(0)
-
-        axis_x = QBarCategoryAxis()
-        axis_x.append([d[5:] if self.width() >= 1200 else d[-2:] for d, _ in data])
-        axis_color = QColor("#657086" if self._applied_theme == "light" else "#aaaaaa")
-        axis_x.setLabelsColor(axis_color)
-        axis_x.setLabelsAngle(0)
-        axis_x.setGridLineVisible(False)
-        chart.addAxis(axis_x, Qt.AlignBottom)
-        series.attachAxis(axis_x)
-
-        axis_y = QValueAxis()
-        axis_y.setLabelFormat("%g h")
-        axis_y.setRange(0, max(1, max((s / 3600.0 for _, s in data), default=0) * 1.15))
-        axis_y.setTickCount(4)
-        axis_y.applyNiceNumbers()
-        axis_y.setLabelsColor(axis_color)
-        axis_y.setGridLineColor(QColor("#d6dce9" if self._applied_theme == "light" else "#363636"))
-        chart.addAxis(axis_y, Qt.AlignLeft)
-        series.attachAxis(axis_y)
-
-        chart.setAnimationOptions(QChart.NoAnimation)
-        previous_chart = self._chart_view.chart()
-        self._chart_view.setChart(chart)
-        previous_chart.deleteLater()
+        self._chart_view.set_values([(d[5:] if self._chart_wide else d[-2:], seconds/3600)
+                                     for d, seconds in data])
+        self._chart_view.setAccessibleDescription("; ".join(f"{day}: {seconds/3600:.2f} hours"
+                                                          for day, seconds in data))
 
     def _on_tab_changed(self, index):
         self._page_heading.setVisible(self.cfg.data.ui_layout != "classic")
         self._tab_anim_stop()
         snapshot = self.isVisible() and self.cfg.data.smooth_animations and self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
-        if index == self._reading_tab_index:
-            self.stack.setCurrentWidget(self._reading)
-            self._reading.refresh()
         if self.cfg.data.ui_layout == "cinema":
             pages = {0:self._cinema_overview, self._history_tab_index:self._cinema_history,
                      self._stats_tab_index:self._cinema_stats}
@@ -4732,9 +4678,6 @@ class MainWindow(QMainWindow):
             menu.close()
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
-        if hasattr(self, "_reading") and self._reading.account != active:
-            self._reading.invalidate()
-            self._reading.account = active
         if hasattr(self, "_airing_panel"):
             self._sync_airing_account()
             self._render_airing()
@@ -4834,7 +4777,6 @@ class MainWindow(QMainWindow):
     def _prepare_anilist_account(self, name):
         if name != self.controller.active_anilist_account:
             self.controller.switch_anilist_account(name)
-            self._reading.invalidate()
             self._last_library_payload = None
             self._last_calendar_payload = None
             self._library_modern.reset_filters()
@@ -5873,7 +5815,7 @@ class MainWindow(QMainWindow):
         self._tab_anim_stop()
         self._update_header_for_width()
         self._update_cover_size()
-        QTimer.singleShot(0, self._update_cover_size)
+        QTimer.singleShot(0, self, self._update_cover_size)
         self._update_ambient()
         super().resizeEvent(event)
 

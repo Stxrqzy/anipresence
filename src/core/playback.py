@@ -3,6 +3,8 @@ from .media_identity import MediaIdentity
 
 
 def episode_number(value):
+    if isinstance(value, str) and (not value.isascii() or not value.isdecimal() or len(value) > 8):
+        return 0
     try:
         number=float(value or 0)
         return int(number) if number.is_integer() and number>0 else 0
@@ -11,10 +13,13 @@ def episode_number(value):
 
 
 def playback_state(entry, history, library, correction=None):
-    resolver=MediaIdentity([entry,*history,*library])
-    identity=resolver.key(entry)
-    rows=[e for e in history if resolver.key(e)==identity]
-    member=next((e for e in library if resolver.key(e)==identity),{})
+    if not history and len(library) == 1 and library[0] is entry:
+        rows, member = (), entry
+    else:
+        resolver=MediaIdentity([entry,*history,*library])
+        identity=resolver.key(entry)
+        rows=[e for e in history if resolver.key(e)==identity]
+        member=next((e for e in library if resolver.key(e)==identity),{})
     progress=episode_number(member.get("progress"))
     total=episode_number(entry.get("episodes") or entry.get("episodes_total") or member.get("episodes"))
     states={}
@@ -25,6 +30,9 @@ def playback_state(entry, history, library, correction=None):
         duration=e.get("duration") or 0
         current=e.get("current_time")
         fraction=min(1,max(0,current/duration)) if duration>0 and current is not None else None
+        measured=e.get("coverage")
+        if type(measured) in (float,int) and 0<=measured<=1:
+            fraction=measured
         states[number]={"fraction":fraction,"watched":bool(fraction is not None and fraction>=.9),
                         "entry":e}
     return {"episodes":states,"progress":progress,"total":total}
@@ -33,6 +41,10 @@ def playback_state(entry, history, library, correction=None):
 def resume_entry(entry, state):
     result=dict(entry)
     number=episode_number(entry.get("episode"))
+    if entry.get("episode") and not number:
+        # A saved special or decimal is not the next numbered episode.
+        result["resume_kind"] = "resume"
+        return result
     if not number:
         local=[(n,row) for n,row in state["episodes"].items() if row.get("fraction") is not None and row["fraction"]>0]
         if local:

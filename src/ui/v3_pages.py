@@ -48,6 +48,9 @@ def card(title):
 
 
 def history_status(entry):
+    measured = entry.get("coverage")
+    if type(measured) in (float, int) and 0 <= measured <= 1:
+        return "Completed" if measured >= .9 else "Watched"
     duration = float(entry.get("duration") or 0)
     current = float(entry.get("current_time") or 0)
     return "Completed" if duration > 0 and current / duration >= .9 else "Watched"
@@ -62,6 +65,11 @@ class HistoryPanel(QWidget):
         super().__init__()
         self.cover_path = cover_path
         self.entries = []
+        self._refreshing = False
+        self._appending = False
+        self._append_timer = QTimer(self)
+        self._append_timer.setSingleShot(True)
+        self._append_timer.timeout.connect(self._append_from_scroll)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(14)
@@ -122,6 +130,16 @@ class HistoryPanel(QWidget):
         self.refresh()
 
     def refresh(self, *_):
+        if self._refreshing:
+            return
+        self._append_timer.stop()
+        self._refreshing = True
+        try:
+            self._refresh_history()
+        finally:
+            self._refreshing = False
+
+    def _refresh_history(self):
         view = self.list.view_state()
         self.list.clear()
         query = self.search.text().casefold().strip()
@@ -145,14 +163,38 @@ class HistoryPanel(QWidget):
         self.list.restore_view(view)
 
     def _maybe_append(self, value):
+        # A scroll signal can originate inside Qt's model/layout work. Even when
+        # our own reset/insert guards are clear, wait for that stack to unwind.
+        if self._refreshing or self._appending:
+            return
         if value > 0 and value >= self.list.verticalScrollBar().maximum()-200:
+            self._append_timer.start(0)
+
+    def _append_from_scroll(self):
+        if self._refreshing or self._appending or not self.isVisible():
+            return
+        bar = self.list.verticalScrollBar()
+        if bar.value() > 0 and bar.value() >= bar.maximum()-200:
             self._append_history()
 
+    def hideEvent(self, event):
+        self._append_timer.stop()
+        super().hideEvent(event)
+
     def _append_history(self, checked=False, limit=250):
-        if not hasattr(self, "filtered"):
+        if self._appending or not hasattr(self, "filtered"):
             return
-        end = min(len(self.filtered), self._shown+limit)
+        self._appending = True
+        updates = self.list.updatesEnabled()
         self.list.setUpdatesEnabled(False)
+        try:
+            self._append_rows(limit)
+        finally:
+            self.list.setUpdatesEnabled(updates)
+            self._appending = False
+
+    def _append_rows(self, limit):
+        end = min(len(self.filtered), self._shown+limit)
         for entry in self.filtered[self._shown:end]:
             stamp = entry.get("last_watched") or 0
             day = datetime.fromtimestamp(stamp).strftime("%b %d, %Y") if stamp else "Earlier history"
@@ -173,7 +215,6 @@ class HistoryPanel(QWidget):
         self._shown = end
         self._display_limit = max(250, end)
         self.more.setVisible(end < len(self.filtered))
-        self.list.setUpdatesEnabled(True)
 
 
 class ActivityPanel(QWidget):

@@ -2,7 +2,7 @@ import json
 import uuid
 import pytest
 
-from src.core.legacy_guides import validate_guide, decode_guide
+from src.core.migrations.legacy_guides import validate_guide, decode_guide
 
 
 def guide():

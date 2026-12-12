@@ -149,7 +149,24 @@ class AnimeDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class AnimeList(QListWidget):
+class OwnedList(QListWidget):
+    """Return Python-created items to Python before releasing their wrappers."""
+
+    def clear(self):
+        # QListWidget.clear() invalidates all wrappers as a side effect of the
+        # native model reset. Detach from the end instead so each removed item
+        # has an unambiguous owner, including while a selection changes.
+        updates = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            self.setCurrentRow(-1)
+            for row in range(self.count()-1, -1, -1):
+                self.takeItem(row)
+        finally:
+            self.setUpdatesEnabled(updates)
+
+
+class AnimeList(OwnedList):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("animeList")

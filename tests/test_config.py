@@ -82,11 +82,13 @@ def test_unknown_keys_dropped(tmp_path):
     assert cfg.data.theme == "dark"
 
 
-def test_corrupt_config_falls_back_to_defaults(tmp_path):
+def test_corrupt_config_blocks_writers_and_preserves_original(tmp_path):
     path = tmp_path / "config.json"
     path.write_text("{ not json", encoding="utf-8")
-    cfg = ConfigManager(str(path))
-    assert cfg.data.theme == "dark"
+    import pytest
+    with pytest.raises(ValueError, match="Invalid configuration"):
+        ConfigManager(str(path))
+    assert path.read_text(encoding="utf-8") == "{ not json"
 
 
 def test_set_ignores_unknown_kwargs(tmp_path):

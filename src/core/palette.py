@@ -1,8 +1,7 @@
 """Account-local command history and bounded, privacy-conscious workspace search."""
 from .media import MediaKey
-from .organization import Organization
 
-SCOPES = {"anime", "reading", "queue", "collections", "journals", "bookmarks", "settings"}
+SCOPES = {"anime", "queue", "collections", "journals", "bookmarks", "settings"}
 SETTINGS = [
     ("account", "AniList accounts and synchronization"),
     ("diagnostics", "Browser extension and detection diagnostics"),
@@ -24,11 +23,9 @@ def parse_query(query):
 def workspace_entries(store, anime=(), hide_adult=True):
     from .bookmarks import Bookmarks
     Bookmarks(store)
-    service = Organization(store)
-    reading = list(service.mapping("reading").values())
     media = {MediaKey(e.get("media_type") or "ANIME", e["anilist_id"]).key: e
-             for e in [*anime, *[dict(e, media_type="MANGA") for e in reading]] if e.get("anilist_id")}
-    rows = [dict(e, media_type="MANGA", search_source="Reading", search_scope="reading") for e in reading]
+             for e in anime if e.get("anilist_id") and e.get("media_type", "ANIME") == "ANIME"}
+    rows = []
     for collection in ("queue", "collections", "journal", "bookmarks"):
         for record in store.list(collection, 500):
             body = record["body"]
@@ -37,6 +34,8 @@ def workspace_entries(store, anime=(), hide_adult=True):
                 try:
                     key = MediaKey.parse(reference)
                 except (ValueError, TypeError):
+                    continue
+                if key.kind.value != "ANIME":
                     continue
                 entry = media.get(key.key) or {"anilist_id": key.anilist_id, "media_type": key.kind.value,
                                              "title": body.get("title") or f"Title #{key.anilist_id}"}

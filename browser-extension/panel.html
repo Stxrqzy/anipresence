@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AniPresence</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header><span class="mark" aria-hidden="true">A</span><div><h1>AniPresence</h1><p>Anime, together.</p></div></header>
+  <main>
+    <p id="connection" role="status">Connecting to desktop…</p>
+    <section aria-labelledby="title">
+      <p class="eyebrow">NOW PLAYING · ACTIVE TAB</p>
+      <h2 id="title">Ready for your next episode</h2>
+      <p id="episode">Open an anime supported by your installed Extensions.</p>
+      <progress id="progress" max="1" value="0" aria-label="Episode playback position"></progress>
+      <p id="time">—</p>
+      <div class="controls">
+        <button data-command="togglePause" disabled>Play / pause</button>
+        <button data-command="bookmark" disabled>Bookmark scene</button>
+        <button data-command="openDetails" disabled>Open details</button>
+        <button data-command="skip" disabled>Skip segment</button>
+      </div>
+      <p id="notice" role="status" aria-live="polite"></p>
+    </section>
+    <p class="hint">Controls follow the active tab and your desktop account. Incognito and privacy settings apply.</p>
+  </main>
+  <footer><button id="settings">Connection settings</button><button id="sidebar" hidden>Side panel</button></footer>
+  <script src="panel.js"></script>
+</body>
+</html>

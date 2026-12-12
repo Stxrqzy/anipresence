@@ -1,0 +1,142 @@
+# AniPresence 4.0.0 — The Community Update
+
+## Upgrade from 3.x
+
+1. Exit AniPresence, including its tray process. Keep a copy of the entire
+   `%APPDATA%\AniPresence` directory before installing.
+2. Start 4.0. It prepares every account before starting detection or sync.
+   Anime records stay active. Reading records, original mixed records and pending
+   reading jobs move to `legacy/reading-v1.sqlite3`. Changed reading preferences
+   go to `legacy/preferences-v1.json`. No AniList reading list is changed.
+3. Keep the archive beside the upgraded profile. If startup reports an integrity
+   error, preserve the reported files and use the [recovery guide](MIGRATION.md).
+   A 3.x client needs a separate pre-upgrade profile, not the schema-5 database.
+4. Reload Bridge and refresh open anime tabs. Check **Extensions → Installed**
+   on each account if you previously installed a detector manually.
+
+Backup & Restore adds missing records without overwriting newer ones. Old backups
+are converted and their recovery data is saved separately under `legacy/imports`.
+Portable backups exclude credentials, synchronization jobs and installation
+receipts. Enable development mode and review signed installations again on a
+new machine. Keep a full offline profile copy for a complete downgrade.
+
+## Browser playback
+
+For Chrome or Edge, start the desktop bridge, enable Developer mode on the
+browser's extensions page and **Load unpacked** from the installed `extension`
+folder. For a source run use `browser-extension`. Choose **Options → Test
+connection**. A running desktop writes the local pairing settings to that folder.
+
+The separate Chromium ZIP and Firefox XPI are unsigned and contain no pairing
+file. For Firefox development, use **about:debugging → This Firefox → Load
+Temporary Add-on** and select the XPI. For an unpacked copy or temporary add-on
+without automatic pairing, copy `bridgePort` and `bridgeToken` from the desktop's
+local `extension/settings.json` into Options, save and test. Never include the
+file in a submission. Temporary Firefox installs end when Firefox closes.
+
+Use the toolbar popup or side panel/sidebar on the playing tab. Playback controls
+require a live matching player; **Skip** also needs an applicable interval.
+The popup works with the on-page overlay hidden. After navigation or player
+replacement, wait for the new session to appear before issuing a command.
+
+## Local playback
+
+Open **Settings → Experience** and enable the player you use. Both are off by
+default. Start mpv with its local IPC pipe, for example:
+
+```powershell
+mpv.exe --input-ipc-server=\\.\pipe\anipresence-mpv "Example - 12.50.mkv"
+```
+
+For VLC, enable the Web interface, restrict it to loopback on port 8080, set its
+Lua HTTP password, restart VLC and enter the password in Experience. The Windows
+desktop protects that password with the current user's DPAPI credentials.
+Detection uses the filename stem, not the folder, for title matching. Use labels
+like `Example - 05`, `Example S02E03` or `Example - OVA 2`. A playing local file
+takes priority over browser playback. Browser seek buttons do not control VLC or mpv.
+
+## Smart Episode Timeline
+
+Open a matched title's **Details → Smart Episode Timeline**. Enter an episode
+or special and choose **Load**. The bar shows measured portions; the list shows
+watched spans, gaps, bookmarks and available AniSkip intervals. Select a time to
+jump in one matching browser player. A missing match or changed duration can
+prevent a jump.
+
+- Replaying the same minute adds elapsed time but does not fill a different
+  minute. A seek, pause, player change or long gap breaks measurement.
+- Automatic AniList advancement requires an eligible matched numbered episode,
+  a connected sync account, at least 90% measured coverage and at least 90%
+  playback position. A resume point or imported progress cannot supply coverage.
+  `12.50`, `12` and `SP1` are distinct labels.
+- **Start rewatch** creates an independent local cycle for this anime. To
+  switch back, load a different cycle and choose **Track this cycle**. Rewatch
+  playback does not advance or reset AniList progress.
+- Select the episode or a mapped TMDB arc, set a private rating or favorite and
+  choose **Save privately**. Arc numbers avoid revealing future arc names.
+
+With a [paired 4.0 Companion](../../companion/README.md), choose **Load handoff**
+before **Share position**. Only the anime ID, episode label, timestamp and duration
+are shared for seven days. On another paired desktop, open the same episode in a
+matching player, load the handoff and choose **Resume here**. The paired web
+app can display or clear it. If another device changed it, reload before writing.
+Sharing is unavailable in Incognito. Resuming does not count as watching.
+
+## Anime Universe
+
+Open **Settings → Experience → Anime Universe** or search the Command Palette.
+Follow a genre, studio or creator to related titles in your library. **Taste DNA**
+shows local affinity weights from ratings, feedback and preferences. **Radar**
+shows AniList broadcast dates from the last library refresh in local time; open
+a row for the source. Broadcast dates do not guarantee streaming availability.
+
+View private reactions under **Ratings & favorites**. Opt in to **Achievements**
+for local milestones based on measured episodes and cycles. In a title's music
+dialog, select a mapped edition, load themes, name a collection and choose
+**Save theme to collection**. Find it in **Soundtracks**. Links open at the
+provider; only metadata is saved.
+
+## Extensions
+
+Open **Extensions** in the sidebar or Settings. **Discover** lists available
+Extensions. Search by name, domain or author, filter, sort and choose **View
+details** to inspect version, domains, capability, compatibility and digest.
+**Installed** manages the current account. A lower priority override runs
+earlier. Prefer a specific Extension for an exact host to resolve an overlap;
+details show the latest competing matches. Restore defaults or clear the host
+preference to undo the override.
+
+The bundled catalogue works offline. Official native adapters use the existing
+desktop detectors and require a desktop update for implementation changes.
+The bundled RetroCrush 1.2 Extension supports 4.0. An enabled, unchanged 1.1
+installation upgrades with its existing domain scope. Review the additional
+domain before explicitly updating from 1.0.
+
+**Updates** supports stable and preview channels, manual checks, update-all and
+optional automatic checks every six hours. Save the channel and playback
+deferral preferences. Cancel an ongoing check here or a queued activation from
+details. Review new domains or capabilities for the exact package digest.
+Rollback requires a compatible, trusted previous version. A revoked version
+cannot run. The local build ships without a production registry key: no remote
+list is expected until a maintainer [provisions a registry](../community/SETUP.md).
+
+## Create an Extension
+
+1. Choose **Create Extension**. Supply an ID, exact domain, template and parent
+   directory. The wizard generates a local project.
+2. Use **Developer → Open Developer Studio** to open a folder or inspect an
+   `.apext` package. Edit JSON in a folder, save and run **Validate / Test**.
+   Inspect the collection plan and declared permissions.
+3. Enable development mode for this account, **Import disabled**, then explicitly
+   enable the reviewed project in Installed. **Validate local changes** watches
+   files. **Hot reload imported project** additionally activates validated edits
+   from this imported folder. Expanded permissions need fresh review.
+4. In **Live inspection**, find a matching tab. Pick an element with a trusted
+   click during the one-minute authorization, or capture a snapshot. Selecting
+   an element requires `document.read`. Review the selector before saving.
+   URL queries and fragments are removed from captured fixtures; review paths,
+   settings and page text for private information before export.
+5. Retest, **Package** and **Prepare submission**. The output is a local review
+   directory with source, package, digest and test report. No upload happens.
+   See the [SDK reference](../sdk/1.0.0/README.md) for equivalent CLI commands,
+   resource limits and fixture formats.

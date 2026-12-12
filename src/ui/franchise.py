@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QRectF, Signal, QTimer
 from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QFont
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QComboBox, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
-                               QListWidget, QListWidgetItem, QAbstractItemView, QStackedWidget, QCheckBox)
+                               QListWidget, QListWidgetItem, QAbstractItemView, QStackedWidget)
 from .tasks import LatestTask
 from ..anime.franchise import load_franchise, story_order, release_key
 from ..core.media_identity import media_id
@@ -43,9 +43,6 @@ class FranchiseDialog(QDialog):
         self.retry=QPushButton("Retry");self.retry.clicked.connect(self.load);row.addWidget(self.retry)
         self.more=QPushButton("Load more");self.more.clicked.connect(self.load_more);self.more.hide();row.addWidget(self.more)
         body.addLayout(row)
-        self.include_reading = QCheckBox("Include manga, novels and adaptations")
-        self.include_reading.setChecked(entry.get("media_type") == "MANGA")
-        self.include_reading.toggled.connect(self.load); body.addWidget(self.include_reading)
         row=QHBoxLayout();self.map_tools=[];self.order_tools=[]
         for caption,slot in (("−",lambda:self.view.scale(.8,.8)),("+",lambda:self.view.scale(1.25,1.25)),
                              ("Focus title",self.focus_title),("Overview",self.fit),
@@ -78,8 +75,7 @@ class FranchiseDialog(QDialog):
         if not self.root:self.notice.setText("Open an AniList-matched anime to explore its franchise.");return
         self.generation+=1;self.notice.setText("Following media relationships…");self.retry.setEnabled(False)
         root,hidden,limit=self.root,self.owner.cfg.data.hide_adult_content,self.limit
-        reading = self.include_reading.isChecked()
-        self.task.submit(self.generation,lambda:load_franchise(root,hidden,limit,include_reading=reading))
+        self.task.submit(self.generation,lambda:load_franchise(root,hidden,limit))
 
     def load_more(self):
         self.limit=min(96,self.limit+24);self.load()
@@ -188,9 +184,9 @@ class FranchiseDialog(QDialog):
         from ..core.private_store import PrivateStore
         # Keep only the chosen route's public display metadata alongside its user-owned order.
         entries = [{key: self.graph["nodes"][identity].get(key) for key in
-                    ("anilist_id", "media_type", "title", "cover", "episodes", "chapters", "duration", "is_adult")}
+                    ("anilist_id", "media_type", "title", "cover", "episodes", "duration", "is_adult")}
                    for identity in orders[self.order_key()] if identity in self.graph["nodes"]]
-        PrivateStore(self.owner.controller.reading_tracker.path, self.account).put(
+        PrivateStore(self.owner.controller.private_path, self.account).put(
             "franchise_routes", str(self.root), {"entries": entries})
 
     def open_title(self, identity):

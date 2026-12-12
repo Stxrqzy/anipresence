@@ -214,6 +214,9 @@ class DetailsPage(QScrollArea):
         self.bookmarks = QPushButton("Bookmarks")
         self.bookmarks.clicked.connect(lambda: self.window()._open_bookmarks(self.entry) if self.entry else None)
         self.body.addWidget(self.bookmarks)
+        self.timeline = QPushButton("Smart Episode Timeline")
+        self.timeline.clicked.connect(self.open_timeline)
+        self.body.addWidget(self.timeline)
         self.body.addLayout(extras)
         self.hero = Hero()
         hero_layout = QHBoxLayout(self.hero); hero_layout.setContentsMargins(24, 28, 24, 28); hero_layout.setSpacing(28)
@@ -262,8 +265,7 @@ class DetailsPage(QScrollArea):
         self._episode_undo=None
 
     def open(self, entry, remember=True):
-        if entry.get("media_type") == "MANGA":
-            self.window()._open_anime(entry)
+        if entry.get("media_type", "ANIME") != "ANIME":
             return
         if remember and self.entry:
             self.history.append(dict(self.entry))
@@ -285,6 +287,16 @@ class DetailsPage(QScrollArea):
         from .people import PeopleDialog
         dialog = PeopleDialog(self.window(), self.entry)
         dialog.exec(); dialog.deleteLater()
+
+    def open_timeline(self):
+        from ..core.media_identity import media_id
+        if not self.entry or not media_id(self.entry):
+            self.notice.setText("Match this title with AniList to view its timeline.")
+            return
+        from .timeline import TimelineDialog
+        dialog = TimelineDialog(self.window(), self.entry, self.arc_navigator.rows)
+        dialog.exec()
+        dialog.deleteLater()
 
     def open_music(self):
         from ..core.media_identity import media_id

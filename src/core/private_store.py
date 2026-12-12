@@ -13,9 +13,7 @@ from contextlib import nullcontext
 from functools import wraps
 from pathlib import Path
 
-from .media import MediaKey
-
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 MAX_DOCUMENT_BYTES = 512_000
 
 
@@ -50,21 +48,21 @@ class PrivateStore:
         service = service_for(path)
         self.privacy_epoch = service.epoch if service else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        from .migrations.startup import prepare_database
+        prepare_database(self.path, verify_archive=False)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise ValueError("This private data was created by a newer AniPresence version")
+            if version == SCHEMA_VERSION:
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if {"documents", "outbox", "sync_leases", "anime_sync"} <= tables:
+                    return
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS documents (
                     owner TEXT NOT NULL, collection TEXT NOT NULL, identity TEXT NOT NULL,
                     revision INTEGER NOT NULL, updated REAL NOT NULL, body TEXT NOT NULL,
                     PRIMARY KEY(owner, collection, identity));
-                CREATE TABLE IF NOT EXISTS reading_sessions (
-                    owner TEXT NOT NULL, session TEXT NOT NULL, media TEXT NOT NULL,
-                    chapter TEXT NOT NULL, volume TEXT NOT NULL, started REAL NOT NULL,
-                    ended REAL NOT NULL, seconds REAL NOT NULL, completed INTEGER NOT NULL,
-                    provenance TEXT NOT NULL, PRIMARY KEY(owner, session));
-                CREATE INDEX IF NOT EXISTS reading_dates ON reading_sessions(owner, started);
                 CREATE TABLE IF NOT EXISTS outbox (
                     owner TEXT NOT NULL, identity TEXT NOT NULL, revision INTEGER NOT NULL,
                     body TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
@@ -78,12 +76,9 @@ class PrivateStore:
                     attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0,
                     error TEXT NOT NULL DEFAULT '', PRIMARY KEY(owner, identity));
             """)
-            db.execute("BEGIN IMMEDIATE")
-            columns = {r["name"] for r in db.execute("PRAGMA table_info(reading_sessions)")}
-            for column in ("history_visible", "statistics_visible"):
-                if column not in columns:
-                    db.execute(f"ALTER TABLE reading_sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1")
-            db.execute("PRAGMA user_version=4")
+            if version != SCHEMA_VERSION:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
     def connect(self):
@@ -125,7 +120,7 @@ class PrivateStore:
     @privacy_atomic
     def put(self, collection, identity, body, expected=None, enqueue=None, cancel_pending=False, keep_revision=False, attached=None):
         """Write data and optional sync intent atomically; old acknowledgements cannot erase new edits."""
-        if collection in {"reading", "journal", "bookmarks"} and not self.allowed("history"):
+        if collection in {"journal", "bookmarks", "playback", "viewing_cycles", "reactions", "soundtracks"} and not self.allowed("history"):
             raise ValueError("Incognito prevents saving activity, or the privacy state changed.")
         if collection == "notifications" and not self.allowed("notifications"):
             raise ValueError("Notifications suppressed by privacy settings.")
@@ -207,34 +202,6 @@ class PrivateStore:
         with self.connect() as db:
             db.execute("DELETE FROM sync_leases WHERE owner=? AND token=?", (self.owner, token))
 
-    @privacy_atomic
-    def finish_reading_sync(self, operation, remote):
-        """Commit acknowledgement and server baseline together, preserving all local edits."""
-        if not self.allowed("sync"):
-            return
-        identity, revision = operation["identity"], operation["revision"]
-        with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT body,revision FROM documents WHERE owner=? AND collection='reading' AND identity=?",
-                             (self.owner, identity)).fetchone()
-            if row:
-                body = json.loads(row["body"])
-                body.update(progress=remote.get("progress", 0), progress_volumes=remote.get("progressVolumes", 0),
-                            remote_updated=remote.get("updatedAt", 0))
-                db.execute("UPDATE documents SET body=?,revision=revision+1 WHERE owner=? AND collection='reading' AND identity=?",
-                           (self._encode(body), self.owner, identity))
-            pending = db.execute("SELECT body,revision FROM outbox WHERE owner=? AND identity=?",
-                                 (self.owner, identity)).fetchone()
-            if pending and pending["revision"] != revision:
-                newer = json.loads(pending["body"])
-                if newer.get("expected") == operation["body"].get("expected"):
-                    newer["expected"] = {field: remote.get(field, 0) for field in
-                                         ("progress", "progressVolumes", "updatedAt")}
-                    db.execute("UPDATE outbox SET body=? WHERE owner=? AND identity=?",
-                               (self._encode(newer), self.owner, identity))
-            db.execute("DELETE FROM outbox WHERE owner=? AND identity=? AND revision=?",
-                       (self.owner, identity, revision))
-
     def has_pending(self, identity):
         with self.connect() as db:
             return bool(db.execute("SELECT 1 FROM outbox WHERE owner=? AND identity=?",
@@ -250,35 +217,4 @@ class PrivateStore:
             db.execute("""UPDATE outbox SET attempts=attempts+1,
                 retry_at=?+min(3600,30*(1 << min(attempts,7))),error=?
                 WHERE owner=? AND identity=? AND revision=?""",
-                       (time.time(), str(error)[:500], self.owner, identity, revision))
-
-    @privacy_atomic
-    def record_session(self, session, media, position, started, ended, seconds, completed=False, provenance="measured"):
-        import math
-        from .media import MediaKind
-        if not isinstance(media, MediaKey) or media.kind != MediaKind.MANGA:
-            raise ValueError("Reading session requires a reading identity")
-        if (not session or len(session) > 100 or provenance not in {"measured", "manual"}
-                or not all(math.isfinite(v) for v in (started, ended, seconds))
-                or not 0 <= seconds <= ended-started or started < 0):
-            raise ValueError("Invalid reading session")
-        history = self.allowed("history")
-        statistics = self.allowed("statistics")
-        if not history and not statistics:
-            return
-        with self.connect() as db:
-            db.execute("""INSERT OR IGNORE INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                       (self.owner, session, media.key, position.chapter, position.volume,
-                         started, ended, seconds, int(completed), provenance, int(history), int(statistics)))
-
-    def sessions(self, start=0, end=None):
-        with self.connect() as db:
-            rows = db.execute("""SELECT * FROM reading_sessions WHERE owner=? AND history_visible=1 AND started>=? AND started<?
-                ORDER BY started DESC LIMIT 10000""", (self.owner, start, time.time() if end is None else end)).fetchall()
-            return [dict(r) for r in rows]
-
-    def completed_position(self, media, position):
-        with self.connect() as db:
-            return bool(db.execute("""SELECT 1 FROM reading_sessions
-                WHERE owner=? AND media=? AND chapter=? AND volume=? AND completed=1 LIMIT 1""",
-                                   (self.owner, media.key, position.chapter, position.volume)).fetchone())
+                        (time.time(), str(error)[:500], self.owner, identity, revision))

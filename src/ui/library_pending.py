@@ -5,13 +5,13 @@ from .workspace_widgets import AccountDialog
 from .tasks import LatestTask
 from ..core.private_store import PrivateStore
 from ..core.library_editor import LibraryEditor
-from ..core.organization import Organization
+from ..core.organization import Organization, is_anime_entry
 
 
 class LibraryPendingDialog(AccountDialog):
     def __init__(self, owner):
         super().__init__(owner, "Library changes")
-        self.path = owner.controller.reading_tracker.path
+        self.path = owner.controller.private_path
         self.results = QListWidget(); self.results.setWordWrap(True); self.body.addWidget(self.results, 1)
         row = QHBoxLayout()
         for label, callback in (("Refresh", self.refresh), ("Retry eligible", self.retry),
@@ -33,6 +33,8 @@ class LibraryPendingDialog(AccountDialog):
         self.notice.setText(result.get("error") or "Pending changes survive restarts. Conflicts stay paused; refresh AniList and prepare a new batch after review.")
         for row in result.get("rows", []):
             body = row["body"]
+            if not is_anime_entry(body):
+                continue
             item = QListWidgetItem(f"{body['title']} · {body['state']}\n{body['changes']}")
             item.setData(Qt.UserRole, row); self.results.addItem(item)
 

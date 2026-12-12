@@ -12,9 +12,10 @@ class BackupDialog(QDialog):
         self.setWindowTitle("Backup & Restore"); self.resize(570, 340)
         self.setStyleSheet(controls_qss(owner._applied_theme, owner.cfg.data.accent))
         body = QVBoxLayout(self)
-        info = QLabel("Back up all local profiles, private workspace records, reading sessions and history.\n"
+        info = QLabel("Back up local profiles, anime workspace records and history.\n"
                       "Credentials, pending sync jobs, caches and external font/theme image files are excluded.\n\n"
-                      "Restore adds missing records. Existing records and history files are kept; preferences can be restored separately.")
+                      "Restore adds missing records. Legacy reading data stays in a separate recovery archive; "
+                      "preferences can be restored separately.")
         info.setWordWrap(True); body.addWidget(info)
         self.preferences = QCheckBox("Restore appearance and workspace preferences"); self.preferences.setChecked(True)
         body.addWidget(self.preferences)
@@ -61,13 +62,16 @@ class BackupDialog(QDialog):
         elif operation == "inspect":
             self.manifest = result["manifest"]
             counts = summary(self.manifest)
-            self.notice.setText(f"Validated schema 1 · {counts['documents']} private records · "
-                                f"{counts['sessions']} reading sessions · {counts['histories']} history files.")
+            self.notice.setText(f"Validated schema 2 · {counts['documents']} private records · "
+                                f"{counts['histories']} history files.\n"
+                                f"Recovery archive: {counts['archived_documents']} legacy records, "
+                                f"{counts['archived_sessions']} legacy sessions.")
         elif operation == "export":
-            self.notice.setText(f"Backup saved · {result['documents']} private records · {result['sessions']} reading sessions.")
+            self.notice.setText(f"Backup saved · {result['documents']} private records · {result['histories']} history files.")
         else:
             self.notice.setText(f"Restored {result['inserted']} records and {result['histories']} history files. "
-                                f"Kept {result['skipped']} existing records/files.")
+                                f"Kept {result['skipped']} existing records/files."
+                                + (f"\nRecovery archive: {result['recovery_archive']}" if result.get("recovery_archive") else ""))
             owner = self.owner
             owner._populate_anilist_accounts(); owner._load_toggles_from_config(); owner._apply_stylesheet()
             owner._on_library_loaded({"username": owner.controller.active_anilist_account,

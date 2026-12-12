@@ -1,6 +1,5 @@
 import logging
 import time
-from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -8,8 +7,6 @@ import pytest
 from src.config import ConfigManager
 from src.core.privacy import Privacy, DEFAULTS, outbound_context, cloud_allowed
 from src.core.private_store import PrivateStore
-from src.core.media import MediaKey, ReadingPosition
-from src.core.insights import reading_summary
 from src.anime.anilist import AniListClient, AniListError
 
 
@@ -19,23 +16,21 @@ def policy(tmp_path):
     return Privacy(cfg, tmp_path / "private.sqlite3", "Alice")
 
 
-def record(store, identity="one"):
-    now = time.time()
-    store.record_session(identity, MediaKey("MANGA", 12), ReadingPosition("12.5"), now-10, now, 10)
-
-
 @pytest.mark.parametrize("history,statistics", [(False, False), (False, True), (True, False), (True, True)])
-def test_independent_reading_privacy_flags_survive_exit(tmp_path, history, statistics):
+def test_journal_history_and_statistics_policies_are_independent(tmp_path, history, statistics):
     p = policy(tmp_path)
     p.configure(True, dict(DEFAULTS, history=history, statistics=statistics))
     store = PrivateStore(p.path, "Alice")
-    record(store)
+    assert store.allowed("statistics") is not statistics
+    if history:
+        with pytest.raises(ValueError):
+            store.put("journal", "anilist:ANIME:12:2", {"note": "Private"})
+    else:
+        store.put("journal", "anilist:ANIME:12:2", {"note": "Saved"})
     p.configure(False)
     reopened = PrivateStore(p.path, "Alice")
-    assert len(reopened.sessions()) == (0 if history else 1)
-    summary = reading_summary(reopened, date.today(), date.today())
-    assert sum(summary["days"].values()) == (0 if statistics else 10)
-    assert not PrivateStore(p.path, "Bob").sessions()
+    assert len(reopened.list("journal")) == (0 if history else 1)
+    assert not PrivateStore(p.path, "Bob").list("journal")
 
 
 def test_account_lifetimes_expiration_and_restart(tmp_path):
@@ -79,10 +74,9 @@ def test_stale_store_and_outbound_context_do_not_resume_after_exit(tmp_path):
     p = policy(tmp_path); store = PrivateStore(p.path, "Alice")
     epoch = p.epoch
     p.configure(True); p.configure(False)
-    record(store)
-    assert not PrivateStore(p.path, "Alice").sessions()
     with pytest.raises(ValueError):
-        store.put("reading", "one", {"title": "Private"})
+        store.put("journal", "one", {"title": "Private"})
+    assert not PrivateStore(p.path, "Alice").list("journal")
     with pytest.raises(ValueError):
         with outbound_context(p, epoch, "cloud"): cloud_allowed("paired-token")
 
@@ -94,7 +88,7 @@ def test_private_activity_cannot_be_queued_or_logged(tmp_path):
     p = policy(tmp_path); p.configure(True)
     store = PrivateStore(p.path, "Alice")
     assert not AnimeSyncQueue(p.path, "Alice").enqueue(20, 2, 12, "Secret", 100, 90)
-    with pytest.raises(ValueError): store.put("reading", "one", {"title": "Secret"}, enqueue={"progress": 2})
+    with pytest.raises(ValueError): store.put("journal", "one", {"title": "Secret"}, enqueue={"progress": 2})
     assert NotificationCenter(store).add("recaps", "one", "Secret") is None
     log = logging.LogRecord("anipresence", logging.INFO, "", 1, "Secret title %s", ("episode",), None)
     assert "Secret" not in SafeFormatter().format(log)
@@ -104,7 +98,10 @@ def test_real_v3_schema_migrates_without_losing_sessions(tmp_path):
     import sqlite3
     from src.core.private_store import account_key
     path = tmp_path / "private.sqlite3"
+    from legacy_data import LegacyStore
+    LegacyStore(path, "Alice")
     with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE reading_sessions")
         db.execute("""CREATE TABLE reading_sessions (
             owner TEXT, session TEXT, media TEXT, chapter TEXT, volume TEXT, started REAL,
             ended REAL, seconds REAL, completed INTEGER, provenance TEXT, PRIMARY KEY(owner,session))""")
@@ -112,9 +109,14 @@ def test_real_v3_schema_migrates_without_losing_sessions(tmp_path):
                    (account_key("Alice"), "old", "anilist:MANGA:12", "1", "", 100, 110, 10, 1, "manual"))
         db.execute("PRAGMA user_version=3")
     store = PrivateStore(path, "Alice")
-    row = store.sessions(end=200)[0]
+    from src.core.migrations.reading_v1 import recover_legacy
+    recovered = tmp_path / "recovered.sqlite3"
+    recover_legacy(path, tmp_path / "legacy/reading-v1.sqlite3", recovered)
+    with sqlite3.connect(recovered) as db:
+        db.row_factory = sqlite3.Row
+        row = dict(db.execute("SELECT * FROM reading_sessions").fetchone())
     assert row["session"] == "old" and row["seconds"] == 10
-    assert row["history_visible"] == row["statistics_visible"] == 1
+    assert "history_visible" not in row and "statistics_visible" not in row
 
 
 def test_restart_marker_contains_no_media_and_guards_first_session(tmp_path):
@@ -136,11 +138,13 @@ def test_controller_splits_anime_time_and_blocks_private_completion(tmp_path, mo
     cfg = ConfigManager(str(tmp_path / "config.json")); cfg.set(rpc_enabled=False)
     ctrl = Controller(cfg, UiBridge())
     media = Media(20, title_english="Example", episodes=12)
+    clock = [0]
+    monkeypatch.setattr("src.core.controller.time.monotonic", lambda: clock[0])
     def sample(at, episode=1):
+        clock[0] += 10
         detection = Detection("Test", "https://example.com/watch", cleaned_title="Example", episode=episode,
-                              video=VideoState(True, at, 100, False))
+                              video=VideoState(True, at, 100, False, ready_state=3))
         ctrl._record_session(detection, media, 100)
-        ctrl._accumulate_watch_time()
     sample(0); sample(10)
     before = sum(ctrl.watchlog.days().values())
     ctrl.set_incognito(True)

@@ -16,15 +16,15 @@ class JournalDialog(QDialog):
         self.owner = owner; self.account = owner.controller.active_anilist_account
         self.account_generation = owner.controller._account_generation
         self.identity = MediaKey(entry.get("media_type") or "ANIME", media_id(entry))
-        self.path = owner.controller.reading_tracker.path
+        self.path = owner.controller.private_path
         self.generation = 0; self.revision = 0; self.loaded_unit = None
         self.setWindowTitle("Private journal"); self.setObjectName("themeEditor"); self.resize(640, 560)
         body = QVBoxLayout(self)
         body.addWidget(text(entry.get("title") or "Journal", "cardHeading"))
         body.addWidget(text("Private to this account and device · Notes and ratings are not uploaded."))
         row = QHBoxLayout()
-        self.unit = QLineEdit(str(entry.get("episode") or entry.get("chapter") or ""))
-        self.unit.setPlaceholderText("Episode / chapter; blank for the whole title"); self.unit.setMaxLength(80)
+        self.unit = QLineEdit(str(entry.get("episode") or ""))
+        self.unit.setPlaceholderText("Episode / special; blank for the whole title"); self.unit.setMaxLength(80)
         row.addWidget(self.unit, 1); row.addWidget(action("Load entry", self.load)); body.addLayout(row)
         self.note = QPlainTextEdit(); self.note.setPlaceholderText("Your thoughts…"); body.addWidget(self.note, 1)
         self.reveal = action("Reveal spoiler note", self.reveal_note); self.reveal.hide(); body.addWidget(self.reveal)

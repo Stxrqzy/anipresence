@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "AniPresence Bridge",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "description": "Reports the anime currently playing to AniPresence on your desktop.",
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "sidePanel"
   ],
   "background": {
     "service_worker": "background.js"
@@ -18,6 +19,8 @@
       ],
       "js": [
         "site-registry.js",
+        "sdk.js",
+        "picker.js",
         "content.js"
       ],
       "run_at": "document_idle",
@@ -28,5 +31,7 @@
     "http://127.0.0.1:8793/*",
     "http://localhost:8793/*"
   ],
-  "options_page": "options.html"
+  "options_page": "options.html",
+  "action": {"default_title": "AniPresence", "default_popup": "panel.html"},
+  "side_panel": {"default_path": "panel.html"}
 }

@@ -33,10 +33,15 @@ def test_details_identity_relations_and_plain_synopsis(monkeypatch):
     monkeypatch.setattr("src.anime.details.AniListClient", Client)
     result = load_details({"anilist_id": 42, "title": "Alias"})
     assert result["description"] == "Story\nOne & two"
-    assert [e["anilist_id"] for e in result["related"]] == [43, 44]
-    assert result["related"][1]["media_type"] == "MANGA"
+    assert [e["anilist_id"] for e in result["related"]] == [43]
     assert result["related"][0]["relation"] == "Sequel"
     assert closed == [True]
+
+
+def test_details_rejects_legacy_reading_before_request(monkeypatch):
+    monkeypatch.setattr("src.anime.details.AniListClient", lambda: pytest.fail("Non-anime details requested"))
+    with pytest.raises(ValueError, match="anime"):
+        load_details({"anilist_id": 44, "media_type": "MANGA"})
 
 
 def test_logo_prefers_english_png_then_language_neutral(monkeypatch):

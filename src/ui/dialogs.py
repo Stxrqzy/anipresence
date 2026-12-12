@@ -46,6 +46,7 @@ class ReferenceDialog(QDialog):
         header.addWidget(logo)
         labels = QVBoxLayout(); labels.setSpacing(4)
         self.heading = QLabel(title); self.heading.setObjectName("dialogHeading"); labels.addWidget(self.heading)
+        self.heading.setTextFormat(Qt.PlainText)
         self.notice = QLabel(subtitle); self.notice.setWordWrap(True); self.notice.setTextFormat(Qt.PlainText)
         self.notice.setObjectName("dialogSubtitle"); labels.addWidget(self.notice)
         header.addLayout(labels,1)

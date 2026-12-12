@@ -1,4 +1,4 @@
-"""Synthetic v3.6 scale benchmark and Activity Explorer capture; never user data."""
+"""Synthetic anime scale benchmark against v3.6.2; never user data."""
 import argparse
 import json
 import os
@@ -8,15 +8,14 @@ import sys
 import tempfile
 import time
 import tracemalloc
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from src.core.insights import build_insights, reading_summary
-from src.core.private_store import PrivateStore
+from src.core.insights import build_insights
 
 
 def median_ms(work):
@@ -31,7 +30,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(); args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="scale-", dir=args.output) as temporary:
-        path = Path(temporary); store = PrivateStore(path / "private.sqlite3", "Benchmark")
+        path = Path(temporary)
         today = date.today(); days = {}; titles = []
         for i in range(10000):
             measured = {(today-timedelta(days=(i*10+j)%5000)).isoformat(): 60 for j in range(10)}
@@ -39,24 +38,14 @@ def main():
             titles.append({"title": f"Synthetic title {i+1}", "media_id": i+1, "seconds": 600,
                            "days": measured, "genres": ["Adventure", "Drama"]})
         anime = {"titles": titles, "days": days}
-        epoch = datetime.combine(today, datetime.min.time()).timestamp()
-        with store.connect() as db:
-            db.executemany("""INSERT INTO reading_sessions
-                (owner,session,media,chapter,volume,started,ended,seconds,completed,provenance)
-                VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                ((store.owner, str(i), f"anilist:MANGA:{i%10000+1}", str(i//10000), "",
-                  epoch-(i%5000)*86400, epoch-(i%5000)*86400+60, 60, 0, "measured") for i in range(100000)))
         start = today-timedelta(days=4999)
-        reading = reading_summary(store, start, today)
-        entries = [{"anilist_id": i+1, "title": f"Synthetic reading {i+1}", "genres": ["Fantasy"]} for i in range(10000)]
-        def current(): return build_insights(anime, reading, entries, start, today, all_time=True)
-        baseline_source = subprocess.check_output(["git", "show", "v3.5.1:src/core/insights.py"], cwd=ROOT, text=True)
-        namespace = {}; exec(compile(baseline_source, "v3.5.1/core/insights.py", "exec"), namespace)
-        baseline = lambda: namespace["build_insights"](anime, reading, entries, start, today, all_time=True)
-        report = {"fixture": "synthetic; 10000 anime titles, 10000 reading titles, 100000 anime day records, 100000 reading sessions, 5000 days",
-                  "baseline_v351_aggregation_median_ms": median_ms(baseline),
-                  "v36_aggregation_median_ms": median_ms(current),
-                  "sqlite_reading_aggregation_median_ms": median_ms(lambda: reading_summary(store, start, today))}
+        def current(): return build_insights(anime, start, today, all_time=True)
+        baseline_source = subprocess.check_output(["git", "show", "v3.6.2:src/core/insights.py"], cwd=ROOT, text=True)
+        namespace = {}; exec(compile(baseline_source, "v3.6.2/core/insights.py", "exec"), namespace)
+        baseline = lambda: namespace["build_insights"](anime, {}, [], start, today, mode="Anime", all_time=True)
+        report = {"fixture": "synthetic; 10000 anime titles, 100000 anime day records, 5000 days; anime-only in both versions",
+                  "baseline_v362_aggregation_median_ms": median_ms(baseline),
+                  "current_aggregation_median_ms": median_ms(current)}
         tracemalloc.start(); snapshot = current()
         _, peak = tracemalloc.get_traced_memory(); tracemalloc.stop()
         report["aggregation_peak_traced_mb"] = round(peak/1024/1024, 2)
@@ -71,7 +60,7 @@ def main():
         palette = app.palette(); palette.setColor(QPalette.WindowText, QColor("#f5f3fc")); app.setPalette(palette)
         owner = QWidget(); owner.cfg = ConfigManager(path / "config.json"); owner._applied_theme = "dark"
         owner.controller = SimpleNamespace(_account_generation=0, active_anilist_account="Benchmark",
-            reading_tracker=SimpleNamespace(path=store.path), watchlog=SimpleNamespace(analytics=lambda: anime))
+            watchlog=SimpleNamespace(analytics=lambda: anime))
         owner._open_rewind = lambda _: None
         dialog = InsightsDialog(owner)
         if dialog.task.running:

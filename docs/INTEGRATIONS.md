@@ -1,4 +1,8 @@
-# Declarative integration development
+# Historical 3.6 declarative integration format
+
+For 4.0 Extensions, use the [AniPresence Plugin SDK](sdk/1.0.0/README.md)
+and [community setup guide](community/SETUP.md). The historical reading
+capability described below is no longer accepted.
 
 ## Trust and distribution
 

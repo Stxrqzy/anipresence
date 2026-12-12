@@ -91,12 +91,9 @@ class MiniCompanion(QDialog):
             if result["status"] in {"done", "error"}:
                 self.command = None
         self.title.setText(body.get("title") or "Waiting for a supported session")
-        self.position.setText(("Chapter " if ":MANGA:" in body.get("media", "") else "Episode ")+body.get("unit", "")
-                              if body else "Start watching or reading to see it here.")
+        self.position.setText("Episode "+body.get("unit", "") if body else "Start watching to see it here.")
         self.open.setEnabled(bool(body)); self.bookmark.setEnabled(bool(body))
         entry = present(owner, owner._current_payload or {})
-        if body and ":MANGA:" in body["media"]:
-            entry = (owner.controller.reading_state or {}).get("entry") or {}
         url = entry.get("cover") or entry.get("cover_url") or ""
         self.cover.clear()
         if url:
@@ -113,7 +110,7 @@ class MiniCompanion(QDialog):
         body = snapshot["body"]; key = MediaKey.parse(body["media"])
         self.owner.show(); self.owner.raise_()
         self.owner._open_anime({"anilist_id": key.anilist_id, "media_type": key.kind.value, "title": body["title"],
-                               "episode" if key.kind.value == "ANIME" else "chapter": body["unit"]})
+                               "episode": body["unit"]})
 
     def toggle_player(self):
         if not self.snapshot or self.command:

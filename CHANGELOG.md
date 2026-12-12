@@ -1,5 +1,33 @@
 # Changelog
 
+## 4.0.0 — The Community Update
+
+- Make the desktop, browser protocol and Companion anime-only. Archive old
+  reading records, mixed originals, pending jobs and preferences before startup.
+  Schema-2 portable backups retain separate recovery data. See [recovery and
+  downgrade instructions](docs/v4/MIGRATION.md) before opening an older profile.
+- Preinstall 21 official native adapters and the bundled RetroCrush Extension.
+  Manage priorities, preferred hosts, settings, versions and conflicts from
+  Discover, Installed, Updates and Developer.
+- Add signed catalogue verification, offline installed versions, revocations,
+  rollback, permission review, optional stable/preview update checks, playback
+  deferral and Notification Center events. Public registry roots are unconfigured.
+- Add Developer Studio and AniPresence Plugin SDK 1.0.0: five starters, constrained
+  extraction, browser inspection, fixture tests, local reload, reproducible
+  packages, a CLI and review handoffs. Include local repository and docs scaffolds.
+- Add Bridge 2.0 popup, Chromium side panel and Firefox sidebar builds, exact
+  player targeting and optional mpv/VLC playback detection.
+- Track measured intervals independently of elapsed time and position. Automatic
+  progress requires 90% coverage and 90% position. Separate special labels and
+  rewatch cycles from numbered first-watch progress.
+- Add private episode/arc feedback, Anime Universe, Taste DNA, Radar, optional
+  achievements, soundtrack collections and explicit seven-day position handoffs.
+  Companion hosts need migration `0004_continuity.sql` and the updated Worker.
+- Reduce repeated catalogue work and workspace construction cost. Harden Qt
+  task delivery, list cleanup and deferred pagination during navigation and close.
+
+See the [4.0 guide](docs/v4/GUIDE.md) and [verification ledger](docs/v4/STATUS.md).
+
 ## 3.6.2 — TMDB story arcs and compact episode cards
 
 - Replace bundled wiki arc mappings and the correction editor with TMDB Story Arc

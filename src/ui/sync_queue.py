@@ -21,7 +21,7 @@ class SyncQueueDialog(AccountDialog):
         self.refresh()
 
     def queue(self):
-        return AnimeSyncQueue(self.owner.controller.reading_tracker.path, self.account)
+        return AnimeSyncQueue(self.owner.controller.private_path, self.account)
 
     def refresh(self):
         if not self.current_account():

@@ -2,10 +2,11 @@ import copy
 import pytest
 from src.core.integrations import IntegrationManager, IntegrationRuntime, registry, validate, digest
 from src.browser.detectors import PageContext, DetectorRegistry
-from src.browser.readers import ReaderRegistry
 
 
 def manager(tmp_path, **kwargs):
+    kwargs.setdefault("bootstrap", False)  # These unit cases isolate the legacy package lifecycle.
+    kwargs.setdefault("app_version", "3.6.2")
     return IntegrationManager(tmp_path / "private.sqlite3", "Alice", **kwargs)
 
 
@@ -19,7 +20,7 @@ def test_install_update_rollback_disable_reinstall_reset_uninstall(tmp_path):
     m.action(identity, "enable"); assert len(m.active()) == 1
     m.action(identity, "reinstall"); assert len(m.active()) == 1
     m.action(identity, "reset"); assert not m.active()
-    assert not IntegrationManager(m.store.path, "Bob").installed()
+    assert not IntegrationManager(m.store.path, "Bob", bootstrap=False).installed()
     m.action(identity, "uninstall"); assert not m.installed()
     m.install(identity); assert m.active()[0]["version"] == "1.1.0"
 
@@ -61,7 +62,8 @@ def test_developer_rules_cannot_escape_schema(bad):
 
 
 def test_installed_detectors_are_live_and_exact_host_scoped(tmp_path):
-    m = manager(tmp_path); m.install("retrocrush-episodes")
+    m = IntegrationManager(tmp_path / "private.sqlite3", "Alice")
+    assert m.installed()["retrocrush-episodes"]["body"]["package"]["version"] == "1.2.0"
     runtime = IntegrationRuntime(m.store.path); runtime.refresh("Alice")
     detectors = DetectorRegistry(); detectors.integration_runtime = runtime
     result = detectors.detect(PageContext("https://retrocrush.tv/watch/123", "Example Episode 5 | RetroCrush"))
@@ -70,19 +72,31 @@ def test_installed_detectors_are_live_and_exact_host_scoped(tmp_path):
                 "http://retrocrush.tv/watch/123", "https://retrocrush.tv/browse/123"):
         assert runtime.anime(PageContext(url, "Example Episode 5")) is None
     runtime.checked = 0; runtime.refresh("Bob")
+    assert runtime.anime(PageContext("https://retrocrush.tv/watch/123", "Example Episode 5")) is not None
+    IntegrationManager(m.store.path, "Bob").action("retrocrush-episodes", "disable")
+    runtime.checked = 0; runtime.refresh("Bob")
     assert runtime.anime(PageContext("https://retrocrush.tv/watch/123", "Example Episode 5")) is None
 
 
-def test_reader_association_preserves_labels_and_rejects_ambiguity(tmp_path):
-    m = manager(tmp_path); m.install("webtoon-associated-reader")
+def test_legacy_reading_extension_is_recoverable_but_not_an_active_capability(tmp_path):
+    import json
+    from pathlib import Path
+    from src.core.migrations.documents_v1 import validate_integration
+    package = json.loads((Path(__file__).parent / "fixtures/legacy_extensions/webtoon-1.0.0.json").read_text())
+    assert validate_integration(package) == package
+    with pytest.raises(ValueError, match="Unsupported capability"):
+        validate(package)
+    m = manager(tmp_path)
+    assert not any(identity == package["id"] for identity, _ in registry())
+    with pytest.raises(ValueError, match="Unknown integration"):
+        m.install(package["id"])
+    m.store.put("integrations", package["id"], {"package": package, "enabled": True})
+    original = m.installed()[package["id"]]
+    assert not m.active()
     runtime = IntegrationRuntime(m.store.path); runtime.refresh("Alice")
-    readers = ReaderRegistry(); readers.integration_runtime = runtime
-    entry = {"anilist_id": 12, "url": "https://www.webtoons.com/en/title/one/viewer?title_no=95&episode_no=1"}
-    url = "https://www.webtoons.com/en/title/two/viewer?title_no=95&episode_no=12.50"
-    assert readers.detect(url, [entry])[1].chapter == "12.50"
-    assert readers.detect(url.replace("title_no=95", "title_no=96"), [entry]) is None
-    assert readers.detect(url, [entry, dict(entry, anilist_id=13)]) is None
-    assert readers.detect(url+"&episode_no=99", [entry]) is None
+    assert not hasattr(runtime, "reading")
+    assert package["id"] not in {row["id"] for row in runtime.packages}
+    assert m.installed()[package["id"]] == original  # The profile migration owns archival.
 
 
 @pytest.mark.parametrize("body", [{}, {"package": None, "enabled": True},

@@ -6,8 +6,7 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QComboBox, QDateEdit, QFile
 from .workspace_widgets import AccountDialog
 from .tasks import LatestTask
 from ..core.rewind import build_rewind
-from ..core.insights import reading_summary, build_insights
-from ..core.reading import ReadingLibrary
+from ..core.insights import build_insights
 
 
 def draw_slide(painter, slide, index, count):
@@ -68,9 +67,8 @@ class RewindDialog(AccountDialog):
         self.request = 0
         self.snapshot = snapshot
         row = QHBoxLayout()
-        self.mode = QComboBox(); self.mode.addItems(["Combined", "Anime", "Reading"])
         self.period = QComboBox(); self.period.addItems(["This year", "Last year", "This month", "All time", "Custom"])
-        row.addWidget(self.mode); row.addWidget(self.period); self.body.addLayout(row)
+        row.addWidget(self.period); self.body.addLayout(row)
         row = QHBoxLayout()
         self.start, self.end = QDateEdit(), QDateEdit()
         for widget in (self.start, self.end):
@@ -89,12 +87,11 @@ class RewindDialog(AccountDialog):
         self.fade = QPropertyAnimation(self.effect, b"opacity", self); self.fade.setDuration(180)
         self.left = QShortcut(QKeySequence(Qt.Key_Left), self); self.left.activated.connect(lambda: self.move(-1))
         self.right = QShortcut(QKeySequence(Qt.Key_Right), self); self.right.activated.connect(lambda: self.move(1))
-        self.period.currentIndexChanged.connect(self.range_changed); self.mode.currentIndexChanged.connect(self.load)
+        self.period.currentIndexChanged.connect(self.range_changed)
         if snapshot:
             self.period.setCurrentText("Custom")
             self.start.setDate(QDate.fromString(snapshot["start"], "yyyy-MM-dd"))
             self.end.setDate(QDate.fromString(snapshot["end"], "yyyy-MM-dd"))
-            self.mode.blockSignals(True); self.mode.setCurrentText(snapshot["mode"]); self.mode.blockSignals(False)
             self.loaded(self.request, snapshot)
         else:
             self.range_changed()
@@ -121,13 +118,10 @@ class RewindDialog(AccountDialog):
         if start > end:
             self.notice.setText("Choose a valid date range."); return
         self.request += 1
-        mode, all_time = self.mode.currentText(), self.period.currentText() == "All time"
-        path, account = self.owner.controller.reading_tracker.path, self.account
+        all_time = self.period.currentText() == "All time"
         log = self.owner.controller.watchlog
         def work():
-            library = ReadingLibrary(path, account)
-            return build_insights(log.analytics(), reading_summary(library.store, start, end),
-                                  library.all_entries(), start, end, mode, all_time)
+            return build_insights(log.analytics(), start, end, all_time=all_time)
         self.task.submit(self.request, work)
 
     def loaded(self, request, result):

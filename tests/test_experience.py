@@ -16,11 +16,11 @@ def test_independent_bookmarks_migration_exact_units_and_revision(tmp_path):
     service = Bookmarks(store)
     assert len(service.records()) == 1
     assert Bookmarks(store).records() == service.records()
-    body = {"media": "anilist:MANGA:1", "title": "Book", "unit": "12.50", "page": "Extra 2",
-            "volume": "Special A", "note": "Private note", "tags": ["favorite"], "url": "https://reader.example/ch/12.50"}
+    body = {"media": "anilist:ANIME:2", "title": "Show", "unit": "12.50",
+             "note": "Private note", "tags": ["favorite"], "url": "https://anime.example/episode/12.50"}
     one, two = service.save(body), service.save(body)
     assert one["identity"] != two["identity"]
-    assert len(service.records(media="anilist:MANGA:1")) == 2
+    assert len(service.records(media="anilist:ANIME:2")) == 2
     edited = service.save(dict(body, note="Changed"), one["identity"], one["revision"])
     assert edited["revision"] == 2 and edited["body"]["unit"] == "12.50"
     with pytest.raises(RevisionConflict):
@@ -28,7 +28,6 @@ def test_independent_bookmarks_migration_exact_units_and_revision(tmp_path):
     assert journal.get(MediaKey("ANIME", 1), "3")["body"]["note"] == "Original journal"
     assert not Bookmarks(PrivateStore(store.path, "Bob")).records()
     assert not store.pending(now=1e30)
-    assert not store.sessions()
 
 
 def test_bookmark_timestamp_url_validation_and_no_private_body_search(tmp_path):

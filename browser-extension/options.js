@@ -21,7 +21,8 @@ async function loadDefaults() {
   } catch (_) {
     // settings.json missing (folder moved) -> use storage / defaults.
   }
-  return DEFAULTS;
+  // A packaged extension has no settings.json. Keep the user's saved pairing.
+  return {};
 }
 
 chrome.storage.local.get(DEFAULTS, (stored) => {

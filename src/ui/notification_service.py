@@ -53,7 +53,7 @@ class NotificationService(QObject):
             return
         if poll:
             self.last_poll = time.monotonic()
-        account, path = owner.controller.active_anilist_account, owner.controller.reading_tracker.path
+        account, path = owner.controller.active_anilist_account, owner.controller.private_path
         airing = owner._airing_reminders
         entries, updated = [dict(e) for e in airing.entries], airing.updated_at
         settings = airing.preferences()

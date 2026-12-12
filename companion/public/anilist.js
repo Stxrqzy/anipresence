@@ -1,11 +1,12 @@
 // AniList is contacted from the paired device. Cloudflare stores the encrypted
 // credential and serializes companion writes, but never proxies these requests.
-const FIELDS = `id title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
+const FIELDS = `id type title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
   status studios(isMain:true) { nodes { name } } trailer { id site } nextAiringEpisode { episode airingAt }`;
 
 export function mediaEntry(media) {
+  if (media.type !== undefined && media.type !== "ANIME") throw new Error("Expected anime metadata.");
   const trailer = media.trailer || {}, valid = /^[\w-]{1,80}$/.test(trailer.id || "");
-  return { anilist_id: media.id, title: media.title?.english || media.title?.romaji || media.title?.native || "Unknown",
+  return { anilist_id: media.id, media_type: "ANIME", title: media.title?.english || media.title?.romaji || media.title?.native || "Unknown",
     cover: media.coverImage?.large || "", banner_url: media.bannerImage || "", episodes: media.episodes,
     genres: media.genres || [], mean_score: media.meanScore, format: media.format, season_year: media.seasonYear,
     studios: media.studios?.nodes?.map(s => s.name) || [], media_status: media.status,

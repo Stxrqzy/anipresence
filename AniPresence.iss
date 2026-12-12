@@ -14,7 +14,7 @@
 ; %APPDATA%\AniPresence and is intentionally left untouched on uninstall.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "3.6.2"
+  #define MyAppVersion "4.0.0"
 #endif
 
 #define MyAppName "AniPresence"
@@ -47,6 +47,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"
 Name: "runapp"; Description: "&Launch {#MyAppName} after finishing"; GroupDescription: "Startup:"; Flags: checkedonce
+
+[InstallDelete]
+Type: files; Name: "{app}\_internal\assets\integrations\webtoon-1.0.0.json"
 
 [Files]
 Source: "dist\AniPresence\AniPresence.exe"; DestDir: "{app}"; Flags: ignoreversion

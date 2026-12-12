@@ -4,3 +4,7 @@ requests>=2.31.0           # AniList GraphQL API calls
 websocket-client>=1.7.0    # Chrome DevTools Protocol over WebSocket
 rapidfuzz>=3.6.0           # fuzzy anime-title matching
 PySide6>=6.6.0             # desktop UI
+cryptography>=46.0.0,<47   # independently trusted Ed25519 extension signatures
+regex>=2025.11.3,<2027     # extraction patterns with enforced runtime deadlines
+jsonschema>=4.25.0,<5      # public AniPresence Plugin SDK schemas
+beautifulsoup4>=4.14.0,<5  # offline sanitized HTML fixtures for the Plugin SDK

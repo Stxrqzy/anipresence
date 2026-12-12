@@ -9,7 +9,9 @@
   const REPORT_INTERVAL = 3000;
   const MAX_URL = 2000;
   // Captured in this script, so old tabs are detectable after an extension update.
-  const READER_VERSION = "1.9.0";
+  const READER_VERSION = "2.0.0";
+  let extensionPlans = [];
+  let extensionPlansAt = 0;
 
   function runtime() {
     if (typeof browser !== "undefined" && browser.runtime) return browser.runtime;
@@ -18,6 +20,7 @@
 
   function readVideo(v) {
     if (!v) return { hasVideo: false };
+    const state = globalThis.AniPresenceSDK.playerState(v);
     return {
       hasVideo: true,
       currentTime: Number(v.currentTime) || 0,
@@ -26,6 +29,11 @@
       paused: !!v.paused,
       ended: !!v.ended,
       playbackRate: v.playbackRate || 1,
+      readyState: v.readyState || 0,
+      seeking: !!v.seeking,
+      playerID: state.id,
+      seekGeneration: state.seeks,
+      sampledAt: performance.now() / 1000,
     };
   }
 
@@ -63,21 +71,6 @@
 
   let observed = null;
   const documentID = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-  let interactionAt = null;
-  ["pointerdown", "keydown", "wheel", "touchstart"].forEach(name =>
-    document.addEventListener(name, event => {
-      if (event.isTrusted) interactionAt = Date.now();
-    }, {passive: true}));
-  function readingSnapshot() {
-    const root = document.scrollingElement;
-    const distance = root ? root.scrollHeight - root.clientHeight : 0;
-    return {
-      document: documentID,
-      sample: Date.now(),
-      interactionAge: interactionAt === null ? null : (Date.now() - interactionAt) / 1000,
-      fraction: distance > 0 ? Math.max(0, Math.min(1, root.scrollTop / distance)) : null,
-    };
-  }
   function snapshot() {
     // Keep event listeners bound to the current player element.
     const v = document.querySelector("video");
@@ -101,7 +94,7 @@
       visibility: document.visibilityState || "hidden",
       focused: document.hasFocus ? document.hasFocus() : false,
       video: readVideo(v),
-      reading: window === window.top ? readingSnapshot() : null,
+      extensionData: globalThis.AniPresenceSDK?.collect(Date.now()-extensionPlansAt < 15000 ? extensionPlans : []) || {},
     };
   }
 
@@ -129,6 +122,13 @@
   let overlayNotice = null, overlayTitle = null, overlayProgress = null;
   let noticeUntil = 0;
   let hiddenSession = null;
+
+  function hideOverlay() {
+    if (!overlayHost) return;
+    overlayHost.hidden = true;
+    overlayHost.style.setProperty("display", "none", "important");
+    overlayTitle.textContent = overlayProgress.textContent = overlayNotice.textContent = "";
+  }
   const autoSkipped = new Set();
   const overlayButtons = [];
   function mountOverlay() {
@@ -160,7 +160,7 @@
           const result = await runtime().sendMessage({type: "overlay-command", command,
             session: overlayState.session, document: documentID});
           overlayNotice.textContent = result?.status === "done" ? "Done" : result?.error || "Desktop unavailable";
-          if (command === "hide" && result?.status === "done") { overlayHost.hidden = true; hiddenSession = overlayState.session; }
+          if (command === "hide" && result?.status === "done") { hideOverlay(); hiddenSession = overlayState?.session; }
         } catch (_) { overlayNotice.textContent = "Desktop unavailable. Reconnecting…"; }
         noticeUntil = Date.now() + 5000;
         overlayButtons.forEach(b => b.disabled = false);
@@ -172,6 +172,19 @@
     (document.fullscreenElement || document.documentElement).append(overlayHost);
   }
   runtime().onMessage?.addListener((msg, sender, respond) => {
+    if (msg?.type === "extension-plans") {
+      extensionPlans = Array.isArray(msg.plans) ? msg.plans.slice(0, 64) : [];
+      extensionPlansAt = Date.now();
+      return false;
+    }
+    if (msg?.type === "developer-picker") {
+      const action = msg.action;
+      const authorized = action && Date.now()-extensionPlansAt < 15000 &&
+        extensionPlans.some(plan => plan.id === action.identity && plan.plan === action.plan &&
+          plan.scope === action.scope && plan.domains?.includes(location.hostname));
+      globalThis.AniPresencePicker?.update(authorized ? action : null, documentID);
+      return false;
+    }
     if (!msg || msg.document !== documentID) return false;
     if (msg.type === "validate-document") {
       respond({valid: msg.url === location.href}); return false;
@@ -182,7 +195,7 @@
     }
     if (msg.type === "player-command" && ["togglePause", "seek", "seekTo"].includes(msg.command)) {
       if (msg.url !== location.href) { respond({status: "error", error: "Player page changed"}); return false; }
-      const video = document.querySelector("video");
+       const video = msg.playerID ? globalThis.AniPresenceSDK.findPlayer(msg.playerID) : document.querySelector("video");
       if (!video) { respond({status: "error", error: "Player unavailable"}); return false; }
       if (msg.command === "seek" || msg.command === "seekTo") {
         const restore = msg.command === "seekTo";
@@ -220,15 +233,17 @@
     }
     if (msg.type !== "overlay-state" || window !== window.top) return false;
     overlayState = msg.state && msg.state.url === location.href ? msg.state : null;
-    if (!overlayState || overlayState.session === hiddenSession) { if (overlayHost) overlayHost.hidden = true; return false; }
+    if (!overlayState || overlayState.session === hiddenSession) {
+      hideOverlay(); return false;
+    }
     mountOverlay(); overlayUntil = Date.now() + 20000; overlayHost.hidden = false;
+    overlayHost.style.removeProperty("display");
     overlayHost.style.left = overlayState.positionSide === "left" ? "16px" : "auto";
     overlayHost.style.right = overlayState.positionSide === "left" ? "auto" : "16px";
     overlayHost.style.setProperty("--ap-bg", overlayState.theme === "light" ? "#faf8fff5" : "#14131ff2");
     overlayHost.style.setProperty("--ap-ink", overlayState.theme === "light" ? "#242033" : "#f5f3ff");
     overlayTitle.textContent = overlayState.title || "AniPresence";
-    overlayProgress.textContent = `${overlayState.kind === "MANGA" ? "Chapter" : "Episode"} ${overlayState.unit || "unknown"}`+
-      (overlayState.kind === "MANGA" ? ` · ${overlayState.seconds || 0}s measured` : "");
+    overlayProgress.textContent = `Episode ${overlayState.unit || "unknown"}`;
     overlayButtons[0].hidden = overlayState.kind !== "ANIME";
     overlayButtons.find(b => b.dataset.command === "skip").hidden = !overlayState.skip;
     const auto = overlayButtons.find(b => b.dataset.command === "autoSkip");
@@ -254,6 +269,6 @@
     if (overlayHost) (document.fullscreenElement || document.documentElement).append(overlayHost);
   });
   setInterval(() => {
-    if (overlayHost && (Date.now() > overlayUntil || overlayState?.url !== location.href)) overlayHost.hidden = true;
+    if (overlayHost && (Date.now() > overlayUntil || overlayState?.url !== location.href)) hideOverlay();
   }, 3000);
 })();

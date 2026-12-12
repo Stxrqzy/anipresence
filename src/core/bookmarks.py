@@ -3,20 +3,21 @@ import json
 import math
 import time
 import uuid
-from .media import MediaKey, ReadingPosition
-from .reading import safe_reading_url
+from .media import MediaKey, unit_label
+from .urls import safe_source_url
 
 
 def validate_bookmark(value):
     media = MediaKey.parse(value.get("media", ""))
-    unit = ReadingPosition(value.get("unit", ""), value.get("volume", ""))
-    result = {"media": media.key, "unit": unit.chapter, "volume": unit.volume}
-    for field, maximum in (("title", 300), ("note", 20000), ("page", 80), ("url", 2000)):
+    if "volume" in value or "page" in value:
+        raise ValueError("Legacy bookmark positions require archival")
+    result = {"media": media.key, "unit": unit_label(value.get("unit", ""))}
+    for field, maximum in (("title", 300), ("note", 20000), ("url", 2000)):
         text = value.get(field, "")
         if not isinstance(text, str) or len(text) > maximum:
             raise ValueError(f"Invalid bookmark {field}")
         result[field] = text.strip()
-    if result["url"] and not safe_reading_url(result["url"]):
+    if result["url"] and not safe_source_url(result["url"]):
         raise ValueError("Bookmark needs an HTTP(S) source URL without credentials")
     timestamp = value.get("timestamp")
     if timestamp is not None and (media.kind.value != "ANIME" or type(timestamp) not in (float, int)
@@ -73,7 +74,8 @@ class Bookmarks:
         return {"identity": identity, "revision": revision, "body": body}
 
     def records(self, media="", query="", limit=200):
-        clauses, params = ["owner=?", "collection='bookmarks'"], [self.store.owner]
+        clauses, params = ["owner=?", "collection='bookmarks'",
+                           "json_extract(body,'$.media') LIKE 'anilist:ANIME:%'"], [self.store.owner]
         if media:
             clauses.append("json_extract(body,'$.media')=?"); params.append(MediaKey.parse(media).key)
         # Search title/unit/tags, never private spoiler note bodies.

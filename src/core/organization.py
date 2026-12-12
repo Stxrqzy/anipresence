@@ -1,21 +1,23 @@
-"""Explainable cross-media queue, backlog and session planning over local snapshots.
+"""Explainable anime queue, backlog and session planning over local snapshots.
 
 Suggestions do not mutate a library. Missing release/position metadata is never
-promoted to a factual release or an invented decimal chapter successor.
+promoted to a factual release.
 """
 import math
 import time
 from collections import defaultdict
 
-from .media import MediaKey, ReadingPosition
+from .media import MediaKey, unit_label
 from .media_identity import media_id, MediaIdentity
 from .playback import playback_state, resume_entry
 
 QUEUE_RULES = {"mode": "automatic", "continue": True, "planned": True, "neglected": True,
-               "franchise": True, "rewatch": False, "inactive_days": 30, "reading_minutes": 10}
+               "franchise": True, "rewatch": False, "inactive_days": 30}
 
 
 def number(value):
+    if value is None:
+        return None
     try:
         result = float(value)
         return result if math.isfinite(result) else None
@@ -23,13 +25,27 @@ def number(value):
         return None
 
 
+def is_anime_entry(entry):
+    if not isinstance(entry, dict) or entry.get("media_type", "ANIME") != "ANIME":
+        return False
+    for field in ("media_key", "media"):
+        if entry.get(field):
+            try:
+                if MediaKey.parse(entry[field]).kind.value != "ANIME":
+                    return False
+            except (ValueError, TypeError, AttributeError):
+                return False
+    return True
+
+
 def normalize(entry):
-    kind = entry.get("media_type", "ANIME")
-    key = MediaKey(kind, media_id(entry))
+    if not is_anime_entry(entry):
+        raise ValueError("An anime entry is required")
+    key = MediaKey("ANIME", media_id(entry))
     progress = number(entry.get("progress"))
-    total = number(entry.get("chapters" if kind == "MANGA" else "episodes"))
+    total = number(entry.get("episodes"))
     duration = number(entry.get("duration_minutes") if "duration_minutes" in entry else
-                      entry.get("duration") if kind == "ANIME" else None)
+                      entry.get("duration"))
     # Library duration is minutes; playback snapshots are applied separately below.
     remaining = max(0, total-progress) if total and progress is not None else None
     activity = number(entry.get("last_activity") or entry.get("local_updated") or
@@ -38,24 +54,28 @@ def normalize(entry):
     status = entry.get("list_status") or entry.get("status") or "PLANNING"
     if status not in {"PLANNING", "CURRENT", "REPEATING", "PAUSED", "DROPPED", "COMPLETED"}:
         status = "PLANNING"
-    return dict(entry, media_type=kind, media_key=key.key, anilist_id=key.anilist_id, status=status,
+    return dict(entry, media_type="ANIME", media_key=key.key, anilist_id=key.anilist_id, status=status,
                 total=total, progress=progress, duration_minutes=duration,
                 completion=100*min(1, progress/total) if total and progress is not None else None,
-                remaining_minutes=remaining*duration if remaining is not None and duration and kind == "ANIME" else None,
+                remaining_minutes=remaining*duration if remaining is not None and duration else None,
                 last_activity=activity, tags=tags,
                 creators=entry.get("creators") or [a["name"] for a in entry.get("authors") or [] if a.get("name")],
                 season_year=entry.get("season_year") or (entry.get("start_date") or {}).get("year"))
 
 
-def library_snapshot(anime, reading, metadata=None):
+def library_snapshot(anime, metadata=None):
     metadata = metadata or {}
     rows = {}
-    for raw in [*[dict(e, media_type="ANIME") for e in anime], *[dict(e, media_type="MANGA") for e in reading]]:
+    for raw in anime:
         try:
             row = normalize(raw)
         except (ValueError, TypeError):
             continue
-        row.update(metadata.get(row["media_key"]) or {})
+        extra = metadata.get(row["media_key"])
+        if extra:
+            row.update(extra)
+            if not is_anime_entry(row):
+                continue
         rows[row["media_key"]] = row
     return list(rows.values())
 
@@ -64,6 +84,8 @@ def backlog(entries, now=None, inactive_days=30):
     now = time.time() if now is None else now
     result = []
     for entry in entries:
+        if not is_anime_entry(entry):
+            continue
         if entry.get("excluded") or (number(entry.get("snoozed_until")) or 0) > now:
             continue
         if entry["status"] in {"COMPLETED", "DROPPED"}:
@@ -98,23 +120,27 @@ def queue_rules(values=None):
     for field in ("continue", "planned", "neglected", "franchise", "rewatch"):
         if type(result[field]) is not bool:
             raise ValueError("Invalid queue rule")
-    for field, low, high in (("inactive_days", 1, 3650), ("reading_minutes", 1, 180)):
+    for field, low, high in (("inactive_days", 1, 3650),):
         if type(result[field]) is not int or not low <= result[field] <= high:
             raise ValueError("Invalid queue interval")
     return result
 
 
 def generate_queue(entries, history=(), manual=(), rules=None, controls=None, now=None, corrections=None,
-                   franchise=()):
+                   franchise=(), *, backlog_rows=None):
     rules = queue_rules(rules)
     now = time.time() if now is None else now
     controls = controls or {}
     corrections = corrections or {}
     rows, histories = {}, defaultdict(list)
-    resolver = MediaIdentity([*entries, *history])
+    entries = [entry for entry in entries if is_anime_entry(entry)]
+    history = [entry for entry in history if is_anime_entry(entry)]
+    resolver = MediaIdentity([*entries, *history]) if history else None
     for item in history:
         histories[resolver.key(item)].append(item)
-    neglected = {e["media_key"] for e in backlog(entries, now, rules["inactive_days"])}
+    if backlog_rows is None and rules["neglected"] and rules["mode"] == "automatic":
+        backlog_rows = backlog(entries, now, rules["inactive_days"])
+    neglected = {e["media_key"] for e in backlog_rows or ()}
     references = {entry["media_key"]: entry for entry in entries}
     if rules["mode"] == "automatic":
         for entry in entries:
@@ -123,7 +149,7 @@ def generate_queue(entries, history=(), manual=(), rules=None, controls=None, no
                 continue
             reasons = []
             if rules["continue"] and status in {"CURRENT", "REPEATING"}:
-                reasons.append("Continue your reading" if entry["media_type"] == "MANGA" else "Next unwatched episode")
+                reasons.append("Next unwatched episode")
             if rules["planned"] and status == "PLANNING":
                 reasons.append("From your planned library")
             if rules["neglected"] and key in neglected:
@@ -133,54 +159,40 @@ def generate_queue(entries, history=(), manual=(), rules=None, controls=None, no
             if not reasons:
                 continue
             item = dict(entry)
-            minutes, estimate = None, False
-            if entry["media_type"] == "ANIME":
-                state = playback_state(entry, histories[resolver.key(entry)], [entry], corrections.get(entry["anilist_id"]))
-                if status == "COMPLETED":
-                    unit = "1"
-                else:
-                    resumed = resume_entry(entry, state)
-                    if resumed.get("resume_kind") == "caught_up":
-                        continue
-                    unit = str(resumed.get("episode") or int(entry.get("progress") or 0)+1)
-                    current, duration = number(resumed.get("current_time")), number(resumed.get("duration"))
-                    if duration and current is not None and 0 < current < duration*.9:
-                        reasons.insert(0, "Resume a partially watched episode")
-                        item.update(url=resumed.get("url"), current_time=current)
-                        minutes = max(0, duration-current)/60
-                if minutes is None:
-                    minutes = entry.get("duration_minutes")
-                if entry.get("total") and int(unit) > entry["total"]:
-                    continue
-                airing, next_ep = number(entry.get("next_airing_at")), number(entry.get("next_airing_episode"))
-                if next_ep and airing and airing > now and int(unit) >= next_ep:
-                    continue
-                if next_ep and airing and now-86400 <= airing <= now and int(unit) == next_ep:
-                    reasons.insert(0, "Scheduled episode has aired · availability may differ")
+            minutes = None
+            if status == "COMPLETED":
+                unit = "1"
             else:
-                # chapter is the user's current position, not evidence of completion.
-                unit = entry.get("chapter") or str(int(entry.get("progress") or 0)+1)
-                if status == "COMPLETED":
-                    unit = "1"
-                if entry.get("chapter"):
-                    reasons.insert(0, "Resume your saved reading position")
-                    if entry.get("chapter_completed") and status != "COMPLETED":
-                        integer = ReadingPosition.integer_progress(unit)
-                        if integer is None:
-                            continue
-                        unit = str(integer+1)
-                        reasons[0] = "Next unread chapter number · release availability unverified"
-                if entry.get("total") and number(unit) is not None and float(unit) > entry["total"]:
+                watched = histories.get(resolver.key(entry), ()) if resolver else ()
+                state = playback_state(entry, watched, [entry], corrections.get(entry["anilist_id"]))
+                resumed = resume_entry(entry, state)
+                if resumed.get("resume_kind") == "caught_up":
                     continue
-                minutes, estimate = rules["reading_minutes"], True
+                unit = str(resumed.get("episode") or int(entry.get("progress") or 0)+1)
+                current, duration = number(resumed.get("current_time")), number(resumed.get("duration"))
+                if duration and current is not None and 0 < current < duration*.9:
+                    reasons.insert(0, "Resume a partially watched episode")
+                    item.update(url=resumed.get("url"), current_time=current)
+                    minutes = max(0, duration-current)/60
+            if minutes is None:
+                minutes = entry.get("duration_minutes")
+            if not unit.isascii() or not unit.isdecimal():
+                continue  # specials are explicit choices, never automatic numbered suggestions
+            if entry.get("total") and int(unit) > entry["total"]:
+                continue
+            airing, next_ep = number(entry.get("next_airing_at")), number(entry.get("next_airing_episode"))
+            if next_ep and airing and airing > now and int(unit) >= next_ep:
+                continue
+            if next_ep and airing and now-86400 <= airing <= now and int(unit) == next_ep:
+                reasons.insert(0, "Scheduled episode has aired · availability may differ")
             identity = key+":"+unit
             rows[identity] = dict(item, queue_id=identity, unit=unit, reasons=reasons,
-                                  minutes=minutes, time_estimated=estimate, automatic=True)
+                                  minutes=minutes, time_estimated=False, automatic=True)
         if rules["franchise"]:
             for route in franchise:
                 completed = False
                 for candidate in route:
-                    if candidate is None:  # unresolved older saved IDs cannot establish an order
+                    if not is_anime_entry(candidate):  # unresolved saved IDs cannot establish an order
                         break
                     entry = references.get(candidate["media_key"], candidate)
                     if entry["status"] == "COMPLETED":
@@ -195,6 +207,8 @@ def generate_queue(entries, history=(), manual=(), rules=None, controls=None, no
                         rows[identity]["reasons"].append("Next in your saved franchise watch order")
                     break
     for item in manual:
+        if not is_anime_entry(item):
+            continue
         row = dict(item)
         row.update(automatic=False, reasons=["Manually added"])
         rows[row["queue_id"]] = row
@@ -217,6 +231,8 @@ def plan_session(entries, minutes):
         raise ValueError("Choose between 1 and 1440 minutes")
     selected, used, unknown = [], 0, 0
     for entry in entries:
+        if not is_anime_entry(entry):
+            continue
         duration = number(entry.get("minutes"))
         if not duration or duration < 0:
             unknown += 1
@@ -248,14 +264,12 @@ class Organization:
 
     def add(self, entry, unit=""):
         normalized = normalize(entry)
-        unit = ReadingPosition(str(unit or entry.get("chapter") or int(entry.get("progress") or 0)+1)).chapter
-        if normalized["media_type"] == "ANIME" and (not unit.isdigit() or int(unit) < 1):
+        unit = unit_label(str(unit or int(entry.get("progress") or 0)+1))
+        if not unit.isdigit() or int(unit) < 1:
             raise ValueError("Choose a positive episode number")
         identity = normalized["media_key"]+":"+unit
-        reading = normalized["media_type"] == "MANGA"
         body = dict(normalized, unit=unit, queue_id=identity,
-                    minutes=self.rules()["reading_minutes"] if reading else normalized.get("duration_minutes"),
-                    time_estimated=reading)
+                    minutes=normalized.get("duration_minutes"), time_estimated=False)
         self.store.put("queue", identity, body)
         old = self.store.get("queue_controls", identity)
         self.store.put("queue_controls", identity, {}, expected=old["revision"] if old else 0)

@@ -4,7 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QAbstractAnimation, QEventLoop, QTimer
+from PySide6.QtCore import QAbstractAnimation, QEvent, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from src.config import ConfigManager
@@ -20,7 +20,6 @@ def make_window(tmp_path, monkeypatch):
     register_fonts()
     monkeypatch.setattr("src.core.controller.APP_DIR", tmp_path)
     monkeypatch.setattr("src.ui.app.APP_DIR", tmp_path)
-    monkeypatch.setattr("src.ui.reading.APP_DIR", tmp_path)
     for method in ("_build_tray", "_install_resize_filter", "_apply_native_window_styles", "_apply_backdrop"):
         monkeypatch.setattr(MainWindow, method, lambda *args: None)
     for method in ("refresh_library", "refresh_calendar", "fetch_account_avatar", "refresh_activity_stats"):
@@ -44,6 +43,10 @@ def make_window(tmp_path, monkeypatch):
         window._quitting = True
         window.close()
         window.deleteLater()
+    # processEvents() by itself does not deliver DeferredDelete without an
+    # outer event loop. Destroy old window trees on the GUI thread before the
+    # next fixture constructs another profile or starts worker threads.
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
     app.processEvents()
 
 
@@ -102,16 +105,17 @@ def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     privacy.enabled.setChecked(True); privacy.save(); app.processEvents()
     assert window.controller.privacy.active() and "On" in window.incognito_button.text()
     market = MarketplaceDialog(window); wait(market.task)
-    assert market.list.count() == 2
-    market.search.setText("WEBTOON"); assert market.list.count() == 1
+    assert [market.tabs.tabText(i) for i in range(4)] == ["Discover", "Installed", "Updates", "Developer"]
+    assert market.list.rowCount() == 22  # 21 native official packages and RetroCrush.
+    market.search.setText("Crunchyroll"); assert market.list.rowCount() == 1
     market.run("install"); wait(market.task)
-    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 1
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 22
     market.run("disable"); wait(market.task)
-    assert not IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 21
     window.controller.switch_anilist_account("Bob"); app.processEvents()
     assert not window.controller.privacy.active()
     assert market.result() == market.DialogCode.Rejected
-    assert not IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()) == 22
     market.deleteLater(); privacy.deleteLater()
 
 
@@ -251,8 +255,7 @@ def test_v36_activity_explorer_bounded_history_themes_and_navigation(make_window
     days = {(date.today()-timedelta(days=i)).isoformat(): 60 for i in range(5000)}
     anime = {"days": days, "titles": [{"title": f"Title {i}", "media_id": i+1,
              "seconds": 60, "days": {date.today().isoformat(): 60}, "genres": ["Adventure"]} for i in range(10000)]}
-    result = build_insights(anime, {"days": {}, "titles": {}, "completed_chapters": 0}, [],
-                            date(1970, 1, 1), date.today(), all_time=True)
+    result = build_insights(anime, date(1970, 1, 1), date.today(), all_time=True)
     dialog = InsightsDialog(window)
     if dialog.task.running:
         loop = QEventLoop(); dialog.task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
@@ -299,12 +302,12 @@ def test_organization_small_window_themes(make_window, tmp_path):
 def test_workspace_home_hidden_work_and_account_switch(make_window, monkeypatch, tmp_path):
     from src.core.dashboard import preset, save_layout
     from src.core.private_store import PrivateStore
-    from src.core.reading import ReadingLibrary
+    from src.core.organization import Organization
     app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice",
                               ui_layout="cinema", smooth_animations=False)
     home = window._cinema_overview
-    ReadingLibrary(window.controller.reading_tracker.path, "Alice").save(
-        {"anilist_id": 3, "title": "Exact chapter"}, "12.50")
+    Organization(PrivateStore(window.controller.private_path, "Alice")).add(
+        {"anilist_id": 3, "title": "Queued anime", "media_type": "ANIME"}, "3")
     remote_calls = []
     monkeypatch.setattr("src.anime.browse.catalogue", lambda *args: remote_calls.append(args) or {"entries": []})
     monkeypatch.setattr("src.anime.browse.recommendations", lambda *args: remote_calls.append(args) or {"entries": []})
@@ -320,8 +323,8 @@ def test_workspace_home_hidden_work_and_account_switch(make_window, monkeypatch,
         assert not task.running
     wait(home.workspace.task)
     assert home.workspace.sections["queue"].results.count() == 1
-    assert not remote_calls and not home.reading_task.running
-    assert home.workspace.sections["queue"].results.item(0).text() == "Exact chapter"
+    assert not remote_calls
+    assert home.workspace.sections["queue"].results.item(0).text() == "Queued anime"
     # Hidden modules do not enqueue either storage or catalogue work.
     all_hidden = preset("minimal"); all_hidden["hidden"] = list(all_hidden["order"])
     save_layout(window.cfg, "Alice", all_hidden)
@@ -333,21 +336,21 @@ def test_workspace_home_hidden_work_and_account_switch(make_window, monkeypatch,
     home.apply_sections(); home.workspace.refresh()
     assert home.workspace.sections["queue"].results.count() == 0
     assert home.dashboard_profile == preset()
-    wait(home.workspace.task); wait(home.reading_task)
+    wait(home.workspace.task)
 
 
 def test_notification_inbox_and_scoped_palette(make_window, tmp_path):
     from PySide6.QtCore import Qt
     from src.core.notifications import NotificationCenter
     from src.core.private_store import PrivateStore
-    from src.core.reading import ReadingLibrary
+    from src.core.organization import Organization
     from src.ui.notifications import NotificationDialog
     from src.ui.quick_search import QuickSearch
     app, window = make_window(anilist_username="Alice", smooth_animations=False)
-    path = window.controller.reading_tracker.path
+    path = window.controller.private_path
     center = NotificationCenter(PrivateStore(path, "Alice"))
     center.add("queue", "test", "Queue ready", "Private to Alice", action="queue")
-    ReadingLibrary(path, "Alice").save({"anilist_id": 7, "title": "Moon book"}, "Special A")
+    Organization(PrivateStore(path, "Alice")).add({"anilist_id": 7, "title": "Moon anime"}, "3")
     def wait(task):
         for _ in range(3):
             if not task.running:
@@ -367,9 +370,9 @@ def test_notification_inbox_and_scoped_palette(make_window, tmp_path):
         themed.grab().save(str(tmp_path / f"inbox-{theme}.png"))
         themed.close(); themed.deleteLater()
     palette = QuickSearch(window); palette.present(); wait(palette.workspace_task)
-    palette.search.setText("@reading moon")
+    palette.search.setText("@queue moon")
     assert palette.results.count() == 1
-    assert palette.results.item(0).data(Qt.UserRole)["media_type"] == "MANGA"
+    assert palette.results.item(0).data(Qt.UserRole)["media_type"] == "ANIME"
     assert not palette.timer.isActive()
     palette.search.setText("> notifications")
     assert palette.results.count() == 1
@@ -391,9 +394,9 @@ def test_reference_popups_dashboard_controls_and_airing_cards(make_window, tmp_p
     from src.core.private_store import PrivateStore
     app, window = make_window(ui_layout="cinema", anilist_username="Alice", smooth_animations=False)
     window.resize(1200,900); window.show(); app.processEvents()
-    center = NotificationCenter(PrivateStore(window.controller.reading_tracker.path,"Alice"))
+    center = NotificationCenter(PrivateStore(window.controller.private_path,"Alice"))
     center.add("extension","fixture","Browser connection lost","Open detection diagnostics to review the current connection.",action="diagnostics")
-    center.add("recaps","fixture","Your activity is ready","Explore your recorded watching and reading activity.",action="insights")
+    center.add("recaps","fixture","Your activity is ready","Explore your recorded anime activity.",action="insights")
     def wait(task):
         if task.running:
             loop = QEventLoop(); task.completed.connect(loop.quit)
@@ -407,8 +410,8 @@ def test_reference_popups_dashboard_controls_and_airing_cards(make_window, tmp_p
                 if cls is QuickSearch:
                     dialog.present();wait(dialog.workspace_task)
                     dialog.search.setText("> ")
-                    dialog.scope_buttons["reading"].click()
-                    assert dialog.search.text().startswith("@reading")
+                    dialog.scope_buttons["queue"].click()
+                    assert dialog.search.text().startswith("@queue")
                     dialog.search.setText("> ")
                 elif cls is NotificationDialog:
                     wait(dialog.task)
@@ -443,21 +446,21 @@ def test_reference_popups_dashboard_controls_and_airing_cards(make_window, tmp_p
 
 
 def test_account_switch_animation_loading_and_reduced_motion(make_window, tmp_path):
-    from PySide6.QtTest import QTest
+    from PySide6.QtTest import QSignalSpy
     app, window = make_window(ui_layout="cinema",anilist_accounts=["Alice","Bob"],anilist_username="Alice",
                               smooth_animations=True)
     window.show();app.processEvents()
     window._show_account_menu();menu = window._account_menu
     assert menu.motion.state() == QAbstractAnimation.Running
-    QTest.qWait(200)
+    assert QSignalSpy(menu.motion.finished).wait(3000)
     assert menu.windowOpacity() > .99
     next(row for row in menu.rows if row.account=="Bob").click()
     assert menu._closing and window.controller.active_anilist_account == "Alice"
-    QTest.qWait(170)
+    assert QSignalSpy(menu.motion.finished).wait(3000)
     assert window.controller.active_anilist_account == "Bob"
     assert window._account_transition.isVisible()
     window._account_transition.grab().save(str(tmp_path/"switching.png"))
-    QTest.qWait(650)
+    assert QSignalSpy(window._account_transition.fade.finished).wait(3000)
     assert not window._account_transition.isVisible() and not window._account_transition.clock.isActive()
     window.cfg.set(smooth_animations=False)
     window._show_account_menu();menu = window._account_menu
@@ -496,22 +499,20 @@ def test_oauth_client_secret_reused_across_accounts_and_disconnect(make_window, 
     window._on_anilist_login()
 
 
-def test_all_home_modules_load_without_fabricated_chapters(make_window, monkeypatch, tmp_path):
+def test_all_anime_home_modules_load(make_window, monkeypatch, tmp_path):
     from src.core.dashboard import preset, save_layout
-    from src.core.reading import ReadingLibrary
     from src.core.journal import Journal
     from src.core.media import MediaKey
     app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False)
-    path = window.controller.reading_tracker.path
-    ReadingLibrary(path, "Alice").save({"anilist_id": 7, "title": "Saved chapter"}, "12.50")
-    Journal(path, "Alice").save(MediaKey("MANGA", 7), "12.50", "Private note", [])
+    path = window.controller.private_path
+    Journal(path, "Alice").save(MediaKey("ANIME", 7), "12.50", "Private note", [])
     monkeypatch.setattr("src.anime.browse.catalogue", lambda *args: {"entries": [{"anilist_id": 1, "title": "Trending"}]})
     monkeypatch.setattr("src.anime.browse.recommendations", lambda *args: {"entries": [{"anilist_id": 2, "title": "Suggestion"}]})
     layout = preset(); layout["hidden"] = []
     save_layout(window.cfg, "Alice", layout)
     window.show(); app.processEvents()
     home = window._cinema_overview; home.refresh()
-    for task in (home.workspace.task, home.workspace.remote, home.reading_task):
+    for task in (home.workspace.task, home.workspace.remote):
         for _ in range(3):
             if not task.running:
                 break
@@ -519,12 +520,11 @@ def test_all_home_modules_load_without_fabricated_chapters(make_window, monkeypa
             task.completed.disconnect(loop.quit)
         assert not task.running
     sections = home.workspace.sections
-    assert sections["statistics"].results.count() == 2, sections["statistics"].notice.text()
+    assert sections["statistics"].results.count() == 1, sections["statistics"].notice.text()
     assert sections["journals"].results.count() == 1
     assert sections["recommendations"].results.count() == 1
     assert sections["trending"].results.count() == 1
-    assert sections["chapters"].results.count() == 0
-    assert "No reliable" in sections["chapters"].notice.text()
+    assert "chapters" not in sections and "reading" not in home.sections
     for theme in ("dark", "light", "oled"):
         window.cfg.set(theme=theme); window._apply_stylesheet()
         window.resize(600, 850); app.processEvents()
@@ -538,7 +538,7 @@ def test_scene_bookmarks_mini_and_spoiler_account_boundary(make_window, monkeypa
     from src.core.spoilers import set_level
     from src.ui.bookmarks import BookmarkDialog
     app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice", smooth_animations=False)
-    service = Bookmarks(PrivateStore(window.controller.reading_tracker.path, "Alice"))
+    service = Bookmarks(PrivateStore(window.controller.private_path, "Alice"))
     row = service.save({"media": "anilist:ANIME:1", "title": "Saved scene", "unit": "3", "timestamp": 42,
                         "note": "Secret scene", "url": "https://show.example/3", "spoiler": True})
     set_level(window.cfg, "Alice", "strict")
@@ -609,7 +609,7 @@ def test_rewind_resolution_provenance_and_backup_restore_ui(make_window, tmp_pat
     backup.restore(); wait(backup.task)
     assert window.controller._account_generation == generation+1
     assert "Restored 1" in backup.notice.text()
-    assert PrivateStore(window.controller.reading_tracker.path, "Alice").get("workspace", "restored-test")
+    assert PrivateStore(window.controller.private_path, "Alice").get("workspace", "restored-test")
     assert not rewind.current_account()
     backup.close(); backup.deleteLater(); rewind.close(); rewind.deleteLater()
 
@@ -629,44 +629,28 @@ def test_pending_sync_review_is_account_bound(make_window, tmp_path):
     dialog.deleteLater()
 
 
-def test_reading_round_trip_and_account_boundary(make_window, tmp_path):
-    from src.core.reading import ReadingLibrary
+def test_reading_navigation_and_controller_removed_preserving_legacy_records(make_window, tmp_path):
+    from src.core.private_store import PrivateStore
     app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice",
                               ui_layout="cinema", smooth_animations=False)
-    panel = window._reading
     entry = {"anilist_id": 12, "media_type": "MANGA", "title": "Reading test",
-             "chapters": 20, "genres": ["Drama"], "format": "MANGA"}
-    ReadingLibrary(tmp_path / "private.sqlite3", "Alice").save(entry, "3.5", note="Alice private")
-
-    def await_task(task):
-        if task.running:
-            loop = QEventLoop()
-            task.completed.connect(loop.quit)
-            QTimer.singleShot(3000, loop.quit)
-            loop.exec()
-            task.completed.disconnect(loop.quit)
-        assert not task.running
-
-    window._navigate(window._reading_tab_index)
-    await_task(panel.task)
-    assert window.stack.currentWidget() is panel
-    assert panel.grid.count() == 1
-    panel.open(panel.entries[0])
-    await_task(panel.task)
-    assert panel.chapter.text() == "3.5"
-    assert panel.note.toPlainText() == "Alice private"
-    panel.chapter.setText("Special 4")
-    panel.note.setPlainText("Still private")
-    panel.save()
-    await_task(panel.write_task)
-    assert panel.entry["chapter"] == "Special 4"
-    old_generation = panel.generation
+              "chapters": 20, "genres": ["Drama"], "format": "MANGA"}
+    store = PrivateStore(window.controller.private_path, "Alice")
+    store.put("reading", "anilist:MANGA:12", dict(entry, chapter="3.5", note="Alice private"))
+    old = store.get("reading", "anilist:MANGA:12")
+    assert not hasattr(window, "_reading")
+    assert not hasattr(window.controller, "reading_tracker")
+    assert not hasattr(window.controller, "reading_state")
+    for layout in ("classic", "modern", "cinema"):
+        window.cfg.set(ui_layout=layout); window._apply_stylesheet()
+        page = window.stack.currentWidget()
+        window._open_anime(entry)
+        assert window.stack.currentWidget() is page
+        assert window.tabbar.count() == 7
     window.controller.switch_anilist_account("Bob")
     window._populate_anilist_accounts()
-    assert not panel.note.toPlainText()
-    panel.receive((old_generation, "details"), {"entry": dict(entry, note="stale Alice")})
-    assert not panel.entry
-    assert ReadingLibrary(tmp_path / "private.sqlite3", "Bob").entries() == []
+    assert store.get("reading", "anilist:MANGA:12") == old
+    assert not PrivateStore(store.path, "Bob").list("reading")
 
 
 def test_removed_guides_migrate_dashboard_and_do_not_surface(make_window, tmp_path):
@@ -679,9 +663,9 @@ def test_removed_guides_migrate_dashboard_and_do_not_surface(make_window, tmp_pa
     app, window = make_window(ui_layout="cinema", current_tab=8, sidebar_order=[8,5,6,7,0],
                               dashboard_layouts={account_key(""): profile}, smooth_animations=False)
     window.show(); app.processEvents()
-    assert window.tabbar.count() == 8 and "Guides" not in window._page_names
+    assert window.tabbar.count() == 7 and "Guides" not in window._page_names
     assert "guides" not in SECTIONS and "guides" not in SCOPES
-    assert layout_for(window.cfg, "")["order"][0] == "reading"
+    assert layout_for(window.cfg, "")["order"][0] == "hero"
     store = PrivateStore(tmp_path / "private.sqlite3", "")
     store.put("guides", "archived", {"schema": 1, "title": "Archived guide", "entries": []})
     assert not any(row.get("workspace_kind") == "guides" for row in workspace_entries(store))
@@ -691,15 +675,11 @@ def test_removed_guides_migrate_dashboard_and_do_not_surface(make_window, tmp_pa
 
 def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_path):
     from PySide6.QtCore import Qt
-    from src.core.reading import ReadingLibrary
     from src.ui.insights import InsightsDialog
     from src.ui.dashboard import DashboardEditor
     from src.ui.quick_search import QuickSearch
     app, window = make_window(anilist_accounts=["Alice"], anilist_username="Alice",
                               ui_layout="cinema", smooth_animations=False)
-    library = ReadingLibrary(tmp_path / "private.sqlite3", "Alice")
-    library.save({"anilist_id": 12, "media_type": "MANGA", "title": "A book"}, "3.5")
-    library.complete(12, "3.5")
     def wait(task):
         if task.running:
             loop = QEventLoop(); task.completed.connect(loop.quit)
@@ -708,15 +688,15 @@ def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_pat
         assert not task.running
     window.show(); app.processEvents()
     dashboard = window._cinema_overview
-    wait(dashboard.reading_task)
-    dashboard.reading_at = 0; dashboard.refresh(); wait(dashboard.reading_task)
-    assert dashboard.reading_links.count() == 1
+    dashboard.refresh(); wait(dashboard.workspace.task)
+    assert "reading" not in dashboard.sections
     editor = DashboardEditor(window)
     editor.list.item(0).setCheckState(Qt.Unchecked)
+    moved = editor.list.item(2).data(Qt.UserRole)
     editor.list.setCurrentRow(2); editor.move(-1); editor.save()
     dashboard.apply_sections()
     assert dashboard.hero.isHidden()
-    assert window.cfg.data.dashboard_order[1] == "reading"
+    assert window.cfg.data.dashboard_order[1] == moved
     editor.deleteLater()
     window.settings_search.setText("performance")
     visible = [s for s in window._settings_sections if not s.isHidden()]
@@ -724,14 +704,16 @@ def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_pat
     window.settings_search.clear()
     assert all(not s.isHidden() for s in window._settings_sections)
     dialog = InsightsDialog(window); wait(dialog.task)
-    assert dialog.snapshot["confirmed_chapters"] == 1
-    assert dialog.snapshot["totals"]["reading_measured"] == 0
+    assert dialog.snapshot["mode"] == "Anime"
+    assert "confirmed_chapters" not in dialog.snapshot
+    assert "reading_measured" not in dialog.snapshot["totals"]
     dialog.close(); dialog.deleteLater()
     search = QuickSearch(window); search.present(); search.search.setText("> reading")
+    assert search.results.count() == 0
+    search.search.setText("> history")
     assert search.results.count() == 1
     search.activate_current()
-    assert window.stack.currentWidget() is window._reading
-    wait(window._reading.task)
+    assert window.tabbar.currentIndex() == window._history_tab_index
     search.deleteLater()
 
 
@@ -748,10 +730,8 @@ def test_expansion_narrow_layouts_and_spoiler_boundaries(make_window, tmp_path, 
     window.resize(600, 900); window.show(); app.processEvents()
     for mode in range(3):
         window.layout_combo.setCurrentIndex(mode)
-        for index, page in ((7, window._reading.library_page),):
-            window._navigate(index); app.processEvents()
-            wait(window._reading.task)
-            assert page.widget().width() <= page.viewport().width()
+        window._navigate(window._library_tab_index); app.processEvents()
+        assert window.stack.currentWidget().width() <= window.stack.width()
         window._navigate(window._settings_tab_index); window.settings_search.setText("performance")
         app.processEvents()
         assert window._settings_page.widget().width() <= window._settings_page.viewport().width()
@@ -954,7 +934,7 @@ def test_reminder_timer_delivers_once_per_account_and_keeps_schedule_on_error(ma
     from src.core.notifications import preferences
     from src.core.private_store import PrivateStore
     for account in ("Alice", "Bob"):
-        PrivateStore(window.controller.reading_tracker.path, account).put(
+        PrivateStore(window.controller.private_path, account).put(
             "workspace", "notifications", preferences({"quiet": False}))
     def wait():
         task = window._notifications.task
@@ -1577,6 +1557,56 @@ def test_history_loads_old_rows_in_batches_and_searches_all_entries(make_window)
     assert panel.count.text()=="1 entries"
 
 
+def test_history_scroll_signals_cannot_insert_during_reset_or_insert(make_window):
+    app, window = make_window()
+    panel = window._history_modern
+    panel.set_entries([{"title": f"Anime {n}", "episode": 1} for n in range(800)])
+    model = panel.list.model()
+    nested = []
+    def during_model_change(*_):
+        shown = panel._shown
+        # Exercise our slot directly: emitting a forged, out-of-range scrollbar
+        # signal also calls Qt's private scrolling slots with inconsistent state.
+        panel._maybe_append(1000000)
+        nested.append(panel._shown != shown)
+    model.modelAboutToBeReset.connect(during_model_change)
+    model.rowsAboutToBeRemoved.connect(during_model_change)
+    model.rowsAboutToBeInserted.connect(during_model_change)
+    panel.search.setText("Anime")
+    assert panel._shown == 250
+    panel._append_history()
+    assert panel._shown == 500
+    model.modelAboutToBeReset.disconnect(during_model_change)
+    model.rowsAboutToBeRemoved.disconnect(during_model_change)
+    model.rowsAboutToBeInserted.disconnect(during_model_change)
+    assert nested and not any(nested)
+    assert not panel._refreshing and not panel._appending
+    assert panel.list.updatesEnabled()
+    assert not panel._append_timer.isActive()
+
+
+def test_history_scroll_pagination_waits_for_layout_and_cancels_when_hidden(make_window):
+    app, window = make_window(smooth_animations=False)
+    panel = window._history_modern
+    window._on_recent([{"title": f"Anime {n}", "episode": 1} for n in range(800)])
+    window.show(); window._navigate(window._history_tab_index); app.processEvents()
+    bar = panel.list.verticalScrollBar()
+    assert bar.maximum() > 0
+    shown = panel._shown
+    bar.setValue(bar.maximum())
+    assert panel._shown == shown
+    assert panel._append_timer.isActive()
+    app.processEvents()
+    assert panel._shown == shown + 250
+    bar.setValue(bar.maximum())
+    assert panel._append_timer.isActive()
+    window._navigate(window._settings_tab_index)
+    assert not panel._append_timer.isActive()
+    shown = panel._shown
+    app.processEvents()
+    assert panel._shown == shown
+
+
 def test_image_cache_decodes_once_and_retains_high_resolution(make_window,tmp_path):
     from PySide6.QtGui import QImage,QColor
     app,window=make_window()
@@ -1867,9 +1897,8 @@ def test_stats_responsive_margins_and_readable_chart(make_window):
     if window._chart_view is not None:
         from PySide6.QtCore import Qt
         window._update_stats_chart([("2026-11-09", 1800), ("2026-11-10", 0)])
-        chart = window._chart_view.chart()
-        assert chart.axes(Qt.Horizontal)[0].categories() == ["09", "10"]
-        assert chart.axes(Qt.Vertical)[0].max() >= 1
+        assert window._chart_view.values == [("09", .5), ("10", 0)]
+        assert "2026-11-09: 0.50 hours" in window._chart_view.accessibleDescription()
         assert "Nov 09" in window._chart_caption.text()
 
 

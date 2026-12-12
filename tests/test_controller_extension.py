@@ -107,6 +107,11 @@ def test_overlay_controller_validates_skips_bookmarks_and_account_boundary(tmp_p
     ctrl._publish_overlay()
     state = ctrl.overlay.states([("1", payload)])["1"]
     assert state["media"] == "anilist:ANIME:20" and state["skip"] == interval
+    ctrl.cfg.set(browser_overlay_enabled=False)
+    ctrl._publish_overlay()
+    state = ctrl.overlay.states([("1", payload)])["1"]
+    assert state["overlayVisible"] is False
+    assert state["duration"] == 1200 and state["paused"] is False
     def command(identity, name, **extra):
         request = dict(id=identity, command=name, tab="1", session=state["session"], **extra)
         ctrl.overlay.submit(request)
@@ -154,6 +159,43 @@ def test_desktop_player_restore_requires_matching_episode_document_and_account(t
         ctrl.desktop_command({"id": pending, "command": "desktopConfirm"})
     ctrl.switch_anilist_account("Bob")
     assert ctrl.bookmark_snapshot() is None
+
+
+def test_handoff_and_replaced_player_do_not_create_coverage_or_sync(tmp_path, app, monkeypatch):
+    from src.anime.anilist import Media
+    from src.core.media import MediaKey
+    from src.core.private_store import PrivateStore
+    from src.core.timeline import Timeline
+    ctrl = make_controller(tmp_path)
+    ctrl.switch_anilist_account("Alice")
+    ctrl.cfg.set(anilist_sync_enabled=True, anilist_access_token="test-token", anilist_sync_account="Alice")
+    media = Media(20, title_english="Example")
+    monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (media, 100))
+    monkeypatch.setattr(ctrl, "_retry_pending_episodes", lambda: pytest.fail("Unexpected AniList sync"))
+    timeline = Timeline(PrivateStore(ctrl.private_path, "Alice"))
+    key = MediaKey("ANIME", 20)
+    def tick(at, position, player, seeks=0):
+        payload = dict(_payload(), documentID="top", tab="1", playerVersion=1,
+                       playerDocument="child", playerURL="https://player.example/watch")
+        payload["video"].update(currentTime=position, sampledAt=at, readyState=3, playerID=player, seekGeneration=seeks)
+        ctrl.extension.report(payload)
+        ctrl._tick_extension([("1", payload)])
+    tick(0, 1100, "one")
+    assert ctrl.recent.items()[0]["coverage"] == 0
+    point = ctrl.handoff_position(ctrl._account_generation, key.key, "5")
+    assert point == {"media": key.key, "unit": "5", "timestamp": 1100, "duration": 1200}
+    tick(5, 1105, "two")
+    assert timeline.episode(key, "5") is None
+    ctrl.request_player_action("seekTo", ctrl._account_generation, dict(point, url=_payload()["url"]))
+    assert ctrl.desktop_actions()[0]["playerID"] == "two"
+    tick(10, 1110, "two", 1)
+    assert timeline.episode(key, "5") is None
+    tick(15, 1115, "two", 1)
+    assert timeline.episode(key, "5")["intervals"] == [[1110, 1115]]
+    ctrl.set_incognito(True)
+    with pytest.raises(ValueError):
+        ctrl.handoff_position(ctrl._account_generation, key.key, "5")
+    assert not ctrl.desktop_actions()
 
 
 def test_detection_diagnostics_clear_old_player_and_reject_account_race(tmp_path, app, monkeypatch):
@@ -270,6 +312,14 @@ def test_anilist_sync_threshold_deduplication_and_token_change(tmp_path, app, mo
     assert not calls
     video.current_time = 900
     ctrl._maybe_sync_anilist(session, video)
+    assert not calls  # Seeking to the end alone is not measured completion.
+    from src.core.timeline import Timeline
+    from src.core.private_store import PrivateStore
+    from src.core.media import MediaKey
+    timeline = Timeline(PrivateStore(tmp_path / "private.sqlite3", "Alice"))
+    for start in range(0, 900, 20):
+        timeline.record(MediaKey("ANIME", 42), "1", 1000, (start, start+20, 20))
+    ctrl._maybe_sync_anilist(session, video)
     ctrl._maybe_sync_anilist(session, video)
     assert calls == [("first", (42, 1, 12))]
     ctrl.cfg.set(anilist_access_token="second", anilist_sync_enabled=False)
@@ -278,6 +328,35 @@ def test_anilist_sync_threshold_deduplication_and_token_change(tmp_path, app, mo
     ctrl.cfg.set(anilist_sync_enabled=True)
     ctrl._maybe_sync_anilist(session, video)
     assert len(calls) == 1  # a refreshed token for the same owner must not duplicate progress
+
+
+def test_complete_rewatch_neither_enqueues_nor_completes_first_viewing(tmp_path, app, monkeypatch):
+    from src.anime.anilist import Media
+    from src.browser.detectors import Detection
+    from src.core.controller import CurrentSession
+    from src.core.media import MediaKey
+    from src.core.private_store import PrivateStore
+    from src.core.timeline import Timeline, coverage
+
+    ctrl = make_controller(tmp_path)
+    ctrl.switch_anilist_account("Alice")
+    ctrl.cfg.set(anilist_sync_enabled=True, anilist_access_token="test", anilist_sync_account="Alice")
+    timeline = Timeline(PrivateStore(ctrl.private_path, "Alice"))
+    key = MediaKey("ANIME", 42)
+    video = VideoState(has_video=True, current_time=95, duration=100)
+    session = CurrentSession(Detection("site", "url", episode=2, video=video),
+                             Media(id=42, episodes=12), 100, 0, "episode")
+    monkeypatch.setattr(ctrl, "_retry_pending_episodes", lambda: pytest.fail("Unexpected AniList sync"))
+    timeline.record(key, "2", 100, (0, 10, 10))
+    cycle = timeline.start_cycle(key)
+    for start in range(0, 100, 20):
+        timeline.record(key, "2", 100, (start, start+20, 20))
+    ctrl._maybe_sync_anilist(session, video)
+    timeline.select_cycle(key, "first")
+    ctrl._maybe_sync_anilist(session, video)
+    assert coverage(timeline.episode(key, "2", cycle)) == 1
+    assert coverage(timeline.episode(key, "2")) == .1
+    assert not ctrl.sync_status()["pending"]
 
 
 def test_failed_episode_can_retry_after_leaving_tab(tmp_path, app, monkeypatch):
@@ -304,6 +383,12 @@ def test_failed_episode_can_retry_after_leaving_tab(tmp_path, app, monkeypatch):
     video = VideoState(has_video=True, duration=1000, current_time=950)
     session = CurrentSession(Detection('site', 'url', episode=5, video=video),
                              Media(id=20, title_romaji='Naruto', episodes=220), 100, 0, 'key')
+    from src.core.timeline import Timeline
+    from src.core.private_store import PrivateStore
+    from src.core.media import MediaKey
+    timeline = Timeline(PrivateStore(tmp_path / "private.sqlite3", "Alice"))
+    for start in range(0, 900, 20):
+        timeline.record(MediaKey("ANIME", 20), "5", 1000, (start, start+20, 20))
     ctrl._maybe_sync_anilist(session, video)
     assert ctrl.sync_status()['pending'] == ['Naruto · Episode 5']
     assert ctrl.sync_status()['error'] == 'AniList unavailable; retry queued.'

@@ -2,18 +2,17 @@
 from .private_store import account_key
 
 SECTIONS = {
-    "hero": "Now Playing", "watching": "Continue Watching", "reading": "Continue Reading",
-    "queue": "Smart Queue", "upcoming": "Upcoming Episodes", "chapters": "Upcoming Chapters",
+    "hero": "Now Playing", "watching": "Continue Watching",
+    "queue": "Smart Queue", "upcoming": "Upcoming Episodes",
     "recommendations": "Personalized Recommendations", "activity": "Recent Activity",
     "collections": "Pinned Collections",
-    "statistics": "Watching & Reading Statistics", "backlog": "Backlog Suggestions",
+    "statistics": "Watching Statistics", "backlog": "Backlog Suggestions",
     "journals": "Recent Journals", "bookmarks": "Scene Bookmarks", "trending": "Currently Trending",
     "shortcuts": "Shortcuts",
 }
 PRESETS = {
-    "balanced": ["hero", "watching", "reading", "queue", "upcoming", "collections", "shortcuts"],
+    "balanced": ["hero", "watching", "queue", "upcoming", "collections", "shortcuts"],
     "watching-focused": ["hero", "watching", "queue", "upcoming", "statistics"],
-    "reading-focused": ["reading", "queue", "chapters", "journals", "collections", "statistics"],
     "discovery-focused": ["recommendations", "trending", "backlog", "collections", "shortcuts"],
     "minimal": ["hero", "queue"],
 }
@@ -34,7 +33,7 @@ def validate_layout(value):
     for field in ("order", "hidden", "pinned"):
         rows = value.get(field, [])
         if isinstance(rows, list):
-            rows = [key for key in rows if key != "guides"]
+            rows = [key for key in rows if key not in {"guides", "reading", "chapters"}]
         if not isinstance(rows, list) or len(rows) > 100 or any(key not in SECTIONS for key in rows):
             raise ValueError("Invalid dashboard sections")
         result[field] = list(dict.fromkeys(rows))
@@ -42,7 +41,7 @@ def validate_layout(value):
     for field, allowed in (("sizes", {"small", "medium", "large"}), ("densities", {"comfortable", "compact"})):
         rows = value.get(field, {})
         if isinstance(rows, dict):
-            rows = {key: item for key, item in rows.items() if key != "guides"}
+            rows = {key: item for key, item in rows.items() if key not in {"guides", "reading", "chapters"}}
         if not isinstance(rows, dict) or any(key not in SECTIONS or item not in allowed for key, item in rows.items()):
             raise ValueError("Invalid dashboard display preference")
         result[field] = dict(rows)

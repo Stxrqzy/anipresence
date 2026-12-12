@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QLab
 from ..anime.browse import catalogue
 from ..core.media_identity import MediaIdentity, media_id, normalized_title
 from .tasks import LatestTask
+from .anime_list import OwnedList
 from .details import artwork_placeholder
 from .poster import draw_filled_pixmap
 from ..core.palette import parse_query
@@ -96,12 +97,12 @@ class QuickSearch(ReferenceDialog):
         self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
         layout.addWidget(self.search)
         scopes = QHBoxLayout(); self.scope_buttons = {}
-        for scope in ("anime", "reading", "settings", "collections"):
+        for scope in ("anime", "queue", "settings", "collections"):
             button = QPushButton("@"+scope); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, value=scope: self.set_scope(value))
             scopes.addWidget(button); self.scope_buttons[scope] = button
         scopes.addStretch(); layout.addLayout(scopes)
-        self.results=QListWidget();self.results.setWordWrap(True);layout.addWidget(self.results,1)
+        self.results=OwnedList();self.results.setWordWrap(True);layout.addWidget(self.results,1)
         self.results.setItemDelegate(SearchResultDelegate(self));self.results.setUniformItemSizes(True)
         self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         window._images.ready.connect(self.results.viewport().update)
@@ -129,7 +130,7 @@ class QuickSearch(ReferenceDialog):
         self.account_generation = w.controller._account_generation
         self.workspace_index=[]; self.recent_commands=[]
         self.index=search_index(w._library_modern.entries,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
-        account, path = w.controller.active_anilist_account, w.controller.reading_tracker.path
+        account, path = w.controller.active_anilist_account, w.controller.private_path
         anime, hide_adult = [dict(e) for e in w._library_modern.entries], w.cfg.data.hide_adult_content
         def work():
             from ..core.private_store import PrivateStore
@@ -168,9 +169,11 @@ class QuickSearch(ReferenceDialog):
                              ("account", "Open account and sync settings")])
             commands.extend([("mini", "Open floating mini companion"), ("bookmarks", "Open Scene Bookmarks"),
                              ("incognito", "Toggle Incognito privacy"), ("privacy", "Configure Incognito protections"),
-                             ("marketplace", "Open Integration Marketplace"),
+                             ("marketplace", "Open Extensions Marketplace"),
                              ("bookmark_current", "Bookmark current scene"), ("rewind", "Open cinematic Rewind"),
-                             ("backup", "Backup and restore private data")])
+                              ("backup", "Backup and restore private data")])
+            from .anime_hub import AnimeHub
+            commands.extend(("hub:"+page, "Open Anime "+page) for page in AnimeHub.PAGES)
             commands.sort(key=lambda pair: self.recent_commands.index(pair[0]) if pair[0] in self.recent_commands else 100)
             self.local = [{"title": title, "command": key, "search_source": "Command"}
                           for key, title in commands if all(word in title.casefold() for word in words)]
@@ -237,7 +240,7 @@ class QuickSearch(ReferenceDialog):
         if command:
             from ..core.palette import remember_command
             from ..core.private_store import PrivateStore
-            path, account = self.owner.controller.reading_tracker.path, self.owner.controller.active_anilist_account
+            path, account = self.owner.controller.private_path, self.owner.controller.active_anilist_account
             self.history_task.submit(self.account_generation, lambda: remember_command(PrivateStore(path, account), command))
         kind = entry.get("workspace_kind")
         if kind in {"collections", "queue"}:
@@ -247,13 +250,14 @@ class QuickSearch(ReferenceDialog):
             self.owner._open_bookmarks(identity=entry["workspace_id"])
         elif kind == "journals":
             from .journal import JournalDialog
-            key = "chapter" if entry.get("media_type") == "MANGA" else "episode"
-            dialog = JournalDialog(self.owner, dict(entry, **{key: entry.get("unit", "")}))
+            dialog = JournalDialog(self.owner, dict(entry, episode=entry.get("unit", "")))
             dialog.exec(); dialog.deleteLater()
         elif not command:
             self.owner._open_anime(entry)
         elif command.startswith("page:"):
             self.owner._navigate(int(command.split(":")[1]))
+        elif command.startswith("hub:"):
+            self.owner._open_anime_hub(command.split(":", 1)[1])
         elif command == "insights":
             self.owner._open_insights()
         elif command == "smart":

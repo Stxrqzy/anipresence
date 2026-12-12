@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton,
                                QLabel, QTreeWidget, QTreeWidgetItem)
 from ..core.media_identity import media_id
+from ..core.playback import episode_number
 from ..core.private_store import account_key
 
 
@@ -54,7 +55,7 @@ class ArcNavigator(QWidget):
             grouped = w.cfg.data.episode_views.get(account_key(w.controller.active_anilist_account)) == "grouped"
             self.mode.setCurrentIndex(int(grouped)); self.mode.blockSignals(False)
         self.state = d.episode_state()
-        target = int(d.entry.get("episode") or self.state.get("progress", 0)+1)
+        target = episode_number(d.entry.get("episode") or self.state.get("progress", 0)+1)
         if target != self.current_episode:
             self.selected_id = None
         self.current_episode = target
@@ -107,7 +108,7 @@ class ArcNavigator(QWidget):
                             (" · Cached metadata; refresh pending" if self.document.get("stale") else ""))
         self.notice.setToolTip("TMDB Episode Groups · type 5. Only confidently mapped episodes are grouped.")
         self.tree.blockSignals(True); self.tree.clear()
-        target = int(d.entry.get("episode") or self.state.get("progress", 0)+1)
+        target = self.current_episode
         active = next((a for a in self.rows if target in a["episode_numbers"]), None)
         selected = self.selected_id or (active["id"] if active else "unclassified")
         if grouped:
@@ -204,7 +205,7 @@ class ArcNavigator(QWidget):
         if not hasattr(d, "episode_count"):
             return
         numbers = d._arc_numbers if d._arc_numbers is not None else list(range(1, d.episode_count+1))
-        target = target or int(d.entry.get("episode") or self.state.get("progress", 0)+1)
+        target = target or self.current_episode
         d.ranges.blockSignals(True); d.ranges.clear()
         for offset in range(0, len(numbers), 12):
             chunk = numbers[offset:offset+12]

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anipresence:plugin-sdk:1:manifest",
+  "title": "AniPresence Plugin SDK 1 — Extension manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "name", "version", "description", "author", "license", "homepage", "compatibility", "permissions", "rules"],
+  "properties": {
+    "schema": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{2,63}$"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 100},
+    "version": {"$ref": "#/$defs/version"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "author": {"type": "string", "minLength": 1, "maxLength": 100},
+    "license": {"type": "string", "minLength": 1, "maxLength": 100},
+    "homepage": {"type": "string", "pattern": "^https://", "maxLength": 2000},
+    "rules": {"const": "rules.json"},
+    "icon": {"const": "icon.png"},
+    "compatibility": {
+      "type": "object", "additionalProperties": false,
+      "required": ["app_min", "app_max", "bridge_min", "sdk"],
+      "properties": {
+        "app_min": {"$ref": "#/$defs/version"},
+        "app_max": {"$ref": "#/$defs/version"},
+        "bridge_min": {"$ref": "#/$defs/version"},
+        "sdk": {"const": 1}
+      }
+    },
+    "permissions": {
+      "type": "object", "additionalProperties": false,
+      "required": ["domains", "capabilities"],
+      "properties": {
+        "domains": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "maxLength": 253}},
+        "embedded_domains": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "maxLength": 253}},
+        "capabilities": {"type": "array", "minItems": 1, "uniqueItems": true, "maxItems": 4,
+          "items": {"enum": ["anime.detect", "document.read", "metadata.read", "player.read"]}}
+      }
+    },
+    "aliases": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 100}},
+    "settings": {"type": "object", "maxProperties": 24,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,39}$"},
+      "additionalProperties": {"type": "object", "additionalProperties": false,
+        "required": ["type", "title", "default"],
+        "properties": {
+          "type": {"enum": ["string", "boolean", "number"]},
+          "title": {"type": "string", "minLength": 1, "maxLength": 100},
+          "default": {"type": ["string", "number", "boolean"], "maxLength": 500},
+          "enum": {"type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": true, "items": {"type": ["string", "number", "boolean"]}},
+          "minimum": {"type": "number"}, "maximum": {"type": "number"}
+        }
+      }
+    }
+  },
+  "$defs": {"version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})$"}}
+}

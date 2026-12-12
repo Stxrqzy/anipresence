@@ -14,7 +14,7 @@ from .private_store import account_key
 
 PROTECTIONS = {
     "presence": "Hide Discord presence",
-    "sync": "Pause anime and reading synchronization",
+    "sync": "Pause anime synchronization",
     "history": "Exclude activity history",
     "statistics": "Exclude measured statistics",
     "cloud": "Pause cloud companion synchronization",

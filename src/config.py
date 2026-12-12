@@ -53,8 +53,9 @@ class Config:
     rpc_enabled: bool = True
     rpc_broadcast: str = "discord"    # "discord" | "vencord" | "both"
     detection_enabled: bool = True
-    reading_measurement_enabled: bool = False
-    reading_presence_enabled: bool = False
+    mpv_enabled: bool = False
+    vlc_enabled: bool = False
+    vlc_password: str = field(default="", repr=False)
     browser_overlay_enabled: bool = False
     browser_overlay_exclusions: list = field(default_factory=list)
     browser_overlay_styles: dict = field(default_factory=dict)
@@ -79,7 +80,7 @@ class Config:
     performance_profile: str = "balanced"
     tv_mode: bool = False
     controller_navigation: bool = False
-    dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "reading", "shortcuts"])
+    dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "shortcuts"])
     dashboard_hidden: list = field(default_factory=list)
     dashboard_layouts: dict = field(default_factory=dict)
     dashboard_migrated: bool = False
@@ -146,6 +147,8 @@ class ConfigManager:
     def __init__(self, path=None):
         self._lock = threading.RLock()
         self.path = Path(path) if path else (APP_DIR / "config.json")
+        from .core.migrations.startup import prepare_preferences
+        prepare_preferences(self.path)
         self.data = Config()
         self._protector = system_protector()
         self.credential_error = ""

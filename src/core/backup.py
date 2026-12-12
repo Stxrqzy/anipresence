@@ -1,20 +1,24 @@
 """Versioned, credential-free backups and additive conflict-preserving restoration."""
 import copy
 import json
-import math
 import os
 import re
 import tempfile
 import time
 import zipfile
-from dataclasses import asdict
+import hashlib
+import io
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import __version__
-from ..config import Config
-from ..credentials import redact_credentials, SECRET_FIELDS
+from ..credentials import credential_values, redact_credentials, SECRET_FIELDS
 from .private_store import PrivateStore
-from .media import MediaKey, ReadingPosition
+from .backup_schema import validate_backup, COLLECTIONS as ACTIVE_COLLECTIONS
+from .migrations.backup_v2 import split_legacy_backup, recover_legacy_backup
+from .migrations.backup_file import read_bundle, _write_new, ACTIVE, LEGACY, MAX_BUNDLE
 
 MAX_BYTES = 100_000_000
 PREFERENCES = {
@@ -37,173 +41,248 @@ COLLECTIONS = {
 HISTORY_NAME = re.compile(r"(?:watchlog|recent)(?:-[\w]+)?\.json", re.UNICODE)
 
 
-def scrub(value):
+@dataclass(frozen=True)
+class BackupContents:
+    manifest: dict
+    legacy: dict | None = None
+    recoveries: dict = field(default_factory=dict)
+
+
+def contents(value):
+    """Validate before touching any profile; raw schema-1 input is split offline."""
+    if isinstance(value, BackupContents):
+        bundle = copy.deepcopy(value)
+    elif isinstance(value, dict) and value.get("schema") == 1:
+        bundle = BackupContents(*split_legacy_backup(value))
+    else:
+        bundle = BackupContents(copy.deepcopy(value))
+    validate_backup(bundle.manifest)
+    if bundle.legacy is not None:
+        recover_legacy_backup(bundle.manifest, bundle.legacy)
+    elif "legacy_archive" in bundle.manifest:
+        raise ValueError("The referenced recovery archive is missing")
+    if list(bundle.recoveries) != bundle.manifest.get("recovery_archives", []):
+        raise ValueError("Recovery archive references do not match members")
+    encoded_sizes = [len(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode())
+                     for value in (bundle.manifest, bundle.legacy) if value is not None]
+    if any(size > MAX_BYTES for size in encoded_sizes) or sum(encoded_sizes) > MAX_BUNDLE:
+        raise ValueError("Backup exceeds the expanded size limit")
+    budget = [MAX_BUNDLE-sum(encoded_sizes)]
+    for digest, raw in bundle.recoveries.items():
+        if not isinstance(raw, bytes) or len(raw) > MAX_BYTES or hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError("Invalid recovery archive bytes")
+        budget[0] -= len(raw)
+        active, legacy = read_bundle(io.BytesIO(raw), _budget=budget, _nested=True)
+        if active.get("schema") != 2 or legacy is None:
+            raise ValueError("Recovery archive must be a converted legacy backup")
+    return bundle
+
+
+def recovery_bytes(active, legacy):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, value in ((ACTIVE, active), (LEGACY, legacy)):
+            # Stable timestamps make repeated exports deduplicate the same archive.
+            info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, json.dumps(value, ensure_ascii=False, allow_nan=False,
+                                             sort_keys=True, separators=(",", ":")).encode())
+    raw = stream.getvalue()
+    read_bundle(io.BytesIO(raw))
+    return raw
+
+
+def profile_recoveries(cfg, store, accounts):
+    """Carry verified archival data forward without restoring it into active data."""
+    from .migrations.startup import prepare_database, prepare_preferences
+    from .migrations.preferences_v1 import _read, _verify_archive
+    recoveries = {}
+    budget = [MAX_BUNDLE]
+    for path in sorted((store.path.parent / "legacy/imports").glob("*.anipresence")):
+        if len(recoveries) >= 1000 or path.stat().st_size > min(MAX_BYTES, budget[0]):
+            raise ValueError("Too many or oversized recovery archives")
+        raw = path.read_bytes()
+        budget[0] -= len(raw)
+        active, legacy = read_bundle(io.BytesIO(raw), _budget=budget, _nested=True)
+        if active.get("schema") != 2 or legacy is None:
+            raise ValueError("Invalid imported recovery archive")
+        recoveries[hashlib.sha256(raw).hexdigest()] = raw
+    migration = prepare_database(store.path)
+    documents, sessions, preferences = [], [], {}
+    archived_size = 0
+    if migration:
+        from .migrations.reading_v1 import sqlite_uri
+        with closing(sqlite3.connect(sqlite_uri(migration["archive"]), uri=True)) as db:
+            for table, original in db.execute("SELECT table_name,original FROM records ORDER BY table_name,row_key"):
+                row = json.loads(original)
+                if table == "documents" and row["collection"] in COLLECTIONS:
+                    archived_size += len(original.encode())
+                    documents.append(dict(row, body=json.loads(row["body"])))
+                elif table == "reading_sessions":
+                    archived_size += len(original.encode())
+                    sessions.append(row)
+                if archived_size > MAX_BYTES:
+                    raise ValueError("Archived profile data exceeds the backup size limit")
+    preference_archive = prepare_preferences(cfg.path)
+    if preference_archive:
+        _, receipt = _read(preference_archive["archive"])
+        _verify_archive(receipt)
+        preferences = {key: value for key, value in receipt["fields"].items() if key in PREFERENCES}
+    if documents or sessions or preferences:
+        original = scrub({"schema": 1, "app_version": __version__, "created": 0, "accounts": accounts,
+                          "preferences": preferences, "documents": documents, "reading_sessions": sessions, "histories": {}},
+                         credential_values(cfg.data))
+        raw = recovery_bytes(*split_legacy_backup(original))
+        budget[0] -= len(raw)
+        read_bundle(io.BytesIO(raw), _budget=budget, _nested=True)
+        recoveries[hashlib.sha256(raw).hexdigest()] = raw
+    if len(recoveries) > 1000:
+        raise ValueError("Too many recovery archives")
+    return dict(sorted(recoveries.items()))
+
+
+def scrub(value, credentials=None):
+    # Do not rewrite unrelated profile data using secrets remembered by a
+    # previously opened configuration (e.g. a password equal to a cycle name).
     if isinstance(value, str):
-        return redact_credentials(value)
+        return redact_credentials(value, credentials=credentials)
     if isinstance(value, list):
-        return [scrub(v) for v in value]
+        return [scrub(v, credentials) for v in value]
     if isinstance(value, dict):
-        return {k: scrub(v) for k, v in value.items() if k not in SECRET_FIELDS and k != "protected_credentials"}
+        return {k: scrub(v, credentials) for k, v in value.items() if k not in SECRET_FIELDS and k != "protected_credentials"}
     return value
+
+
+def portable_body(row):
+    body = dict(row["body"])
+    if row["collection"] == "integrations":
+        body.pop("pending", None)
+        if body.get("origin") == "development":
+            body["enabled"] = False
+    elif row["collection"] == "workspace" and row["identity"] == "extension_preferences":
+        body.pop("developer", None)
+    return body
 
 
 def create_backup(cfg, directory, target):
     directory, target = Path(directory), Path(target)
     with cfg._lock:
+        credentials = credential_values(cfg.data)
         preferences = {k: copy.deepcopy(getattr(cfg.data, k)) for k in PREFERENCES}
         accounts = list(dict.fromkeys([*cfg.data.anilist_accounts, cfg.data.anilist_username]))
     store = PrivateStore(directory / "private.sqlite3", "")
     with store.connect() as db:
         db.execute("BEGIN")
-        documents = [dict(row, body=json.loads(row["body"])) for row in db.execute("SELECT * FROM documents")
-                     if row["collection"] in COLLECTIONS]
-        sessions = [dict(row) for row in db.execute("SELECT * FROM reading_sessions")]
-    histories = {}
+        documents, document_bytes = [], 0
+        for row in db.execute("SELECT * FROM documents"):
+            if row["collection"] not in ACTIVE_COLLECTIONS:
+                continue
+            document_bytes += len(row["body"].encode())
+            if document_bytes > MAX_BYTES or len(documents) >= 500000:
+                raise ValueError("Profile documents exceed the backup size limit")
+            document = dict(row, body=json.loads(row["body"]))
+            document["body"] = portable_body(document)
+            documents.append(document)
+    histories, history_bytes = {}, 0
     for path in directory.glob("*.json"):
         if HISTORY_NAME.fullmatch(path.name):
-            histories[path.name] = json.loads(path.read_text(encoding="utf-8"))
-    manifest = scrub({"schema": 1, "app_version": __version__, "created": time.time(),
+            remaining = MAX_BYTES-document_bytes-history_bytes
+            if path.stat().st_size > remaining:
+                raise ValueError("Profile history exceeds the backup size limit")
+            with path.open("rb") as stream:
+                raw = stream.read(remaining+1)
+            history_bytes += len(raw)
+            if len(raw) > remaining:
+                raise ValueError("Profile history exceeds the backup size limit")
+            histories[path.name] = json.loads(raw)
+    manifest = scrub({"schema": 2, "app_version": __version__, "created": time.time(),
                       "preferences": preferences, "accounts": accounts, "documents": documents,
-                      "reading_sessions": sessions, "histories": histories})
-    raw = json.dumps(manifest, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-    if len(raw) > MAX_BYTES:
-        raise ValueError("Backup exceeds the 100 MB uncompressed limit")
-    validate_backup(manifest)
+                      "histories": histories}, credentials)
+    recoveries = profile_recoveries(cfg, store, accounts)
+    if recoveries:
+        manifest["recovery_archives"] = list(recoveries)
+    bundle = contents(BackupContents(manifest, recoveries=recoveries))
+    members = {ACTIVE: bundle.manifest}
+    raw = {name: json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+           for name, value in members.items()}
+    raw.update({"legacy/recovery-"+digest+".anipresence": data for digest, data in recoveries.items()})
+    if any(len(value) > MAX_BYTES for value in raw.values()):
+        raise ValueError("Backup member exceeds the 100 MB uncompressed limit")
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, suffix=".tmp") as stream:
             temporary = Path(stream.name)
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("backup.json", raw)
+            for name, value in raw.items():
+                archive.writestr(name, value)
+        read_bundle(temporary, include_recoveries=True)
         os.replace(temporary, target)
     finally:
         if temporary:
             temporary.unlink(missing_ok=True)
-    return summary(manifest)
+    return summary(bundle)
 
 
-def summary(manifest):
-    return {"documents": len(manifest["documents"]), "sessions": len(manifest["reading_sessions"]),
+def summary(value):
+    bundle = contents(value)
+    manifest, legacy = bundle.manifest, bundle.legacy or {}
+    documents = len(legacy.get("documents", []))
+    sessions = len(legacy.get("reading_sessions", []))
+    for raw in bundle.recoveries.values():
+        _, archive = read_bundle(io.BytesIO(raw))
+        documents += len(archive["documents"])
+        sessions += len(archive["reading_sessions"])
+    return {"documents": len(manifest["documents"]),
+            "archived_documents": documents,
+            "archived_sessions": sessions,
+            "recovery_archives": len(bundle.recoveries) + int(bundle.legacy is not None),
             "histories": len(manifest["histories"]), "accounts": len([a for a in manifest["accounts"] if a])}
 
 
-def valid_owner(owner):
-    return owner == "local" or isinstance(owner, str) and bool(re.fullmatch(r"[a-f0-9]{64}", owner))
-
-
-def validate_backup(value):
-    if not isinstance(value, dict) or value.get("schema") != 1:
-        raise ValueError("Unsupported backup schema")
-    prefs = value.get("preferences")
-    if not isinstance(prefs, dict) or set(prefs)-PREFERENCES:
-        raise ValueError("Unsupported or credential-bearing backup preferences")
-    defaults = asdict(Config())
-    for key, setting in prefs.items():
-        if type(setting) is not type(defaults[key]):
-            raise ValueError(f"Invalid preference: {key}")
-    from .dashboard import validate_layout
-    for layout in prefs.get("dashboard_layouts", {}).values():
-        validate_layout(layout)
-    if any(level not in {"off", "standard", "strict"} for level in prefs.get("spoiler_profiles", {}).values()):
-        raise ValueError("Invalid spoiler settings")
-    accounts = value.get("accounts")
-    if (not isinstance(accounts, list) or len(accounts) > 500
-            or any(not isinstance(a, str) or len(a) > 100 or any(ord(c) < 32 for c in a) for a in accounts)):
-        raise ValueError("Invalid backup accounts")
-    documents, sessions, histories = value.get("documents"), value.get("reading_sessions"), value.get("histories")
-    if not isinstance(documents, list) or not isinstance(sessions, list) or len(documents)+len(sessions) > 500000:
-        raise ValueError("Invalid backup records")
-    seen = set()
-    for row in documents:
-        if not isinstance(row, dict):
-            raise ValueError("Invalid document")
-        owner, collection, identity, body = (row.get(k) for k in ("owner", "collection", "identity", "body"))
-        if (not valid_owner(owner) or collection not in COLLECTIONS or not isinstance(identity, str)
-                or not 1 <= len(identity) <= 200 or not isinstance(body, dict)
-                or type(row.get("revision")) is not int or row["revision"] < 1
-                or type(row.get("updated")) not in (int, float) or not math.isfinite(row["updated"])):
-            raise ValueError("Invalid document boundary")
-        key = owner, collection, identity
-        if key in seen:
-            raise ValueError("Duplicate backup document")
-        seen.add(key); PrivateStore._encode(body)
-        if collection == "arcs":
-            from .arcs import validate
-            validate(body)
-            if identity != str(body["anilist_id"]):
-                raise ValueError("Invalid arc correction identity")
-        elif collection == "integrations":
-            from .integrations import validate
-            package = validate(body.get("package"))
-            if identity != package["id"] or type(body.get("enabled")) is not bool:
-                raise ValueError("Invalid installed integration")
-            if body.get("previous"):
-                validate(body["previous"])
-        elif collection == "bookmarks":
-            from .bookmarks import validate_bookmark
-            validate_bookmark(body)
-        elif collection == "collections":
-            from .collections import validate_collection
-            validate_collection(body)
-        elif collection in {"guides", "guides_revisions"}:
-            from .legacy_guides import validate_guide
-            validate_guide(body)
-        elif collection == "evidence":
-            from .legacy_evidence import validate_span
-            spans = body.get("spans", [])
-            if not isinstance(spans, list) or len(spans) > 1000:
-                raise ValueError("Invalid archived evidence")
-            for span in spans:
-                validate_span(span)
-        elif collection == "reading":
-            MediaKey("MANGA", body.get("anilist_id")); ReadingPosition(body.get("chapter", ""), body.get("volume", ""))
-    for row in sessions:
-        if not isinstance(row, dict) or not valid_owner(row.get("owner")):
-            raise ValueError("Invalid reading session owner")
-        if any(row.get(key, 1) not in (0, 1) for key in ("history_visible", "statistics_visible")):
-            raise ValueError("Invalid reading privacy flags")
-        if MediaKey.parse(row.get("media", "")).kind.value != "MANGA":
-            raise ValueError("Invalid reading session media")
-        ReadingPosition(row.get("chapter", ""), row.get("volume", ""))
-        if (not isinstance(row.get("session"), str) or not 1 <= len(row["session"]) <= 100
-                or row.get("provenance") not in {"measured", "manual"} or row.get("completed") not in (0, 1)
-                or any(type(row.get(k)) not in (float, int) or not math.isfinite(row[k]) for k in ("started", "ended", "seconds"))
-                or not 0 <= row["seconds"] <= row["ended"]-row["started"] or row["started"] < 0):
-            raise ValueError("Invalid reading session")
-    if not isinstance(histories, dict) or len(histories) > 1000:
-        raise ValueError("Invalid history bundle")
-    for name, data in histories.items():
-        if not HISTORY_NAME.fullmatch(name) or "/" in name or "\\" in name:
-            raise ValueError("Invalid history filename")
-        if name.startswith("recent"):
-            if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
-                raise ValueError("Invalid recent history")
-        else:
-            if not isinstance(data, dict):
-                raise ValueError("Invalid watch history")
-            for field in ("days", "titles", "activity", "sections", "local_episodes", "progress_edits"):
-                if field in data and not isinstance(data[field], dict):
-                    raise ValueError("Invalid watch history field")
-            if any(type(n) not in (float, int) or not math.isfinite(n) or n < 0 for n in data.get("days", {}).values()):
-                raise ValueError("Invalid playback time")
-    return value
-
-
 def read_backup(path):
-    with zipfile.ZipFile(path) as archive:
-        if archive.namelist() != ["backup.json"] or archive.getinfo("backup.json").file_size > MAX_BYTES:
-            raise ValueError("Invalid backup archive or size")
-        with archive.open("backup.json") as stream:
-            raw = stream.read(MAX_BYTES+1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError("Backup is too large")
-    return validate_backup(json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid number"))))
+    manifest, legacy, recoveries = read_bundle(path, include_recoveries=True)
+    return contents(manifest if manifest.get("schema") == 1 else BackupContents(manifest, legacy, recoveries))
+
+
+def preserve_recovery(directory, bundle):
+    """Persist a complete reconstructable import before any active writes.
+
+    Digest-addressed bundles are deliberately outside private.sqlite3. Repeated
+    imports verify/reuse them; a failed restore may leave this harmless recovery
+    copy, but never installs its documents, sessions or synchronization jobs.
+    """
+    paths = []
+    from .migrations.preferences_v1 import _new_file
+    for digest, raw in bundle.recoveries.items():
+        path = Path(directory) / "legacy" / "imports" / (digest+".anipresence")
+        if not path.exists():
+            try:
+                _new_file(path, raw)
+            except FileExistsError:
+                pass
+        if path.stat().st_size != len(raw) or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError("Recovery destination contains different data")
+        paths.append(str(path))
+    if bundle.legacy is None:
+        return paths
+    path = Path(directory) / "legacy" / "imports" / (bundle.legacy["sha256"]+".anipresence")
+    if not path.exists():
+        try:
+            _write_new(path, {ACTIVE: bundle.manifest, LEGACY: bundle.legacy})
+        except FileExistsError:
+            pass
+    active, legacy = read_bundle(path)
+    if active != bundle.manifest or legacy != bundle.legacy:
+        raise ValueError("Recovery destination contains different data")
+    return [*paths, str(path)]
 
 
 def restore_backup(cfg, directory, manifest, restore_preferences=True):
     """Insert absent identities only. Existing records/files and all sync jobs win."""
-    validate_backup(manifest)
+    bundle = contents(manifest)
+    recovery = preserve_recovery(directory, bundle)
+    manifest = bundle.manifest
     directory = Path(directory); store = PrivateStore(directory / "private.sqlite3", "")
     inserted = skipped = 0
     created = []
@@ -212,13 +291,7 @@ def restore_backup(cfg, directory, manifest, restore_preferences=True):
         try:
             for row in manifest["documents"]:
                 changed = db.execute("INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?)",
-                    (row["owner"], row["collection"], row["identity"], row["revision"], row["updated"], store._encode(row["body"]))).rowcount
-                inserted += changed; skipped += not changed
-            fields = ("owner", "session", "media", "chapter", "volume", "started", "ended", "seconds", "completed", "provenance")
-            for row in manifest["reading_sessions"]:
-                changed = db.execute("INSERT OR IGNORE INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                                     (*tuple(row[k] for k in fields), row.get("history_visible", 1),
-                                      row.get("statistics_visible", 1))).rowcount
+                    (row["owner"], row["collection"], row["identity"], row["revision"], row["updated"], store._encode(portable_body(row)))).rowcount
                 inserted += changed; skipped += not changed
             for name, data in manifest["histories"].items():
                 path = directory / name
@@ -234,4 +307,5 @@ def restore_backup(cfg, directory, manifest, restore_preferences=True):
             for path in created:
                 path.unlink(missing_ok=True)
             raise
-    return {"inserted": inserted, "skipped": skipped, "histories": len(created)}
+    return {"inserted": inserted, "skipped": skipped, "histories": len(created),
+            "recovery_archive": recovery[0] if recovery else None, "recovery_archives": recovery}

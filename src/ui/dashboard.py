@@ -38,7 +38,7 @@ class SectionDelegate(QStyledItemDelegate):
         p.drawText(QRectF(rect.left()+63,rect.top(),width,rect.height()),Qt.AlignVCenter,
                    p.fontMetrics().elidedText(index.data(),Qt.ElideRight,width))
         key = index.data(Qt.UserRole)
-        icon = {"hero":0,"watching":0,"reading":7,"queue":3,"upcoming":2,"statistics":4}.get(key,3)
+        icon = {"hero":0,"watching":0,"queue":3,"upcoming":2,"statistics":4}.get(key,3)
         navigation_icon(icon,c["muted"].name()).paint(p,int(rect.right()-25),int(rect.center().y()-9),18,18)
         p.restore()
 

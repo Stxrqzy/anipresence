@@ -70,6 +70,18 @@ def test_prune_all():
     assert bridge.live_tabs() == []
 
 
+def test_report_retains_anime_protocol_only():
+    bridge = ExtensionBridge()
+    payload = {"tab": "one", "url": "https://anime.example/watch", "title": "Anime",
+               "episode": 12.5, "episodeTitle": "Special", "readerVersion": "2.0.0",
+               "documentID": "top", "visibility": "visible", "focused": True,
+               "video": {"hasVideo": True, "currentTime": 30},
+               "extensionData": {"declared": {"snapshot": {}}},
+               "playerVersion": 1, "playerDocument": "player", "playerURL": "https://player.example/"}
+    bridge.report(dict(payload, reading={"fraction": 0.9, "interactionAge": 2}, undeclared="discard"))
+    assert bridge.live_tabs() == [("one", payload)]
+
+
 # ------------------------------------------------------------------- HTTP
 def _start_bridge(token="secret"):
     bridge = ExtensionBridge(port=0, token=token)

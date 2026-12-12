@@ -98,17 +98,24 @@ def test_remote_already_ahead_acknowledges_and_account_change_cancels(monkeypatc
     assert not mutations
 
 
-def test_v2_upgrade_preserves_reading_documents_and_outbox(tmp_path):
+def test_v2_upgrade_archives_reading_intent_before_anime_queue_starts(tmp_path):
     path = tmp_path / "private.sqlite3"
-    store = PrivateStore(path, "Alice")
+    from legacy_data import LegacyStore
+    store = LegacyStore(path, "Alice")
     store.put("reading", "anilist:MANGA:7", {"chapter": "12.50"}, enqueue={"progress": 12})
     with store.connect() as db:
         db.execute("DROP TABLE anime_sync")
         db.execute("PRAGMA user_version=2")
     queue = AnimeSyncQueue(path, "Alice")
     enqueue(queue)
-    assert queue.store.get("reading", "anilist:MANGA:7")["body"]["chapter"] == "12.50"
-    assert queue.store.pending()[0]["body"] == {"progress": 12}
+    assert not queue.store.get("reading", "anilist:MANGA:7") and not queue.store.pending()
+    from src.core.migrations.reading_v1 import recover_legacy
+    import sqlite3, json
+    recovered = tmp_path / "recovered.sqlite3"
+    recover_legacy(path, tmp_path / "legacy/reading-v1.sqlite3", recovered)
+    with sqlite3.connect(recovered) as db:
+        assert json.loads(db.execute("SELECT body FROM documents WHERE collection='reading'").fetchone()[0])["chapter"] == "12.50"
+        assert json.loads(db.execute("SELECT body FROM outbox").fetchone()[0]) == {"progress": 12}
 
 
 def test_rebased_snapshot_can_be_newer_than_observation(monkeypatch):

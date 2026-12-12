@@ -14,18 +14,23 @@ _known = set()
 _lock = threading.Lock()
 
 
-def remember_credentials(config):
-    values = [config.anilist_access_token, config.anilist_client_secret, config.tmdb_credential, config.extension_token]
+def credential_values(config):
+    values = [config.anilist_access_token, config.anilist_client_secret, config.tmdb_credential, config.extension_token,
+              config.vlc_password]
     values.extend(config.anilist_sessions.values())
     values.extend(item.get("token") for item in config.companion_sessions.values() if isinstance(item, dict))
+    return {value for value in values if isinstance(value, str) and value}
+
+
+def remember_credentials(config):
     with _lock:
-        _known.update(value for value in values if isinstance(value, str) and value)
+        _known.update(credential_values(config))
 
 
-def redact_credentials(text):
+def redact_credentials(text, *, credentials=None):
     text = str(text)
     with _lock:
-        values = sorted(_known, key=len, reverse=True)
+        values = sorted(_known if credentials is None else credentials, key=len, reverse=True)
     for value in values:
         text = text.replace(value, "[credential]")
     return re.sub(r"(?i)(Bearer\s+)[^\s\"'<>]+", r"\1[credential]", text)
@@ -33,7 +38,7 @@ def redact_credentials(text):
 
 SECRET_FIELDS = {
     "anilist_access_token": "", "anilist_client_secret": "", "anilist_sessions": {},
-    "companion_sessions": {}, "tmdb_credential": "", "extension_token": "",
+    "companion_sessions": {}, "tmdb_credential": "", "extension_token": "", "vlc_password": "",
 }
 
 

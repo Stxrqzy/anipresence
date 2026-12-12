@@ -1,4 +1,4 @@
-"""Responsive cross-media activity explorer and resolution-independent Wrapped."""
+"""Responsive anime activity explorer and resolution-independent Wrapped."""
 from datetime import date, timedelta
 from PySide6.QtCore import Qt, QDate, QRectF, Signal, QTimer
 from PySide6.QtGui import QImage, QPainter, QColor, QFont, QLinearGradient, QPixmap
@@ -9,14 +9,13 @@ from .dialogs import ReferenceDialog
 from .cinema import action
 from .details import text
 from .tasks import LatestTask
-from ..core.insights import reading_summary, build_insights, export_insights
-from ..core.reading import ReadingLibrary
+from ..core.insights import build_insights, export_insights
 from ..core.watchlog import format_hours
 
 
 class SourceChart(QFrame):
     selected = Signal(str, object)
-    COLORS = {"anime_measured": "#b6a0ff", "anime_estimated": "#ffcc77", "reading_measured": "#65d9c4"}
+    COLORS = {"anime_measured": "#b6a0ff", "anime_estimated": "#ffcc77"}
 
     def __init__(self):
         super().__init__()
@@ -97,7 +96,7 @@ def wrapped_image(snapshot, width=1920, height=1080):
     draw((100, 165, 1720, 190), snapshot["personality"], 92, bold=True)
     draw((105, 365, 1710, 100), f"{snapshot['mode']} · {snapshot['start']} — {snapshot['end']}", 30)
     total = snapshot["totals"]
-    measured = total["anime_measured"]+total["reading_measured"]
+    measured = total["anime_measured"]
     for x, value, caption in ((100, format_hours(measured), "measured time"),
                               (700, str(snapshot["active_days"]), "recorded active days"),
                               (1300, str(snapshot["best_streak"]), "best streak · days")):
@@ -106,7 +105,7 @@ def wrapped_image(snapshot, width=1920, height=1080):
     draw((100, 780, 1720, 90), snapshot["explanation"], 32)
     draw((100, 930, 1720, 100),
          f"AniList estimates: {format_hours(total['anime_estimated'])} · Undated: {format_hours(total['undated'])}\n"
-         "Reading time is measured. Personality is a transparent local summary, not a psychological assessment.",
+         "Personality is a transparent local summary, not a psychological assessment.",
          24, "#b7b7ce")
     painter.end()
     return image
@@ -138,14 +137,14 @@ def activity_image(snapshot, width=1920, height=1080):
     for index, (key, color) in enumerate(SourceChart.COLORS.items()):
         painter.fillRect(QRectF(100+index*580, 935, 22, 22), QColor(color))
         painter.drawText(QRectF(140+index*580, 922, 530, 50), key.replace("_", " ").title())
-    painter.drawText(QRectF(100, 1000, 1720, 50), "Undated progress is excluded from this chart. Reading time is measured, never estimated.")
+    painter.drawText(QRectF(100, 1000, 1720, 50), "Undated progress is excluded. Measured playback and AniList estimates are separate sources.")
     painter.end()
     return image
 
 
 class InsightsDialog(ReferenceDialog):
     def __init__(self, owner):
-        super().__init__(owner, "Activity Explorer", "Your watching and reading, in perspective")
+        super().__init__(owner, "Activity Explorer", "Your anime watching, in perspective")
         self.owner = owner; self.generation = 0; self.snapshot = None
         self.account_generation = owner.controller._account_generation
         self.resize(1120, 800)
@@ -173,13 +172,12 @@ class InsightsDialog(ReferenceDialog):
         content = QWidget(); content.setObjectName("surfaceContent"); scroll.setWidget(content)
         body = QVBoxLayout(content); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(18)
         self.filters = row = QGridLayout()
-        self.mode = QComboBox(); self.mode.addItems(["Combined", "Anime", "Reading"])
         self.period = QComboBox(); self.period.addItems(["This month", "Last 30 days", "Last 90 days", "This year", "Last year", "All time", "Custom"])
         self.start = QDateEdit(); self.end = QDateEdit()
         for widget in (self.start, self.end):
             widget.setCalendarPopup(True); widget.setDisplayFormat("yyyy-MM-dd")
             widget.setMinimumDate(QDate(1970, 1, 1)); widget.setMaximumDate(QDate.currentDate())
-        row.addWidget(self.mode, 0, 0); row.addWidget(self.period, 0, 1)
+        row.addWidget(self.period, 0, 0, 1, 2)
         row.addWidget(self.start, 1, 0); row.addWidget(self.end, 1, 1)
         self.apply = action("Apply", self.load); row.addWidget(self.apply, 1, 2); body.addLayout(row)
         self.metric_grid = QGridLayout(); self.metrics = []
@@ -199,7 +197,7 @@ class InsightsDialog(ReferenceDialog):
         chart_body.addLayout(chart_top)
         self.chart = SourceChart(); self.chart.selected.connect(self.show_sources); chart_body.addWidget(self.chart)
         legend = QHBoxLayout()
-        for caption, color in (("Measured anime", "#b6a0ff"), ("AniList estimates", "#ffcc77"), ("Measured reading", "#65d9c4")):
+        for caption, color in (("Measured anime", "#b6a0ff"), ("AniList estimates", "#ffcc77")):
             dot = QFrame(); dot.setFixedSize(8, 8); dot.setStyleSheet(f"background:{color};border:0;border-radius:4px;")
             legend.addWidget(dot)
             label = text(caption, "dialogSubtitle")
@@ -255,7 +253,6 @@ class InsightsDialog(ReferenceDialog):
         self.task = LatestTask(self); self.task.completed.connect(self.receive)
         self.export_task = LatestTask(self); self.export_task.completed.connect(self.exported)
         self.period.currentIndexChanged.connect(self.range_changed)
-        self.mode.currentIndexChanged.connect(self.load)
         self.account_timer = QTimer(self); self.account_timer.setInterval(500)
         self.account_timer.timeout.connect(self.check_account); self.account_timer.start()
         self.navigate("Overview"); self.chart_mode("Days")
@@ -281,13 +278,13 @@ class InsightsDialog(ReferenceDialog):
         if not hasattr(self, "metrics"): return
         narrow = self.width() < 780
         wide = self.width() >= 980
-        for widget in (self.mode, self.period, self.start, self.end, self.apply):
+        for widget in (self.period, self.start, self.end, self.apply):
             self.filters.removeWidget(widget)
         if wide:
-            for column, widget in enumerate((self.mode, self.period, self.start, self.end, self.apply)):
+            for column, widget in enumerate((self.period, self.start, self.end, self.apply)):
                 self.filters.addWidget(widget, 0, column)
         else:
-            self.filters.addWidget(self.mode, 0, 0); self.filters.addWidget(self.period, 0, 1)
+            self.filters.addWidget(self.period, 0, 0, 1, 2)
             self.filters.addWidget(self.start, 1, 0); self.filters.addWidget(self.end, 1, 1)
             self.filters.addWidget(self.apply, 2, 0, 1, 2)
         self.rail.setFixedWidth(90 if narrow else 142)
@@ -357,14 +354,11 @@ class InsightsDialog(ReferenceDialog):
         if start > end:
             self.notice.setText("Start date must be before the end date."); return
         self.generation += 1
-        mode, all_time = self.mode.currentText(), self.period.currentText() == "All time"
+        all_time = self.period.currentText() == "All time"
         watchlog = self.owner.controller.watchlog
-        path, account = self.owner.controller.reading_tracker.path, self.owner.controller.active_anilist_account
         self.notice.setText("Calculating from local records…")
         def work():
-            library = ReadingLibrary(path, account)
-            reading = reading_summary(library.store, start, end)
-            return build_insights(watchlog.analytics(), reading, library.all_entries(), start, end, mode, all_time)
+            return build_insights(watchlog.analytics(), start, end, all_time=all_time)
         self.task.submit(self.generation, work)
 
     def receive(self, generation, result):
@@ -375,14 +369,13 @@ class InsightsDialog(ReferenceDialog):
         self.snapshot = result; total = result["totals"]
         self.chart_mode(next((name for name,b in self.chart_modes.items() if b.isChecked()), "Days"))
         for (_, label), value in zip(self.metrics, (
-                format_hours(total["anime_measured"]+total["reading_measured"]),
+                format_hours(total["anime_measured"]),
                 f"{len(result['titles']):,}", f"{result['active_days']:,}", f"{result['best_streak']:,} days")):
             label.setText(value)
-        self.summary.setText(f"{format_hours(total['anime_measured']+total['reading_measured'])} measured · "
+        self.summary.setText(f"{format_hours(total['anime_measured'])} measured · "
                              f"{result['active_days']} active days · {result['best_streak']} day best streak")
         self.sources.setText(f"Anime estimates: {format_hours(total['anime_estimated'])} · Undated: {format_hours(total['undated'])}\n"
-                             f"{result['unique_dated_episodes']} unique dated episodes · {result['confirmed_chapters']} confirmed chapters · "
-                             f"{result['confirmed_rereads']} explicit rereads")
+                             f"{result['unique_dated_episodes']} unique dated episodes")
         self.day_limit = 60; self.render_days()
         self.wrapped.setText(result["personality"]); self.explanation.setText(result["explanation"])
         self.notice.setText("\n".join(result["notes"]))
@@ -420,7 +413,7 @@ class InsightsDialog(ReferenceDialog):
 
     def show_sources(self, day, values):
         self.detail.setText(f"{day} · Anime measured {format_hours(values['anime_measured'])} · "
-                            f"Anime estimated {format_hours(values['anime_estimated'])} · Reading measured {format_hours(values['reading_measured'])}")
+                            f"Anime estimated {format_hours(values['anime_estimated'])}")
 
     def export(self, kind):
         if not self.snapshot or self.export_task.running:

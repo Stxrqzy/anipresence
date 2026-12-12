@@ -1,17 +1,38 @@
 # AniPresence
 
-Detect the anime you are watching in Google Chrome and mirror it to Discord
-Rich Presence automatically — cover art from AniList, episode number, playback
-progress, watching duration and quick links back to the site and AniList page.
-
-Functionally similar to PreMiD / Kaguya, but specialized for anime: it reads
-the **actual HTML5 video element** (via Chrome DevTools Protocol), so it knows
-the real `currentTime`, `duration` and play/pause state rather than guessing
-from the page title.
+AniPresence tracks anime playback in your browser, mpv or VLC on Windows.
+Keep a private episode timeline, sync progress with AniList and optionally show
+what you're watching on Discord. Browser tracking uses the HTML5 player through
+AniPresence Bridge or Chromium's DevTools Protocol.
 
 ---
 
 ## Features
+
+### Version 4.0.0 · The Community Update
+
+- **Extensions** brings the existing anime detectors into one Marketplace.
+  Manage them by account, review permissions and build a site Extension in
+  Developer Studio with the [AniPresence Plugin SDK](docs/sdk/1.0.0/README.md).
+- **Smart Episode Timeline** shows measured viewing, gaps, bookmarks and
+  available skip intervals. Start a separate rewatch, rate an episode or TMDB
+  arc, or share a position through a compatible paired Companion.
+- **Anime Universe** connects titles in your library. Explore Taste DNA,
+  AniList Radar, optional achievements and saved AnimeThemes tracks.
+- **Bridge 2.0** adds popup and side-panel controls. Reload the browser
+  extension and refresh existing tabs after upgrading.
+
+**Before upgrading:** close AniPresence and copy `%APPDATA%\AniPresence`.
+4.0 is anime-only. On first launch it moves legacy reading data into a separate
+local archive without editing AniList reading lists. Keep the `legacy` folder
+with the profile. 3.x cannot open the upgraded database.
+
+[4.0 user guide](docs/v4/GUIDE.md) · [Recovery](docs/v4/MIGRATION.md) ·
+[Validation and limitations](docs/v4/STATUS.md) · [Community setup](docs/community/SETUP.md).
+The local build includes official Extensions and local development tools.
+The public registry, add-on signing and hosted Companion upgrade require deployment.
+
+## Earlier releases
 
 ### Version 3.6.2 · TMDB story arcs
 
@@ -27,7 +48,7 @@ See the [architecture, live anime coverage and release report](docs/V3_6_2.md).
 
 ### Version 3.6 · Privacy, organization & touch
 
-- **Integration Marketplace** in Settings → Experience and Command Palette:
+- **Extensions Marketplace** in Settings → Experience and Command Palette:
   reviewed declarative detectors with install, update, rollback, enable/disable,
   reinstall, reset and uninstall.
 - **Incognito** from the header, tray, mini companion, Command Palette or
@@ -46,7 +67,7 @@ constrained package format and review process.
 
 Smart Queue and session budgets, Smart Collections, backlog decisions, a five-view
 bulk library editor, account Home layouts, Notification Center and scoped Command
-Palette extend the existing watching/reading workflow. A floating mini companion,
+Palette extend the watching workflow. A floating mini companion,
 account Spoiler Shield, independent scene bookmarks, cinematic Rewind and
 credential-free backup/restore complete the workspace.
 
@@ -393,7 +414,7 @@ with episode progress and scores, and reorganized Settings cards.
   and a disk cache (default 7-day TTL) to avoid hammering the API.
 - **Two-way AniList sync** — pulls your AniList list into the Library and Stats
   (the token makes this work for private profiles too) and pushes episode
-  progress after an episode reaches 90% playback; progress is never lowered.
+  progress after 90% measured coverage and 90% playback position; progress is never lowered automatically.
 - **Account indicator** — the active AniList account shows its profile picture
   in the sidebar and next to the account selector, so you know whose feed/stats
   you're looking at.
@@ -568,7 +589,8 @@ that they're viewing you in a server/friend list where activity is shown.
 
 ## Installation
 
-Requires **Python 3.10+** and **Chrome/Chromium**.
+The Windows installer includes Python. For source development with the SDK,
+use **Python 3.11+**. For playback, use [Bridge, Chromium, mpv or VLC](docs/v4/GUIDE.md).
 
 ```powershell
 git clone <this repo> AniPresence
@@ -711,8 +733,8 @@ works if the browser was started with `--remote-debugging-port`. To track your
 everyday browser tabs instead (any window, any profile, no relaunching), use
 the bundled extension:
 
-1. In AniPresence, note the two values logged at startup:
-   `Browser-extension bridge listening on 127.0.0.1:<port> (token: <token>)`.
+1. Start AniPresence with the browser bridge enabled. The log shows the
+   listening port. The pairing token stays out of the log.
 2. Open your browser's extension page (e.g. `chrome://extensions` for
    Chrome/Edge), enable **Developer mode**, then **Load unpacked** and select
    the `browser-extension\` folder (or the `extension` folder, when installed
@@ -720,16 +742,16 @@ the bundled extension:
 3. Open the extension's **Options** page. The port and token are usually
    filled in automatically (AniPresence writes `settings.json` into the folder
    on startup); hit **Test connection** to confirm. Only if you copied the
-   folder elsewhere do you need to type them manually.
+   folder elsewhere do you need to type them manually. See the
+   [Bridge 2.0 instructions](docs/v4/GUIDE.md#browser-playback) for Firefox.
 
 The extension reports the active player back to AniPresence, so tabs you open
 normally start showing in your Discord presence. It works alongside the CDP
 path: whichever reports first each poll wins, so PWA windows and regular tabs
 both work.
 
-The bridge only listens on `127.0.0.1` and requires the token (stored in
-`config.json` as `extension_token`) in every POST, so another site running in
-your browser can't spoof your presence.
+The bridge listens on `127.0.0.1` and requires its token on every POST.
+Treat the generated `settings.json` as private; never distribute it with a project.
 
 **Troubleshooting**: open AniPresence's **Log** tab — it prints
 `browser extension connected (token accepted)` on the first good report, or
@@ -821,9 +843,10 @@ sync. You can also paste an existing token into **AniList access token** and ena
   the authenticated viewer's own list, so it works for private profiles and
   reflects changes you make on AniList; without a token it falls back to the
   active account's public username list.
-- **Push (app → AniList).** After an episode reaches 90% playback, AniPresence
-  advances the token owner's progress (and marks the entry *Completed* on the
-  final episode). Progress is never lowered, and failures retry automatically.
+- **Push (app → AniList).** Automatic progress for a matched numbered episode
+  requires both 90% measured coverage and 90% playback position. Seeking ahead
+  does not fill gaps. Explicit rewatch cycles stay local. Automatic updates
+  never lower progress and retry failed requests.
 
 The token belongs to the account that receives updates; the username selector
 only controls the public fallback. The token is stored locally in `config.json`;
@@ -884,14 +907,14 @@ development repositories, host a public HTTPS JSON feed instead:
 
 ```json
 {
-  "version": "2.4.0",
-  "url": "https://your-host.example/AniPresence-Setup-2.4.0.exe",
+  "version": "4.0.0",
+  "url": "https://your-host.example/AniPresence-Setup-4.0.0.exe",
   "sha256": "<64-character SHA-256 hash>"
 }
 ```
 
 `scripts/build.ps1` creates `installer/update.json` with the installer hash and
-the expected GitHub release-asset URL. Publish the installer on release `v2.4.0`
+the expected GitHub release-asset URL. Publish the installer on release `v4.0.0`
 (or the version being built), or upload both files to your own host and adjust
 the feed URL. This app does not embed GitHub credentials for private releases.
 
@@ -938,30 +961,16 @@ keep it in sync:
 
 ```powershell
 # e.g. ISCC.exe with Inno Setup installed elsewhere
-& "C:\Users\tnahe\AppData\Local\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.9.5 AniPresence.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=4.0.0 AniPresence.iss
 ```
 
 ---
 
 ## Adding a new website
 
-Two ways, in `src/browser/detectors.py`:
-
-1. **Bespoke parser** (best): subclass `BaseDetector`, set `name` and `hosts`
-   (a list of compiled hostname regexes), implement `detect(ctx)` returning a
-   `Detection`, and add the instance to `DetectorRegistry.__init__`.
-2. **Quick fallback**: add an entry to `KNOWN_SITES` as `(host_regex,
-   "Site Name")`. The generic extractor then uses page-title + URL-slug
-   heuristics for that host.
-
-`PageContext` gives you `url`, `host`, `path`, `query`, `document_title`, and
-`next_data` (Crunchyroll's embedded JSON blob) to build the detection from.
-
----
-
-## Project status
-
-The project is production-ready in structure; site parsers are the part most
-likely to need maintenance as websites change. Contributions and additional
-site parsers are welcome.
-"# anipresence" 
+Choose **Extensions → Create Extension** or start with
+`python -m anipresence_sdk init my-site --template html5 --domain anime.example.com`.
+Test against local fixtures and review the declared permissions before enabling.
+See the [SDK reference](docs/sdk/1.0.0/README.md) and
+[submission workflow](docs/community/SETUP.md). Native adapters are part of
+the desktop application and require a desktop release to change.

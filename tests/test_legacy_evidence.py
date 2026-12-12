@@ -1,5 +1,5 @@
 import pytest
-from src.core.legacy_evidence import validate_span
+from src.core.migrations.legacy_evidence import validate_span
 
 
 def test_evidence_preserves_special_chapters_and_conflicting_claims(tmp_path):

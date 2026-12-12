@@ -132,17 +132,11 @@ class Overview(Page):
         watch_body.addLayout(row)
         self.grid = QGridLayout(); self.grid.setSpacing(14); watch_body.addLayout(self.grid)
         self.empty = text("Your next episode will be waiting here.", "cinemaMuted"); watch_body.addWidget(self.empty)
-        reading = QWidget(); reading_body = QVBoxLayout(reading); reading_body.setContentsMargins(0, 0, 0, 0)
-        self.sections["reading"] = reading
-        reading_body.addWidget(text("Continue Reading", "cinemaHeading"))
-        self.reading_links = QVBoxLayout(); reading_body.addLayout(self.reading_links)
-        self.reading_empty = text("Save a title in Reading to continue it here.", "cinemaMuted")
-        reading_body.addWidget(self.reading_empty)
         shortcuts = QWidget(); shortcut_body = QVBoxLayout(shortcuts); shortcut_body.setContentsMargins(0, 0, 0, 0)
         self.sections["shortcuts"] = shortcuts
         shortcut_body.addWidget(text("Your space", "cinemaHeading"))
         links = QGridLayout()
-        for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3), ("Reading", 7))):
+        for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3))):
             links.addWidget(action(caption, lambda checked=False, i=index: self.window()._navigate(i)), position//2, position%2)
         links.addWidget(action("Smart Queue", lambda: self.window()._open_organization()), 2, 0)
         links.addWidget(action("Collections & backlog", lambda: self.window()._open_organization("Collections")), 2, 1)
@@ -154,9 +148,6 @@ class Overview(Page):
         self.body.addStretch()
         self.cards = []
         self.payload = {}
-        from .tasks import LatestTask
-        self.reading_task = LatestTask(self); self.reading_task.completed.connect(self.reading_loaded)
-        self.reading_generation = None; self.reading_at = 0
         from .home_sections import HomeSections
         self.dashboard_profile = {"hidden": [], "sizes": {}, "densities": {}}
         self.workspace = HomeSections(self)
@@ -165,7 +156,6 @@ class Overview(Page):
         from .dashboard import DashboardEditor
         dialog = DashboardEditor(self.window())
         if dialog.exec():
-            self.reading_at = 0
             self.refresh()
         dialog.deleteLater()
 
@@ -182,36 +172,6 @@ class Overview(Page):
             section.setVisible(key not in profile["hidden"])
         self.hero.setMinimumHeight({"small": 240, "medium": 350, "large": 440}[profile["sizes"].get("hero", "medium")])
 
-    def load_reading(self):
-        w = self.window(); generation = w.controller._account_generation
-        if generation != self.reading_generation:
-            clear(self.reading_links); self.reading_empty.show()
-            self.reading_at = 0; self.reading_generation = generation
-        if (not self.isVisible() or w.isMinimized() or time.monotonic()-self.reading_at < 30
-                or "reading" in self.dashboard_profile["hidden"]):
-            return
-        self.reading_at = time.monotonic()
-        path, account, hide_adult = w.controller.reading_tracker.path, w.controller.active_anilist_account, w.cfg.data.hide_adult_content
-        def work():
-            from ..core.reading import ReadingLibrary
-            rows = [dict(e, media_type="MANGA") for e in ReadingLibrary(path, account).all_entries()
-                    if e.get("list_status") in {"CURRENT", "REPEATING"} and not (hide_adult and e.get("is_adult"))]
-            rows.sort(key=lambda e: e.get("local_updated", 0), reverse=True)
-            return {"entries": rows[:6]}
-        self.reading_task.submit(generation, work)
-
-    def reading_loaded(self, generation, result):
-        if generation != self.window().controller._account_generation:
-            return
-        clear(self.reading_links)
-        entries = result.get("entries") or []
-        self.reading_empty.setVisible(not entries)
-        self.reading_empty.setText(result.get("error") or "Save a title in Reading to continue it here.")
-        limit = {"small": 2, "medium": 4, "large": 6}[self.dashboard_profile["sizes"].get("reading", "medium")]
-        for entry in entries[:limit]:
-            label = f"{entry['title']} · Chapter {entry.get('chapter') or '—'}"
-            self.reading_links.addWidget(action(label, lambda checked=False, e=entry: self.window()._open_anime(e)))
-
     def activate(self):
         if self.payload:
             self.window()._open_anime(self.payload)
@@ -221,7 +181,7 @@ class Overview(Page):
     def refresh(self, refresh_cards=True):
         w = self.window(); e = w._current_payload or {}
         self.payload = e
-        self.apply_sections(); self.load_reading()
+        self.apply_sections()
         self.workspace.refresh()
         if not self.isVisible() or w.isMinimized():
             return
@@ -276,7 +236,6 @@ class Overview(Page):
 
     def hideEvent(self, event):
         super().hideEvent(event)
-        self.reading_task.cancel_pending()
         self.workspace.task.cancel_pending(); self.workspace.remote.cancel_pending()
         self.workspace.signature = None
 

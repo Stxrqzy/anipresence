@@ -41,7 +41,7 @@ class CinemaDetails(DetailsPage):
         old=self.takeWidget()
         host=Scene()
         for widget in (self.notice,self.retry,self.poster,self.logo,self.title,self.metadata,self.synopsis,self.expand,
-                       self.watch,self.ranges,self.arc_navigator,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.bookmarks,self.queue):
+                       self.watch,self.ranges,self.arc_navigator,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.bookmarks,self.queue,self.timeline):
             widget.setParent(host)
         self.setWidget(host);self.hero=host
         self.body=QVBoxLayout(host);self.body.setContentsMargins(30,24,30,30);self.body.setSpacing(24)
@@ -54,6 +54,7 @@ class CinemaDetails(DetailsPage):
         self.body.addLayout(extras)
         workspace = QHBoxLayout(); workspace.addWidget(self.queue); workspace.addWidget(self.bookmarks); workspace.addStretch()
         self.body.addLayout(workspace)
+        self.body.addWidget(self.timeline)
         self.body.addWidget(self.edit_feedback)
         self.split=QGridLayout();self.split.setHorizontalSpacing(36);self.body.addLayout(self.split)
         self.rail=QWidget();self.rail.setObjectName("surfaceContent");left=QVBoxLayout(self.rail);left.setContentsMargins(0,0,0,0);left.setSpacing(20)
@@ -158,7 +159,8 @@ class CinemaDetails(DetailsPage):
         self.ranges.blockSignals(True);self.ranges.clear()
         self.episode_count=known_episode_count(e)
         for start in range(1,self.episode_count+1,12):self.ranges.addItem(f"{start}–{min(start+11,self.episode_count)}",start)
-        target=max(1,int(self.resume.get("episode") or 1))
+        from .playback import episode_number
+        target=max(1,episode_number(self.resume.get("episode")))
         if self.episode_count:self.ranges.setCurrentIndex(min(self.ranges.count()-1,(target-1)//12))
         self.ranges.blockSignals(False);self.render_episodes()
         self.arc_navigator.refresh()

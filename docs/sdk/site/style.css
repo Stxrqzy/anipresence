@@ -1,0 +1,16 @@
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",system-ui,sans-serif;background:#111015;color:#e8e5ef}
+*{box-sizing:border-box}body{margin:0}header{display:flex;gap:32px;align-items:center;padding:24px 5%;border-bottom:1px solid #302b3a;background:#15121c}
+.brand{font-weight:750;font-size:22px}header span:last-child{color:#b4a9c9}b{color:#d8c9f4}
+.layout{display:grid;grid-template-columns:260px minmax(0,850px);gap:56px;max-width:1250px;margin:0 auto;padding:40px 28px}
+aside{position:sticky;top:24px;align-self:start}label{display:block;font-size:13px;margin-bottom:10px;color:#c2b6d6}
+input{width:100%;border:1px solid #524367;border-radius:8px;background:#1d1826;color:#f4edff;padding:12px;font:inherit}
+input:focus{outline:2px solid #ab84e7;outline-offset:2px}nav,.schemas{display:flex;flex-direction:column;gap:10px}
+nav a{padding:5px 0}.schemas{margin-top:30px;padding-top:20px;border-top:1px solid #342b42}a{color:#c1a0ef;text-decoration:none}
+a:hover{text-decoration:underline}#results,.intro{color:#aaa0b8}#results{font-size:12px}h1{font-size:clamp(28px,4vw,42px);line-height:1.15;margin-top:0}
+h2{font-size:24px;margin-top:0}section{padding:28px 0;border-bottom:1px solid #302b3a;scroll-margin-top:24px}p{line-height:1.7;margin:14px 0}
+pre{overflow:auto;background:#1a1522;border:1px solid #34283f;padding:18px;border-radius:8px;line-height:1.6}
+code{font-family:Consolas,ui-monospace,monospace;font-size:.92em;color:#d8bcff;overflow-wrap:anywhere}pre code{overflow-wrap:normal;color:#e5d4fa}
+.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th,td{padding:12px;text-align:left;border-bottom:1px solid #332b3d;line-height:1.5}
+th{color:#cab4e9}.list-item{padding-left:12px}main{min-width:0}[hidden]{display:none!important}
+@media(max-width:780px){.layout{grid-template-columns:1fr;gap:26px;padding:24px 20px}aside{position:static}nav{display:grid;grid-template-columns:1fr 1fr}.schemas{flex-direction:row;flex-wrap:wrap;font-size:13px}header{gap:18px;font-size:14px}}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}

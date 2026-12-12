@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
+from contextlib import closing
 import sys
 import time
 
@@ -41,37 +43,96 @@ def verify_files(folder):
         "src.core.backup", "src.core.rewind", "src.ui.organization", "src.ui.library_editor",
         "src.ui.home_sections", "src.ui.notifications", "src.ui.mini_companion", "src.ui.bookmarks",
         "src.ui.backup", "src.ui.rewind", "src.ui.notification_service", "src.ui.spoilers",
-        "src.anime.music", "src.anime.people", "src.anime.reading",
-        "src.anime.skip", "src.anime.smart_search", "src.browser.readers", "src.browser.sites",
-        "src.core.legacy_evidence", "src.core.legacy_guides", "src.core.insights", "src.core.journal",
-        "src.core.media", "src.core.overlay", "src.core.private_store", "src.core.reading",
-        "src.core.reading_session", "src.core.reading_tracker", "src.ui.controller_navigation",
+        "src.anime.music", "src.anime.people",
+        "src.anime.skip", "src.anime.smart_search", "src.browser.sites",
+        "src.core.migrations.legacy_evidence", "src.core.migrations.legacy_guides", "src.core.insights", "src.core.journal",
+        "src.core.media", "src.core.overlay", "src.core.private_store", "src.core.backup_schema",
+        "src.core.migrations.backup_v1", "src.core.migrations.backup_v2", "src.core.migrations.backup_file",
+        "src.core.migrations.startup", "src.core.migrations.reading_v1", "src.core.migrations.preferences_v1",
+        "src.ui.controller_navigation",
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
-        "src.ui.reading", "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
+        "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
         "src.core.privacy", "src.core.arcs", "src.core.integrations",
         "src.ui.incognito", "src.ui.arcs", "src.ui.marketplace", "src.ui.touch",
         "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.anime.tmdb_arcs",
+        "src.core.extension_registry", "src.core.extension_developer", "src.core.extension_updates",
+        "src.browser.official", "src.core.anime_hub", "src.core.continuity", "src.core.timeline",
+        "src.core.local_players", "src.ui.anime_hub", "src.ui.timeline", "src.ui.extension_studio",
+        "anipresence_sdk.__main__", "anipresence_sdk.packages", "anipresence_sdk.runtime",
+        "anipresence_sdk.snapshots", "anipresence_sdk.templates", "anipresence_sdk.trust",
+        "anipresence_sdk.validation", "anipresence_sdk.testing", "anipresence_sdk.submission",
+        "jsonschema", "jsonschema_specifications", "cryptography", "regex", "bs4",
     }
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
-    assert not {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence"} & set(archive.toc), "Removed feature in package"
+    removed = {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence",
+               "src.anime.reading", "src.browser.readers", "src.core.reading", "src.core.reading_session",
+               "src.core.reading_tracker", "src.ui.reading"}
+    assert not removed & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
     for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
                    "src.anime.tmdb_arcs", "src.anime.tmdb", "src.core.arcs", "src.core.artwork",
                    "src.core.presence", "src.core.spoilers", "src.core.controller", "src.config",
-                   "src.ui.presence_designer", "src.ui.app"):
+                   "src.ui.presence_designer", "src.ui.app", "src.core.timeline", "src.core.integrations",
+                   "src.core.extension_registry", "src.ui.marketplace", "src.ui.extension_studio",
+                   "src.core.migrations.reading_v1", "anipresence_sdk.runtime"):
         frozen = archive.extract(module)
         source = (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
         assert frozen == compile(source, frozen.co_filename, "exec"), f"Frozen details code mismatch: {module}"
     assert not (folder / "_internal/assets/arcs.json").exists(), "Legacy bundled arc source in package"
+    assert not (folder / "_internal/assets/integrations/webtoon-1.0.0.json").exists()
+    assert list((folder / "_internal/jsonschema_specifications/schemas").rglob("metaschema.json")), "Missing JSON Schema data"
     for relative in ("assets/integrations/LICENSE.txt",
+                     *[str(p.relative_to(ROOT)) for p in (ROOT / "anipresence_sdk/schemas").glob("*.json")],
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations").glob("*.json")]):
         assert (folder / "_internal" / relative).read_bytes() == (ROOT / relative).read_bytes(), f"Data mismatch: {relative}"
     return {"version": __version__, "frozen_modules": len(expected),
             "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
 
 
-def launch(folder, output, layout, tab):
+def launch(folder, output, layout, tab, *, upgrade=False):
+    profile = output / (layout+"-upgrade" if upgrade else layout)
+    profile.mkdir()
+    data = profile / "AniPresence"
+    data.mkdir()
+    config = data / "config.json"
+    if upgrade:
+        sys.path.insert(0, str(ROOT / "tests"))
+        from legacy_data import LegacyStore, add_session
+        store = LegacyStore(data / "private.sqlite3", "Alice")
+        store.put("reading", "anilist:MANGA:1", {"chapter": "12.50"},
+                  enqueue={"media": "anilist:MANGA:1", "changes": {"remove": True}})
+        store.put("journal", "anilist:ANIME:1:2", {"media": "anilist:ANIME:1", "note": "Preserved"})
+        add_session(store)
+    config.write_text(json.dumps({
+        "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
+        "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
+        "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
+        "hotkey_toggle": "", "hotkey_pause": "", "hotkey_clear": "", "hotkey_next": "", "hotkey_bookmark": "", "hotkey_incognito": "",
+        "ui_layout": layout, "current_tab": tab, "navigation_version": 2,
+        **({"reading_measurement_enabled": True, "dashboard_order": ["hero", "reading", "watching"]} if upgrade else {}),
+    }), encoding="utf-8")
+    startup = run_application(folder, profile, __version__)
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    assert settings["ui_layout"] == layout and "reading_measurement_enabled" not in settings
+    with closing(sqlite3.connect(data / "private.sqlite3")) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='reading_sessions'").fetchone()
+        if upgrade:
+            assert not db.execute("SELECT 1 FROM documents WHERE collection='reading'").fetchone()
+            assert not db.execute("SELECT 1 FROM outbox").fetchone()
+            assert json.loads(db.execute("SELECT body FROM documents WHERE collection='journal'").fetchone()[0])["note"] == "Preserved"
+            assert (data / "legacy/preferences-v1.json").is_file()
+            from src.core.migrations.reading_v1 import recover_legacy
+            recovered = profile / "recovered.sqlite3"
+            recover_legacy(data / "private.sqlite3", data / "legacy/reading-v1.sqlite3", recovered)
+            with closing(sqlite3.connect(recovered)) as restored:
+                assert restored.execute("SELECT chapter FROM reading_sessions").fetchone()[0] == "12.50"
+                assert restored.execute("SELECT count(*) FROM outbox").fetchone()[0] == 1
+    return {"layout": layout, "tab": tab, "upgrade": upgrade, "visible_startup_seconds": startup, "exit_code": 0}
+
+
+def run_application(folder, profile, version):
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
@@ -80,16 +141,8 @@ def launch(folder, output, layout, tab):
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.PostMessageW.restype = wintypes.BOOL
-    profile = output / layout
-    profile.mkdir()
-    config = profile / "test-config.json"
-    config.write_text(json.dumps({
-        "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
-        "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
-        "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
-        "hotkey_toggle": "", "hotkey_pause": "", "hotkey_clear": "", "hotkey_next": "", "hotkey_bookmark": "", "hotkey_incognito": "",
-        "ui_layout": layout, "current_tab": tab, "navigation_version": 2,
-    }), encoding="utf-8")
+    config = profile / "AniPresence/config.json"
+    layout = profile.name
     env = dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(profile))
     process = subprocess.Popen([str(folder / "AniPresence.exe"), "--config", str(config)],
                                cwd=folder, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -106,7 +159,7 @@ def launch(folder, output, layout, tab):
                 if pid.value == process.pid and user32.IsWindowVisible(hwnd):
                     title = ctypes.create_unicode_buffer(256)
                     user32.GetWindowTextW(hwnd, title, len(title))
-                    if title.value == f"AniPresence {__version__}":
+                    if title.value == f"AniPresence {version}":
                         matches.append(hwnd)
                 return True
             user32.EnumWindows(visit, 0)
@@ -122,25 +175,73 @@ def launch(folder, output, layout, tab):
         if log.exists():
             content = log.read_text(encoding="utf-8")
             assert "[ERROR]" not in content and "Traceback" not in content, f"Errors in {layout} log"
-        return {"layout": layout, "tab": tab, "visible_startup_seconds": startup, "exit_code": 0}
+        return startup
     finally:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=10)
 
 
+def check_previous_profile(previous, folder, output):
+    """Use a real 3.6.2-generated profile and DPAPI credential, then restart 4.x."""
+    from src.credentials import unseal, system_protector
+    profile = output / "from-3.6.2"
+    profile.mkdir()
+    data = profile / "AniPresence"
+    data.mkdir()
+    config = data / "config.json"
+    config.write_text(json.dumps({
+        "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
+        "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
+        "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
+        "ui_layout": "cinema", "navigation_version": 2, "current_tab": 7,
+        "reading_measurement_enabled": True, "accent": "#9944dd",
+    }), encoding="utf-8")
+    old = run_application(previous, profile, "3.6.2")
+    before = json.loads(config.read_text(encoding="utf-8"))
+    token = unseal(before["protected_credentials"], system_protector())["extension_token"]
+    assert token and before["reading_measurement_enabled"]
+    database = data / "private.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        db.execute("INSERT INTO reading_sessions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                   ("local", "legacy", "anilist:MANGA:1", "7.50", "", 1, 3, 2, 0, "measured", 1, 0))
+        db.commit()
+    upgrade = run_application(folder, profile, __version__)
+    archive = data / "legacy/reading-v1.sqlite3"
+    digest = hashlib.sha256(archive.read_bytes()).digest()
+    restart = run_application(folder, profile, __version__)
+    assert digest == hashlib.sha256(archive.read_bytes()).digest()
+    after = json.loads(config.read_text(encoding="utf-8"))
+    assert unseal(after["protected_credentials"], system_protector())["extension_token"] == token
+    assert after["accent"] == before["accent"] and "reading_measurement_enabled" not in after
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='reading_sessions'").fetchone()
+    from src.core.migrations.reading_v1 import recover_legacy
+    recovered = profile / "recovered.sqlite3"
+    recover_legacy(database, archive, recovered)
+    with closing(sqlite3.connect(recovered)) as db:
+        assert db.execute("SELECT chapter,statistics_visible FROM reading_sessions").fetchone() == ("7.50", 0)
+    return {"previous": "3.6.2", "credential_preserved": True, "archive_unchanged": True,
+            "visible_startup_seconds": [old, upgrade, restart]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--previous-directory", type=Path, help="Extracted 3.6.2 application for a profile upgrade test")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
     assert not output.exists() or not any(output.iterdir()), "Use an empty verification output folder"
     output.mkdir(parents=True, exist_ok=True)
     report = verify_files(folder)
     if sys.platform == "win32":
-        report["launches"] = [launch(folder, output, layout, tab)
+        report["launches"] = [launch(folder, output, layout, tab, upgrade=upgrade) for upgrade in (False, True)
                               for layout, tab in (("cinema", 7), ("modern", 3), ("classic", 7))]
+        if args.previous_directory:
+            report["previous_profile"] = check_previous_profile(args.previous_directory.resolve(), folder, output)
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

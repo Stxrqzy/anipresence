@@ -9,7 +9,7 @@ from .spoilers import policy
 from ..core.bookmarks import Bookmarks, validate_bookmark
 from ..core.private_store import PrivateStore
 from ..core.media import MediaKey
-from ..core.reading import safe_reading_url
+from ..core.urls import safe_source_url
 
 
 class BookmarkEditor(QDialog):
@@ -19,19 +19,17 @@ class BookmarkEditor(QDialog):
         self.setWindowTitle("Private scene bookmark"); self.resize(540, 550)
         form = QFormLayout(self)
         self.title = QLineEdit(body.get("title", "")); self.title.setReadOnly(True)
-        self.unit = QLineEdit(body.get("unit", "")); self.volume = QLineEdit(body.get("volume", ""))
-        self.page = QLineEdit(body.get("page", "")); self.url = QLineEdit(body.get("url", ""))
+        self.unit = QLineEdit(body.get("unit", "")); self.url = QLineEdit(body.get("url", ""))
         self.tags = QLineEdit(", ".join(body.get("tags", [])))
         self.note = QPlainTextEdit(body.get("note", ""))
         self.spoiler = QCheckBox("Contains spoilers"); self.spoiler.setChecked(body.get("spoiler", True))
-        for label, widget in (("Title", self.title), ("Episode / exact chapter", self.unit), ("Volume", self.volume),
-                              ("Reader page label (optional)", self.page), ("Source URL", self.url), ("Tags", self.tags)):
+        for label, widget in (("Title", self.title), ("Episode / special", self.unit),
+                              ("Source URL", self.url), ("Tags", self.tags)):
             form.addRow(label, widget)
         self.timed = QCheckBox("Save anime timestamp"); self.timed.setChecked(body.get("timestamp") is not None)
         self.timestamp = QDoubleSpinBox(); self.timestamp.setRange(0, 86400); self.timestamp.setSuffix(" seconds")
         self.timestamp.setValue(body.get("timestamp") or 0)
-        is_anime = MediaKey.parse(body["media"]).kind.value == "ANIME"
-        self.timed.setEnabled(is_anime); self.timestamp.setEnabled(is_anime)
+        MediaKey.parse(body["media"])
         form.addRow(self.timed, self.timestamp); form.addRow(self.note); form.addRow(self.spoiler)
         self.notice = QLabel(); self.notice.setWordWrap(True); form.addRow(self.notice)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -39,8 +37,8 @@ class BookmarkEditor(QDialog):
 
     def save(self):
         try:
-            self.value = validate_bookmark(dict(self.original, unit=self.unit.text(), volume=self.volume.text(),
-                page=self.page.text(), url=self.url.text(), note=self.note.toPlainText(), tags=self.tags.text().split(","),
+            self.value = validate_bookmark(dict(self.original, unit=self.unit.text(),
+                url=self.url.text(), note=self.note.toPlainText(), tags=self.tags.text().split(","),
                 timestamp=self.timestamp.value() if self.timed.isChecked() else None, spoiler=self.spoiler.isChecked()))
         except ValueError as exc:
             self.notice.setText(str(exc)); return
@@ -50,11 +48,11 @@ class BookmarkEditor(QDialog):
 class BookmarkDialog(AccountDialog):
     def __init__(self, owner, entry=None, identity=None):
         super().__init__(owner, "Scene Bookmarks")
-        self.path = owner.controller.reading_tracker.path
+        self.path = owner.controller.private_path
         self.entry = entry
         self.requested = identity
         self.request = 0
-        self.search = QLineEdit(); self.search.setPlaceholderText("Search titles, chapter labels and tags")
+        self.search = QLineEdit(); self.search.setPlaceholderText("Search titles, episodes and tags")
         self.body.addWidget(self.search)
         self.results = QListWidget(); self.body.addWidget(self.results, 1)
         self.preview = QLabel(); self.preview.setWordWrap(True); self.preview.setTextFormat(Qt.PlainText)
@@ -134,12 +132,12 @@ class BookmarkDialog(AccountDialog):
         if self.entry:
             e = self.entry
             body = {"media": MediaKey(e.get("media_type") or "ANIME", e["anilist_id"]).key, "title": e["title"],
-                    "unit": str(e.get("episode") or e.get("chapter") or ""), "url": e.get("url") or "",
-                    "timestamp": e.get("current_time") if e.get("media_type", "ANIME") == "ANIME" else None}
+                     "unit": str(e.get("episode") or ""), "url": e.get("url") or "",
+                     "timestamp": e.get("current_time")}
         else:
             snapshot = self.owner.controller.bookmark_snapshot()
             if not snapshot:
-                self.notice.setText("Open a title's Scene Bookmarks, or start a supported watching/reading session.")
+                self.notice.setText("Open a title's Scene Bookmarks, or start a supported anime session.")
                 return
             body = snapshot["body"]
         dialog = BookmarkEditor(self, body)
@@ -169,9 +167,9 @@ class BookmarkDialog(AccountDialog):
         if not row or not self.current_account():
             return
         body = row["body"]
-        if safe_reading_url(body.get("url") or ""):
+        if safe_source_url(body.get("url") or ""):
             webbrowser.open(body["url"])
-            self.notice.setText("Opened the saved source. Timestamp/page restoration requires support from the active player or reader.")
+            self.notice.setText("Opened the saved source. Timestamp restoration requires support from the active player.")
         else:
             self.notice.setText("This bookmark has no supported saved source URL.")
 

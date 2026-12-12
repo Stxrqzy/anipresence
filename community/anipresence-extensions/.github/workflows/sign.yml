@@ -1,0 +1,78 @@
+name: Rebuild and sign an approved registry
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Approved immutable 40-character commit on main
+        required: true
+      sequence:
+        description: New monotonic registry sequence
+        required: true
+      channel:
+        type: choice
+        options: [stable, preview]
+        default: stable
+        required: true
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    environment: extension-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require immutable approved inputs
+        env:
+          REVISION: ${{ inputs.revision }}
+          SEQUENCE: ${{ inputs.sequence }}
+          SDK_REF: ${{ vars.ANIPRESENCE_SDK_REF }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SDK_REF" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SEQUENCE" =~ ^[1-9][0-9]{0,14}$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: approved-source
+      - name: Require the approved revision to belong to protected main
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: git -C approved-source merge-base --is-ancestor "$REVISION" origin/main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Stxrqzy/anipresence
+          ref: ${{ vars.ANIPRESENCE_SDK_REF }}
+          persist-credentials: false
+          path: trusted-sdk
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ./trusted-sdk
+      - name: Rebuild reviewed data; do not consume PR artifacts
+        env:
+          BASE_URL: ${{ vars.ANIPRESENCE_PACKAGE_BASE_URL }}
+          SEQUENCE: ${{ inputs.sequence }}
+          CHANNEL: ${{ inputs.channel }}
+        run: >-
+          python -I -m anipresence_sdk.registry build approved-source/extensions
+          --publishers approved-source/publishers.json
+          --revocations approved-source/revocations.json
+          --base-url "$BASE_URL" --sequence "$SEQUENCE"
+          --channel "$CHANNEL" --output signed-artifacts
+      - name: Sign using the protected environment
+        env:
+          ANIPRESENCE_REGISTRY_SIGNING_KEY: ${{ secrets.ANIPRESENCE_REGISTRY_SIGNING_KEY }}
+          KEY_ID: ${{ vars.ANIPRESENCE_REGISTRY_KEY_ID }}
+          CHANNEL: ${{ inputs.channel }}
+        run: >-
+          python -I -m anipresence_sdk.registry sign signed-artifacts/payload.json
+          --key-id "$KEY_ID" --output "signed-artifacts/$CHANNEL.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-registry-${{ inputs.channel }}-${{ inputs.sequence }}
+          path: signed-artifacts/
+          if-no-files-found: error
+          retention-days: 14

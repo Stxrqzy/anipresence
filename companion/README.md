@@ -3,9 +3,15 @@
 A responsive web/mobile companion on **Cloudflare Workers + D1**. The desktop
 is needed to pair initially; afterwards the web app works independently.
 
-Hosted address: **https://anipresence-companion.tnahexy.workers.dev**.
+Default address: **https://anipresence-companion.tnahexy.workers.dev**.
 It is prefilled in desktop Settings. Select **Connect → Pair device** with your
 active AniList account to use it. Deployment steps below are for self-hosting.
+
+**4.0 upgrade:** this checkout does not deploy the hosted service. Back up D1,
+apply outstanding migrations including `migrations/0004_continuity.sql`
+(`npm.cmd run db:remote` for your configured deployment), then deploy the updated
+Worker and web assets. Keep the existing `TOKEN_KEY`. The following secret
+generation example is for a new deployment only.
 
 ## What syncs
 
@@ -14,6 +20,11 @@ active AniList account to use it. Deployment steps below are for self-hosting.
   streaming-service preferences.
 - Local-time airing calendar from your library, seasonal discovery, trailers,
   and recommendations explained using your ratings and taste.
+- Explicit **Share position** from the desktop timeline stores a single encrypted
+  handoff in the paired vault: anime ID, episode label, position and duration.
+  Authenticated `GET /api/continuity` loads the current revision; a write must
+  match that revision. Load again after a conflict. Positions expire after seven
+  days and can be cleared on desktop or web. Handoffs never advance AniList.
 
 Local measured watch time, browser-detection state, custom streaming URLs and
 desktop credentials/settings are not uploaded. AniList remains the source of

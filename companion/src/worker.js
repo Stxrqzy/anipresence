@@ -25,7 +25,7 @@ async function decrypt(value, env) {
 }
 async function anilist(query, variables = {}, token = "") {
   const response = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json",
-    "User-Agent": "AniPresence/3.1.1 (Cloud Companion)",
+    "User-Agent": "AniPresence/4.0.0 (Cloud Companion)",
     ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(20000) });
   if (!response.ok) {
@@ -39,12 +39,13 @@ async function anilist(query, variables = {}, token = "") {
   if (body.errors?.length) throw new HttpError(502, "AniList rejected the request. Reconnect your account if it has expired.");
   return body.data;
 }
-const FIELDS = `id title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
+const FIELDS = `id type title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
   status studios(isMain:true) { nodes { name } } trailer { id site } nextAiringEpisode { episode airingAt }`;
 export function mediaEntry(media) {
+  if (media.type !== undefined && media.type !== "ANIME") throw new HttpError(400, "Expected anime metadata.");
   const trailer = media.trailer || {};
   const valid = /^[\w-]{1,80}$/.test(trailer.id || "");
-  return { anilist_id: media.id, title: media.title?.english || media.title?.romaji || media.title?.native || "Unknown",
+  return { anilist_id: media.id, media_type: "ANIME", title: media.title?.english || media.title?.romaji || media.title?.native || "Unknown",
     cover: media.coverImage?.large || "", banner_url: media.bannerImage || "", episodes: media.episodes,
     genres: media.genres || [], mean_score: media.meanScore, format: media.format, season_year: media.seasonYear,
     studios: media.studios?.nodes?.map(s => s.name) || [], media_status: media.status,
@@ -154,7 +155,7 @@ async function route(request, env) {
   if (request.method !== "GET" && request.method !== "POST") throw new HttpError(405, "Method not allowed.");
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) throw new HttpError(403, "Cross-origin requests are not accepted.");
-  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "3.1.1", transport: "client-direct" });
+  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.0.0", transport: "client-direct" });
   if (path === "/api/connect" && request.method === "POST") {
     const input = await body(request), token = input.token;
     if (typeof token !== "string" || token.length < 10 || token.length > 4096) throw new HttpError(400, "Connect AniList on your desktop first.");
@@ -203,6 +204,31 @@ async function route(request, env) {
     return json({ paired: true }, 200, { "Set-Cookie": `ap_session=${value}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${30 * DAY}` });
   }
   const account = await authenticate(request, env);
+  if (path === "/api/continuity") {
+    if (request.method === "GET") {
+      const position = account.resume_until > now() && account.resume_cipher
+        ? JSON.parse(await decrypt(account.resume_cipher, env)) : null;
+      return json({ account: account.username, version: account.resume_version, position });
+    }
+    const input = await body(request, 1024);
+    if (!input || !Number.isSafeInteger(input.version) || input.version < 0 ||
+        Object.keys(input).some(k => !["version", "position"].includes(k)))
+      throw new HttpError(400, "Invalid handoff revision.");
+    const p = input.position;
+    if (p !== null && (!p || Object.keys(p).some(k => !["media", "unit", "timestamp", "duration"].includes(k)) ||
+        typeof p.media !== "string" || !/^anilist:ANIME:[1-9]\d{0,9}$/.test(p.media) ||
+        Number(p.media.split(":")[2]) >= 2147483648 || typeof p.unit !== "string" ||
+        !/^(?:\d{1,8}(?:\.\d{1,6})?|(?:OVA|OAD|SP|Special|Extra)(?:[. -]?\d{1,4})?)$/i.test(p.unit) ||
+        !Number.isFinite(p.timestamp) || !Number.isFinite(p.duration) ||
+        p.timestamp < 0 || p.timestamp >= p.duration || p.duration > 86400))
+      throw new HttpError(400, "Invalid anime handoff.");
+    const cipher = p === null ? "" : await encrypt(JSON.stringify(p), env);
+    const row = await env.DB.prepare(`UPDATE accounts SET resume_cipher=?,resume_until=?,
+      resume_version=resume_version+1 WHERE id=? AND resume_version=? RETURNING resume_version`)
+      .bind(cipher, p === null ? 0 : now()+7*DAY, account.id, input.version).first();
+    if (!row) throw new HttpError(409, "A newer handoff is available. Load it before replacing it.");
+    return json({ account: account.username, version: row.resume_version, position: p });
+  }
   if (path === "/api/credentials" && request.method === "GET") {
     return json({ token: await decrypt(account.token, env), account: account.username, user_id: account.anilist_id || account.id });
   }
@@ -319,9 +345,12 @@ export default {
 };
 
 function cleanEntry(entry) {
-  if (!entry || !Number.isSafeInteger(entry.anilist_id) || entry.anilist_id <= 0)
+  if (!entry || !Number.isSafeInteger(entry.anilist_id) || entry.anilist_id <= 0 ||
+      (entry.media_type !== undefined && entry.media_type !== "ANIME") ||
+      (entry.type !== undefined && entry.type !== "ANIME") ||
+      (entry.media_key !== undefined && entry.media_key !== `anilist:ANIME:${entry.anilist_id}`))
     throw new HttpError(400, "Invalid anime in library.");
-  const result = { anilist_id: entry.anilist_id };
+  const result = { anilist_id: entry.anilist_id, media_type: "ANIME" };
   for (const key of ["title", "format", "status", "media_status"])
     result[key] = typeof entry[key] === "string" ? entry[key].slice(0, 500) : "";
   for (const key of ["cover", "banner_url", "trailer_url"])

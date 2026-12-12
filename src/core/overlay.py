@@ -23,7 +23,8 @@ class OverlayProtocol:
         with self.lock:
             fresh = {}
             for tab, state in states.items():
-                binding = (generation, state["url"], state["media"], state.get("unit", ""), state.get("document", ""))
+                binding = (generation, state["url"], state["media"], state.get("unit", ""),
+                           state.get("document", ""), state.get("playerID", ""))
                 previous = self.sessions.get(str(tab))
                 token = previous["token"] if previous and previous["binding"] == binding and now-previous["at"] <= self.TTL else secrets.token_hex(24)
                 fresh[str(tab)] = {"token": token, "binding": binding, "at": now, "state": copy.deepcopy(state)}

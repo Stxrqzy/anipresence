@@ -1,0 +1,267 @@
+# 4.0.0 implementation and verification ledger
+
+**4.0.0 — The Community Update** · Local Windows build, based on `v3.6.2`.
+See the [user guide](GUIDE.md), [migration and recovery instructions](MIGRATION.md)
+and [changelog](../../CHANGELOG.md). No public release or deployment was made.
+
+| Phase | Required deliverables | State |
+|---|---|---|
+| Audit | Repository boundaries, every detector/alias/priority, reading dependencies, baseline | Source audit and baseline recorded in `AUDIT.md` |
+| Foundation | Anime-only desktop, browser and Companion; recoverable migration; official Extensions | Schema 5, schema-2 portable backups, frozen legacy validators, 21 preinstalled native adapters plus RetroCrush |
+| Marketplace | Discover, Installed, Updates and Developer; review and lifecycle | Signed fixture registry tested through the UI. Approval, active/rollback receipts and deferred installation are account-local. No production roots supplied |
+| Developer ecosystem | Studio, CLI, five templates, searchable documentation, repository scaffolds | Local import, inspection, testing, reload, rollback, packaging and submission preparation. Deployment requires maintainer setup |
+| Anime experience | Measured playback, rewatch cycles, local players, Bridge, feedback and discovery | Timeline, private episode/arc ratings, Taste DNA, optional achievements, Universe, attributed Radar, AnimeThemes collections and explicit Companion handoff implemented |
+| Packaging | Installer, update metadata and startup | Local Inno archive, extracted executable and disposable clean/upgrade profiles verified |
+
+## 4.0 acceptance evidence
+
+| Check | Result | Scope |
+|---|---|---|
+| Python | 761 passed in 158.71 s, plus one subsequent rewatch isolation test | `python -m pytest tests --ignore=tests/test_ui_effects.py -q`; added test verifies a complete rewatch cannot enqueue progress or fill first-watch gaps |
+| Qt | 68 passed in 407.62 s | Full `tests/test_ui_effects.py` with deferred deletion and widget-bound callbacks. Earlier native crashes are recorded below |
+| Marketplace and Studio | Passed | Real Qt dialogs with synthetic signed catalogues, digest review, incompatible release selection, local project activation and browser doubles |
+| Companion | 12 passed | Node HTTP/SQLite fixtures including encrypted handoff revisions, expiration and account separation; no hosted writes |
+| Browser scripts | Passed | `node tests/extension_commands.cjs`, `extension_developer.cjs` and `extension_sdk.cjs` with deterministic messages and DOM fixtures |
+| Chrome and Edge | Passed on local fixtures | Embedded playback, target binding, pause, skip, seek, fullscreen bookmark, popup bookmark with hidden overlay and side-panel pause |
+| Firefox 162.0 | Passed on a local fixture | Temporary add-on with disposable pairing, authenticated advancing playback. Sidebar interaction and store installation not certified |
+| mpv 20261210-git-afd386480c and VLC 3.0.24 | Passed with generated local media | Real pipe and loopback HTTP reads, anonymized basename and exact `12.50` label, advancing positions 2.299027 s / 2 s |
+| SDK 1.0.0 wheel | 35 checks passed outside the checkout | All seven commands for each of five templates. `build` and `package` produced identical bytes per template |
+| Inno archive | 295 entries checked and extracted | All 281 PyInstaller files and the application icon matched. Both browser copies, schemas, bundled catalogue and 92 required frozen modules checked. No pairing settings or obsolete Webtoon asset |
+| Extracted app | Six successful launches and clean exits | Classic, Modern and Cinema with isolated fresh and schema-4 profiles. Verified preserved anime journal, removed reading jobs, archive recovery of original sessions and pending jobs. First run: 6.43–12.47 s to visible window |
+| Packaged 3.6.2 → 4.0.0 → restart | Passed, 8.16 / 6.32 / 6.43 s to visible window | Real 3.6.2-generated profile with a synthetic session. Preserved DPAPI pairing token and accent, verified the archive digest on restart and recovered `7.50` with its statistics visibility flag intact |
+
+The setup compiler logged successful completion. The outer PowerShell wrapper
+reported a nonzero status when redirecting PyInstaller's informational stderr.
+Inno Unpacker 2.72.0 verified the resulting archive independently. The application
+checks launch the extracted payload; they do not install shortcuts, change a
+user's installation registration or exercise the interactive uninstall wizard.
+
+### Performance comparison
+
+| Synthetic workload | 3.6.2 | 4.0.0 |
+|---|---:|---:|
+| 10,000-title workspace median | 746.38 ms | 321.59 ms |
+| Peak traced workspace memory | 36.13 MiB | 32.00 MiB |
+| Palette workspace | 592.24 ms | 27.89 ms |
+| Empty backup roundtrip | 47.38 ms | 52.89 ms |
+| Anime-only analytics median, 100,000 dated records | 182.09 ms | 164.07 ms |
+
+Reproduce the workspace case with `python scripts/measure_workspace.py`.
+The backup sample was 5.51 ms slower. Backup export now checks recovery archives
+and validates staged output. File I/O and concurrent test activity noticeably
+affect this short measurement. These are synthetic timings, not service guarantees.
+
+### Local artifacts
+
+| File | SHA-256 |
+|---|---|
+| `installer/AniPresence-Setup-4.0.0.exe` (48,206,322 bytes) | `8fac75fca11e33e2a3a26ad1b7b884793378e73c7cd3761336c2f68ce7d25f07` |
+| `dist/sdk/anipresence_sdk-1.0.0-py3-none-any.whl` | `3b6cf3a615c24f520e8c89881d6e0bfaadbfe00fb63e677a94265a8acac8e02c` |
+| `dist/browser/AniPresence-Bridge-2.0.0-chromium.zip` | `872daa819a5773a1afb1ae4413aaaf2fdba542d48efe30f3ec71946c32b13c6c` |
+| `dist/browser/AniPresence-Bridge-2.0.0-firefox.xpi` | `5015eefc8a3a173c0ec10daa49da4ef1d7ce4e0398102330b6d4218051944bcf` |
+
+`installer/update.json` matches the local installer version and digest. Its
+release download URL is a publication target. Both browser archives are unsigned.
+`dist/community-4.0.0/` contains the two repository scaffolds, five examples,
+the Pages workflow and searchable `sdk-docs/1.0.0/` site. Regenerate with
+`python scripts/scaffold_community.py --output NEW_DIRECTORY`.
+
+Live streaming-site coverage, a real production registry, hosted paired devices,
+physical TV/controller/touch hardware and browser-store approval were not verified.
+The local browser tests use synthetic media and isolated profiles.
+
+## Invariants
+
+- Anime data, accounts/credentials, customizations, TMDB story arcs and privacy
+  behavior survive the transition.
+- Reading data is recoverable outside the active schema; external reading lists
+  are never changed by migration.
+- Packages never gain arbitrary code/network/filesystem/shell or credential access.
+- Marketing metrics, publishers and verification are shown only with evidence.
+- Existing services are expanded; playback/metadata/privacy loops are not duplicated.
+- No external repository, release, signing key or documentation deployment has
+  been created or published for 4.0.
+
+## Intermediate validation history
+
+| Check | Result | Scope |
+|---|---|---|
+| Core baseline | 533 passed (84.26 s) | Deterministic pytest; isolated Qt files excluded |
+| UI baseline | 67/68 on first run; failing animation check passed on isolated rerun | Existing 170 ms account-transition timing assertion; no UI source edits |
+| Companion baseline | 10 passed | Node deterministic HTTP/storage tests; no deployment |
+| Workspace baseline | Recorded in `AUDIT.md` | Synthetic 10,000-title timing |
+| Current core suite | 671 passed (109.45 s) | Includes migration/SDK/browser/official parity/registry lifecycle; before adding registry builder and Studio |
+| Earlier combined UI run | Native Qt access violation after 50 tests | History model reset allowed reentrant scroll-driven insertion; guarded and regression-tested |
+| SDK and registry builder | 46 passed (8.62 s) | Deterministic rebuild/signature and PR/signing workflow boundaries |
+| Installed SDK wheel | 25 CLI checks passed | Five templates: init, validate, test, inspect, package; separate venv outside source tree |
+| SDK docs in Chromium | Search/missing-result/schema checks passed; zero console errors | Local HTTP site, not Pages deployment |
+| Current expanded core suite | 688 passed (114.03 s) | Includes update worker, hot reload, settings and preference/backup migration primitives |
+| Expanded core after developer/file-migration work | 715 passed (142.95 s) | Before frozen-validator move and removal of the legacy reading extension; expected duplicate-ZIP fixture warning subsequently handled |
+| Earlier isolated UI run | 67/68 passed | Same History crash reproduced in isolation; the isolated rerun was not a clean pass |
+| Earlier combined UI suite | 67 passed (696.41 s) | Before anime-only controller/UI changes; a later combined run crashed in the reset regression |
+| Marketplace/Studio/navigation checks | 6 passed (41.09 s) | Wizard/editor/import, actual adapter disable, account boundary, sidebar layout |
+| Preference/SQLite migrations | 32 passed (8.56 s) | Offline primitives, fault injection, exact backup reconstruction; not startup activation |
+| Developer/SDK/controller | 103 passed (29.44 s) | Picker authorization, token/frame/document checks, captured-fixture redaction and existing controller flow |
+| Latest extension/Studio checks | 51 passed (39.92 s) | Developer capture/export/picker, submission, rollback, update channel timing and persisted UI preferences |
+| Latest migration/extension/Studio regression | 116 passed (26.90 s) | Frozen legacy validators, file roundtrip/faults, old capability rejection and current Studio actions |
+| Updated installed SDK wheel | 36 CLI checks plus local submission passed | All seven commands across five templates; captured fixture through the installed runner; isolated from source checkout |
+| Core after anime analytics/controller/Home removal | 720 passed (151.24 s) | Entire `tests` directory except `test_ui_effects.py`; before the final browser telemetry allowlist change |
+| Browser telemetry/SDK/controller regression | 79 passed (21.27 s), plus 4 overlay tests (1.40 s) | Desktop report allowlist, snapshot/developer flow, authentication and document-bound commands |
+| Browser JavaScript checks | Command routing, developer picker and SDK collector passed | Node deterministic fixtures; includes rejection of legacy reading/undeclared report fields |
+| Real Chrome and Edge bridge smoke tests | Both passed | Isolated profiles and local top-page/cross-origin-player fixture; playback, skip, seek-to-timestamp, fullscreen bookmark, anime-only reports |
+| Failed intermediate full UI run | Native Qt access violation after 51 passing tests | In History's reset regression; followed by deferred pagination and revised regression coverage |
+| History pagination follow-up | 4 passed (14.08 s) | Deferred scroll pagination, real scrollbar event-loop test, hidden cancellation, guarded reset/insertion and feed selection |
+| Latest full UI suite | 68 passed (390.91 s) | Entire `test_ui_effects.py` in one process after anime-only controller/Home changes and History pagination follow-up |
+| Runtime refresh profile | 19.453 → 1.728 ms median; cached p95 2.889 ms | Synthetic one-project profile; revision cache vs forced rebuild, 100 runs; native detection median 0.267 ms |
+| Anime analytics targeted regression | 27 passed (34.79 s) | Source provenance, exports, Rewind, privacy and Activity Explorer after removing reading aggregation |
+| Anime analytics scale comparison | 182.09 → 164.07 ms median; 4.82 MiB traced peak | Same synthetic 10,000 anime titles / 100,000 dated records / 5,000 days, released 3.6.2 versus current source |
+| Core after queue/search/bulk synchronization removal | 723 passed (108.75 s) | Before franchise/domain and schema-2 backup changes |
+| Franchise/details/organization/Spoiler Shield checks | 28 passed (71.35 s) | Includes selected UI tests and anime-only catalogue/franchise boundaries |
+| Schema-2 backup/import checks | 35 passed (3.77 s) | Native and converted backups, exact recovery, tampering, canonical conversion, archive-before-write failure handling |
+| Latest domain/backup/migration regression | 111 passed (16.01 s) | Anime identity/bookmark/collection boundaries, schema-2 import, offline migration, privacy and existing anime behavior |
+| Intermediate expanded core run | 714 passed; one HTTP socket-abort failure | Windows aborted the unknown-route bridge test connection; complete 14-test bridge file passed on isolated rerun (3.67 s). New reading-removal tests replace retired reader-service tests |
+| Startup/config/storage/backup checks | 107 passed (13.45 s) | Schema 5, interrupted startup phases, archive verification, credential-envelope preservation and worker-start failure gate |
+| Source entry-point upgrade smoke | 3 passed (20.10 s) | Real `main.py` in isolated Classic/Modern/Cinema profiles; archive before workers, preserved anime journal, screenshot and orderly shutdown. External HTTP disabled; not packaged installer verification |
+| Expanded core after startup and portable recovery | 733 passed (153.66 s) | Entire `tests` directory except `test_ui_effects.py`; before the task-delivery teardown follow-up |
+| Companion anime boundary | 11 passed (350 ms) | Deterministic Node HTTP/SQLite tests; rejects mixed/non-anime snapshot identities before account writes or upstream calls; not deployed |
+| UI before startup activation | 68 passed (328.45 s) | Entire UI file after domain/backup removal, before schema-5 startup activation |
+| Subsequent full UI runs | Intermittent native access violations | History reset and palette reset in separate runs; one run also hit the known account-animation timing assertion. Latest task-delivery follow-up is under validation |
+| Task-delivery and targeted UI follow-up | 6 passed (35.86 s) | Plain Python worker-result queue, GUI-owned bounded delivery timer, parent deletion during work, task coalescing, animation completion signals, palette and History |
+| Full UI after task-delivery follow-up | Native access violation after 50 passing tests | Still fails at History reset; task delivery is lifecycle hardening, not a demonstrated fix for the native failure |
+| Isolated History investigation | 9 tests passed (31.65 s); 200 standalone reset cycles passed | Python 3.14.6 / PySide6 6.11.1. Windows crash event points into Shiboken `BindingManager::releaseWrapper`; underlying cause remains unconfirmed |
+| Backup/startup bounds follow-up | 40 passed (11.30 s) | Multiple supplemental archives, exact roundtrip, shared expansion budget, bounded history reads, unchanged export destination on failure |
+| Expanded core after task-delivery follow-up | 736 passed (192.34 s) | Entire `tests` directory except `test_ui_effects.py`; latest history-read bounds and sequential archive-summary edits additionally covered by the 40-test follow-up above |
+
+## Implemented foundation primitives
+
+- `src/core/migrations/reading_v1.py`: offline multi-account SQLite archive,
+  selective mixed-record transforms, transaction rollback, once-only receipt,
+  integrity verification and new-destination recovery. See `MIGRATION.md`.
+- `anipresence_sdk/`: versioned manifest/rule schemas, bounded metadata/selector
+  extraction, timeout-enforced regex, exact-domain permissions/settings,
+  decimal/special episode labels, player normalization and fixture testing.
+- SDK package verification: deterministic ZIP, bounded expansion, path/link/
+  duplicate defenses, independent Ed25519 registry verification, expiry,
+  anti-rollback parameter, revocation and permission-change comparison.
+- CLI equivalent: `init|validate|test|dev|build|package|inspect`, JSON output and
+  failure exit codes. `dev` watches/validates files. Desktop hot activation is a
+  separate opt-in for an explicitly imported account-owned folder.
+- Five generated templates include manifests, rules, icons, licenses, docs,
+  changelogs, fixtures and isolated PR-check workflows/policies.
+- Local SDK installation entry point in `pyproject.toml`; docs at
+  `docs/sdk/1.0.0/README.md`; infrastructure state at `docs/community/SETUP.md`.
+
+## Connected application foundation
+
+- `src/browser/official.py`: exact compiled-in allowlist for 21 packages covering
+  the original bespoke, generic and custom detectors. The duplicate GoGoAnime
+  fallback retains its original later priority. Native implementation updates
+  require a desktop update; descriptors cannot supply executable import paths.
+- `IntegrationManager`: once-only account preinstallation, preserved disabled
+  state/settings/uninstall intent, account-specific priorities and preferred hosts,
+  development imports, signed artifacts and actual detector enable/disable.
+- Browser bridge 2.0 collection plans and SDK snapshots enter the original
+  controller pipeline, with extraction confidence capped against anime matching.
+  DOM and worker doubles test domain restrictions, freshness and player selection.
+- `src/core/extension_registry.py`: dedicated SQLite trust tables, highest
+  sequence/equivocation checks, sticky revocations, immutable versions, bounded
+  data-only artifact cache, account receipts and atomic activation. New domains/
+  capabilities require exact-digest approval. Downloads recheck latest trust
+  before commit; update-all uses revisions to preserve concurrent uninstall.
+- Signed-update notifications use the existing account/privacy-bound inbox.
+  Deferred activation runs from the existing controller worker when idle.
+  A single cancellable background worker checks opted-in registries every six
+  hours, persists check timing, pauses in Incognito, cancels on account changes
+  and evaluates playback deferral after downloads.
+- `Controller.private_path` now owns shared private storage. Anime UI/services no
+  longer obtain their storage path from the reading tracker.
+- Local development rollback atomically swaps the last two validated snapshots,
+  including same-version edits and their settings, without changing source files.
+- Developer Studio inspection uses current plan/scope/account-bound browser
+  snapshots. The one-time element picker requires `document.read`, exact tab and
+  document binding, a trusted user click, a 60-second authorization and a browser
+  lease of at most 10 seconds. Account/privacy/plan/navigation changes revoke it.
+- Captured schema-2 fixtures preserve only declared values and strip URL queries
+  and fragments. Their expectations describe the redacted snapshot. Users review
+  page text and paths before explicit export; normal detection never writes fixtures.
+- Local submission handoffs contain allowlisted source, a deterministic package,
+  digest/permission/test report and contribution steps; nothing is uploaded or signed.
+- Offline backup file conversion/recovery now produces verified new destinations,
+  with active schema-2 JSON and a separate legacy archive member. Frozen schema-1
+  validators preserve old mixed documents independently of live reading models.
+- The extension registry/schema/runtime no longer expose a reading capability.
+  Existing reading install records are left for recoverable profile archival.
+- Activity Explorer, Wrapped and Rewind now consume anime-only schema-2 analytics.
+  JSON/CSV and high-resolution image exports preserve separate measured playback,
+  dated AniList estimates and undated progress.
+- The controller no longer creates or polls a reading tracker, publishes reading
+  overlays/bookmark snapshots or sends reading presence through Discord/Vencord.
+  The Reading page and its navigation/account hooks have been removed.
+- Home, dashboard presets, command-palette scopes and recaps now expose anime
+  activity. Workspace/palette reads omit legacy reading records without deleting
+  them; migration still owns archival. The full 68-test UI regression suite passes
+  after the History pagination follow-up.
+- Browser content scripts no longer collect reader scroll fractions or interaction
+  age. Worker and desktop report allowlists retain anime player/document/SDK fields
+  and discard legacy reading telemetry from stale content scripts.
+- History scroll pagination now runs through one coalescing, widget-owned timer,
+  after Qt's current scroll/layout stack unwinds. Reset/hide cancels pending work;
+  the callback rechecks current visibility and position. The re-entry test calls
+  the application slot instead of forging an out-of-range native scrollbar signal,
+  and a separate real-scroll test verifies deferred insertion and cancellation.
+- Signed installed records require account-local receipts; portable preferences
+  cannot manufacture permission consent. Unchanged runtime snapshots are reused.
+- Smart Queue, session planning, decision ranking, search and library editing now
+  consume anime snapshots only. Bulk sync rejects non-anime mutations before any
+  AniList request and leaves legacy pending jobs untouched for archival.
+- Catalogue/details/franchise queries and results are anime-only. Mixed cached
+  franchise routes and collections retain anime members in read-only projections.
+- Removed the dedicated reading API client, library, measurement engine, tracker
+  and browser readers. Active `MediaKind` contains only anime; exact episode and
+  special labels remain supported by journals/bookmarks. Legacy position models
+  exist only under migrations. Removed reading-specific store write/ack APIs.
+- Bookmark editors no longer expose reader page/volume fields. Conversion archives
+  their original values, including fields attached to anime bookmarks, before
+  stripping them from the active document. Existing reading bookmarks are omitted
+  before search pagination without deleting stored records.
+- Backups export an anime-only schema-2 manifest. Native schema-2 and old schema-1
+  imports share strict validation. Old/converted imports persist a
+  digest-addressed verified bundle under `legacy/imports/` before profile writes.
+  Restores never install legacy reading records/sessions or replay sync jobs.
+  Canonical conversion and exact source-manifest digests are both checked.
+- Profile exports carry prior imported recovery bundles and backup-eligible
+  migrated records as exact digest-bound members, separately from current anime
+  data. Re-export/re-import preserves both newer anime edits and original mixed
+  recovery data. Nested profiles are refused and all levels share one expanded
+  size budget.
+  Recovery parsing retains the outer ZIP reader across multiple members; export
+  limits cumulative history/archive loading and counts archive summaries one at
+  a time. Multi-archive import/export and reduced-budget failure tests cover this.
+- `migrations/startup.py` prepares SQLite and configuration before `main.py`
+  constructs configuration/UI workers. Direct configuration loads archive before
+  credential migration can save; controller construction verifies database
+  archival before creating services. Interrupted phases resume independently.
+  New stores use schema 5 without reading tables; reading configuration defaults
+  are removed. Failure stops startup with an error instead of launching workers.
+- Companion snapshot ingestion rejects explicit non-anime/conflicting typed
+  identities. Desktop and browser direct-AniList mappers reject non-anime metadata.
+- Interactive task workers now put results into a Python queue rather than
+  emitting a captured Qt signal after its owning dialog may have been destroyed.
+  A task-owned 16 ms delivery timer runs only while work is active and delivers
+  on the GUI thread; parent destruction drops late results and pending work.
+
+## Reproducing application checks
+
+Run `scripts/build.ps1` and extract the setup into a fresh directory. Use
+`python scripts/check_package.py --directory EXTRACTED_APP --output NEW_DIRECTORY`
+on Windows. The optional `--previous-directory` accepts the extracted 3.6.2 app.
+Keep both copies isolated from normal installations. `scripts/check_browser_overlay.py`,
+`scripts/check_firefox.py` and `scripts/check_local_player.py` use local media.
+See each script's `--help` for executable paths and output options.
+
+## External setup to resolve
+
+Trusted registry public keys and protected signing environment; repository rights
+for `Stxrqzy/anipresence-extensions` and
+`Stxrqzy/anipresence-extension-template`; GitHub Pages, browser signing and
+Companion deployment. See [community setup](../community/SETUP.md).

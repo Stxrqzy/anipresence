@@ -7,8 +7,6 @@ def policy(owner):
 
 
 def reference(owner, entry):
-    if entry.get("media_type") == "MANGA":
-        return entry
     library = owner._library_modern.entries
     stamp = (owner.controller._account_generation, id(library), owner.controller.watchlog.revision)
     if getattr(owner, "_spoiler_reference_stamp", None) != stamp:

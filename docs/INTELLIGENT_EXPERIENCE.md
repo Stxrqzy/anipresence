@@ -26,7 +26,7 @@ Publication remains manual.
 
 - Removed Guide Studio and its navigation, Home section, palette results and
   queue continuations. `ui/guides.py` and the guide editing/progress service were
-  removed. `core/legacy_guides.py` only validates archived backup records.
+  removed. `core/migrations/legacy_guides.py` only validates archived backup records.
 - Existing guide documents/revisions remain preserved; additive backup/restore
   still round-trips them. Saved Home profiles filter the retired section, and
   stale Guides tab/sidebar preferences safely fall back to available pages.
@@ -331,7 +331,7 @@ UI presence alone is not acceptance. Remaining requirements are not delivered.
   survives account switches/disconnects, and is excluded from backups and redacted.
 - Next airing uses poster cards, local broadcast times and timestamp-derived
   countdowns; its repaint timer stops while hidden.
-- Episode Evidence / Adaptation Map is removed. `legacy_evidence.py` validates
+- Episode Evidence / Adaptation Map is removed. `core/migrations/legacy_evidence.py` validates
   archived records for additive backups without exposing editing services.
 - Validation: 61/61 isolated window checks passed. Subsequent keyboard/reorder
   and low-profile checks passed. A follow-up native Qt access violation did not

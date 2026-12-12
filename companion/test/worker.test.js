@@ -8,7 +8,7 @@ import { createAniList } from "../public/anilist.js";
 function database() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys=ON");
-  for (const file of ["0001_accounts.sql", "0002_sync_lease.sql", "0003_direct_clients.sql"])
+  for (const file of ["0001_accounts.sql", "0002_sync_lease.sql", "0003_direct_clients.sql", "0004_continuity.sql"])
     db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
   return {
     prepare(sql) {
@@ -88,6 +88,27 @@ test("pairing is one-time, expiring, cookie-only, and keeps account tokens encry
   assert.equal((await h.request("state", "f".repeat(64))).status, 401);
 });
 
+test("handoff is encrypted, expiring, revisioned, account scoped and never changes AniList", async t => {
+  const h = harness(t), alpha = await h.connect(), beta = await h.connect("beta");
+  const calls = h.calls.length;
+  const position = {media: "anilist:ANIME:1", unit: "12.50", timestamp: 48, duration: 1234};
+  assert.equal((await h.request("continuity", "")).status, 401);
+  for (const extra of [{url: "private"}, {unit: "file:///private"}, {timestamp: 1234}, {media: "anilist:MANGA:1"}]) {
+    assert.equal((await h.request("continuity", alpha, {version: 0, position: {...position, ...extra}})).status, 400);
+  }
+  assert.equal((await h.request("continuity", alpha, {version: 0, position})).status, 200);
+  assert.equal((await h.request("continuity", alpha, {version: 0, position: null})).status, 409);
+  const cipher = (await h.env.DB.prepare("SELECT resume_cipher FROM accounts WHERE id=10").first()).resume_cipher;
+  assert.ok(cipher && !cipher.includes("anilist:ANIME"));
+  assert.deepEqual((await (await h.request("continuity", alpha)).json()).position, position);
+  assert.equal((await (await h.request("continuity", beta)).json()).position, null);
+  await h.env.DB.prepare("UPDATE accounts SET resume_until=1 WHERE id=10").run();
+  assert.equal((await (await h.request("continuity", alpha)).json()).position, null);
+  assert.equal((await h.request("continuity", alpha, {version: 1, position: null})).status, 200);
+  assert.equal((await h.request("continuity", alpha, {version: 1, position})).status, 409);
+  assert.equal(h.calls.length, calls);
+});
+
 test("preferences use optimistic revisions and remain isolated between accounts", async t => {
   const h = harness(t), alpha = await h.connect(), beta = await h.connect("beta");
   assert.equal((await h.request("preferences", alpha, { version: 0, preferences: { favorite_genres: ["Fantasy"] } })).status, 200);
@@ -98,6 +119,23 @@ test("preferences use optimistic revisions and remain isolated between accounts"
   assert.deepEqual((await (await h.request("state", beta)).json()).preferences, {});
   assert.equal((await h.request("preferences", alpha, { version: "1", preferences: {} })).status, 400);
   assert.equal((await h.request("connect", "", { token: "alpha-anilist-secret", account: "beta" })).status, 409);
+});
+
+test("library snapshots reject non-anime identities before changing the account or calling AniList", async t => {
+  const h = harness(t), token = await h.connect();
+  const { lease } = await (await h.request("sync/begin", token, {})).json();
+  const before = await h.env.DB.prepare("SELECT library,sync_lease FROM accounts WHERE id=10").first();
+  const calls = h.calls.length;
+  for (const fields of [{ media_type: "MANGA" }, { type: "MANGA" }, { media_key: "anilist:MANGA:1" },
+                        { media_key: "anilist:ANIME:2" }]) {
+    const response = await h.request("library", token, { lease, library: [
+      { anilist_id: 1, title: "Anime" }, { anilist_id: 1, ...fields }] });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await h.env.DB.prepare("SELECT library,sync_lease FROM accounts WHERE id=10").first(), before);
+    assert.equal(h.calls.length, calls);
+  }
+  assert.equal((await h.request("library", token, { lease, library: [
+    { anilist_id: 1, media_type: "ANIME", media_key: "anilist:ANIME:1", title: "Anime" }] })).status, 200);
 });
 
 test("confirmed progress supports completion/regression and rejects stale or failed changes", async t => {

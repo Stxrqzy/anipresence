@@ -8,14 +8,14 @@ from src.core.notifications import NotificationCenter, preferences, quiet_now
 from src.core.palette import workspace_entries, remember_command, recent_commands, parse_query
 from src.core.workspace import build_workspace
 from src.core.organization import Organization
-from src.core.media import MediaKey, ReadingPosition
 
 
 def test_dashboard_legacy_migration_account_persistence(tmp_path):
     cfg = ConfigManager(tmp_path / "config.json")
     cfg.set(dashboard_order=["reading", "hero"], dashboard_hidden=["watching"])
     alice = layout_for(cfg, "Alice")
-    assert alice["order"][:2] == ["reading", "hero"]
+    assert alice["order"][0] == "hero"
+    assert "reading" not in alice["order"]
     assert "watching" in alice["hidden"]
     bob = layout_for(cfg, "Bob")
     assert bob == preset()
@@ -28,15 +28,18 @@ def test_dashboard_legacy_migration_account_persistence(tmp_path):
     assert set(minimal["order"]) == set(SECTIONS)
 
 
-def test_workspace_preserves_exact_positions_and_account_owner(tmp_path):
+def test_workspace_excludes_legacy_reading_without_mutating_records(tmp_path):
     store = PrivateStore(tmp_path / "p.db", "Alice")
-    media = MediaKey("MANGA", 1)
-    store.put("reading", media.key, {"anilist_id": 1, "title": "Chapter book", "chapter": "12.50",
-                                    "volume": "2", "list_status": "CURRENT", "progress": 12})
-    assert build_workspace(store, [], sections={"queue"})["queue"][0]["unit"] == "12.50"
-    store.record_session("a", media, ReadingPosition("12.50", "2"), 10, 30, 20, completed=True)
+    store.put("reading", "anilist:MANGA:1", {"anilist_id": 1, "title": "Chapter book", "chapter": "12.50",
+                                                "volume": "2", "list_status": "CURRENT", "progress": 12})
+    old = store.get("reading", "anilist:MANGA:1")
+    store.put("queue", "anilist:MANGA:1:12.50", {"media_key": "anilist:MANGA:1", "media_type": "MANGA", "unit": "12.50"})
     assert not build_workspace(store, [], sections={"queue"})["queue"]
+    assert store.get("reading", "anilist:MANGA:1") == old
+    Organization(store).add({"anilist_id": 1, "title": "Anime"}, "3")
+    assert build_workspace(store, [], sections={"queue"})["queue"][0]["unit"] == "3"
     assert not build_workspace(PrivateStore(store.path, "Bob"), [])["entries"]
+    assert not build_workspace(PrivateStore(store.path, "Bob"), [])["queue"]
 
 
 def test_hidden_workspace_modules_do_not_scan_library(tmp_path, monkeypatch):
@@ -45,7 +48,7 @@ def test_hidden_workspace_modules_do_not_scan_library(tmp_path, monkeypatch):
         raise AssertionError("Hidden library modules should not aggregate data")
     monkeypatch.setattr(Organization, "mapping", forbidden)
     assert build_workspace(store, [], sections=set())["entries"] == []
-    assert build_workspace(store, [], sections={"chapters", "statistics"})["entries"] == []
+    assert build_workspace(store, [], sections={"statistics"})["entries"] == []
 
 
 def test_notification_dedup_restart_accounts_and_revision(tmp_path):
@@ -114,13 +117,17 @@ def test_palette_account_scope_private_text_and_recent_commands(tmp_path):
     store = PrivateStore(tmp_path / "p.db", "Alice")
     store.put("reading", "anilist:MANGA:1", {"anilist_id": 1, "title": "Reading title", "chapter": "Special A"})
     store.put("journal", "anilist:MANGA:1:Special A", {"media": "anilist:MANGA:1", "unit": "Special A",
-                                                    "note": "Secret spoiler", "spoiler": True})
+                                                     "note": "Secret spoiler", "spoiler": True})
+    store.put("journal", "anilist:ANIME:1:12.50", {"media": "anilist:ANIME:1", "unit": "12.50",
+                                               "note": "Secret anime spoiler", "spoiler": True})
     entries = workspace_entries(store, [{"anilist_id": 1, "title": "Anime title"}])
     journal = next(e for e in entries if e.get("workspace_kind") == "journals")
-    assert journal["title"] == "Reading title" and journal["unit"] == "Special A"
+    assert journal["title"] == "Anime title" and journal["unit"] == "12.50"
     assert "Secret spoiler" not in repr(entries)
-    assert not any(e.get("search_scope") == "reading" for e in workspace_entries(PrivateStore(store.path, "Bob")))
+    assert "Secret anime spoiler" not in repr(entries) and "Reading title" not in repr(entries)
+    assert not any(e.get("search_scope") == "journals" for e in workspace_entries(PrivateStore(store.path, "Bob")))
     remember_command(store, "queue"); remember_command(store, "account"); remember_command(store, "queue")
     assert recent_commands(store) == ["queue", "account"]
     assert not recent_commands(PrivateStore(store.path, "Bob"))
-    assert parse_query("@reading Special") == ("reading", "Special")
+    assert parse_query("@queue Special") == ("queue", "Special")
+    assert parse_query("@reading Special") == ("", "@reading Special")

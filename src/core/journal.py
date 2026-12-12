@@ -1,7 +1,7 @@
-"""Validated private journal records shared by anime and reading details."""
+"""Validated private title and episode journals."""
 import math
 
-from .media import MediaKey, ReadingPosition
+from .media import MediaKey, unit_label
 from .private_store import PrivateStore
 
 
@@ -11,8 +11,7 @@ class Journal:
 
     @staticmethod
     def key(media, unit):
-        ReadingPosition(unit)
-        return media.key + ":" + unit.strip()
+        return media.key + ":" + unit_label(unit)
 
     def get(self, media, unit=""):
         return self.store.get("journal", self.key(media, unit))

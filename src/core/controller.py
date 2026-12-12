@@ -104,6 +104,8 @@ PAGE_INFO_JS = "(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED
       paused: !!v.paused,
       ended: !!v.ended,
       readyState: v.readyState || 0,
+      playbackRate: v.playbackRate || 1,
+      seeking: !!v.seeking,
       src: (v.currentSrc || v.src || '').slice(0, 300)
     } : { hasVideo: false }
   };
@@ -144,6 +146,8 @@ class CurrentSession:
 
 class Controller:
     def __init__(self, cfg, bridge):
+        from .migrations.startup import prepare_database
+        prepare_database(APP_DIR / "private.sqlite3")
         self.cfg = cfg                    # ConfigManager
         self.bridge = bridge
         self.stop_event = threading.Event()
@@ -162,18 +166,17 @@ class Controller:
         self.vencord = VencordBridge()
         self._history_lock = threading.RLock()
         self._account_generation = 0
-        from .reading_tracker import ReadingTracker
-        self.reading_tracker = ReadingTracker(APP_DIR / "private.sqlite3")
+        self.private_path = APP_DIR / "private.sqlite3"
         from .integrations import IntegrationRuntime
-        self.integrations = IntegrationRuntime(self.reading_tracker.path)
+        self.integrations = IntegrationRuntime(self.private_path)
+        from .extension_updates import ExtensionUpdateService
+        self.extension_updates = ExtensionUpdateService(self.private_path)
         self.registry.integration_runtime = self.integrations
-        self.reading_tracker.registry.integration_runtime = self.integrations
-        self.reading_state = None
-        self._reading_presence_active = False
         self._accounts = list(cfg.data.anilist_accounts or [])
         self._active_account = (cfg.data.anilist_username or "").strip()
         from .privacy import Privacy
         self.privacy = Privacy(cfg, APP_DIR / "private.sqlite3", self._active_account)
+        self.integrations.refresh(self._active_account)
         self._private_sync_keys = set()
         self._privacy_resume_guard = self.privacy.active() or self.privacy.profile().get("resume_guard", False)
         if self._active_account and self._active_account not in self._accounts:
@@ -211,6 +214,11 @@ class Controller:
         self.skip_service = SkipService()
         self.extension.overlay_provider = self.overlay.states
         self.extension.command_provider = self.desktop_command
+        self.extension.extension_plans_provider = self.extension_collection_plans
+        from .extension_developer import ExtensionDeveloper
+        self.extension_developer = ExtensionDeveloper(self)
+        self.extension.developer_actions_provider = self.extension_developer.actions
+        self.extension.developer_result_provider = self.extension_developer.accept
 
         self._anilist_miss = {}                  # search key -> last-failed timestamp
         self._anilist_miss_reason = {}
@@ -231,7 +239,7 @@ class Controller:
         self._log_handler_installed = False
         self._manual = None                        # manual-presence dict | None
         self._watch_accum = {}                     # key -> seconds since last flush
-        self._watch_progress = {}                  # key -> last video.current_time
+        self._watch_progress = {}                  # one consecutive player sample
         self._watch_meta = {}                      # key -> (title, episode, website, url, cover)
         self._anilist_sync_lock = threading.Lock()
         self._anilist_status_lock = threading.RLock()
@@ -342,8 +350,9 @@ class Controller:
             self.bridge.log.emit(f"Pre-filled extension settings: {', '.join(written)}")
 
     def _shutdown(self):
+        self.extension_developer.cancel()
+        self.extension_updates.close()
         self.skip_service.close()
-        self.reading_tracker.reset()
         if self._current is not None:
             self._flush_watch(self._current.key)
         self._clear_rpc()
@@ -365,23 +374,21 @@ class Controller:
     # ------------------------------------------------------------------ tick
     def _tick(self):
         with self._history_lock:
-            self.integrations.refresh(self._active_account)
-        if self.privacy.expired(bool(self._current or self.reading_state)):
+            reported_version = self.extension.diagnostics()["version"] or "2.0.0"
+            if reported_version != self.integrations.extension_version:
+                self.integrations.extension_version = reported_version
+                self.integrations.checked = 0
+            self.integrations.refresh(self._active_account, playback_active=self._current is not None)
+            self.extension_updates.tick(self._active_account, (self._account_generation, self.privacy.epoch),
+                                        playback_active=self._current is not None, blocked=self.privacy.active(),
+                                        app_version=self.integrations.app_version,
+                                        bridge_version=self.integrations.extension_version)
+        if self.privacy.expired(bool(self._current)):
             self.set_incognito(False)
         self._diagnostic = {"stage": "starting", "at": time.time(),
                             "generation": self._account_generation}
         try:
             self.retry_library_mutations()
-            with self._history_lock:
-                reading_account, reading_generation = self._active_account, self._account_generation
-                reading_state = self.reading_tracker.update(
-                    self.extension.live_tabs(), reading_account, reading_generation,
-                    self.cfg.data.reading_measurement_enabled and self.cfg.data.detection_enabled
-                    and not self.privacy.blocked("detection"))
-                self.reading_state = reading_state if reading_generation == self._account_generation else None
-            if self._reading_presence_active and (not self.reading_state or not self.cfg.data.reading_presence_enabled):
-                self._clear_rpc()
-                self._reading_presence_active = False
             self._detect_tick()
         except ChromeError:
             self._trace("browser_error")
@@ -397,7 +404,7 @@ class Controller:
     @history_locked
     def _publish_overlay(self):
         states = {}
-        if (self.cfg.data.browser_overlay_enabled and self.cfg.data.detection_enabled
+        if (self.cfg.data.detection_enabled
                 and not self.cfg.data.privacy_mode and not self.privacy.blocked("cloud")):
             for tab, payload in self.extension.live_tabs():
                 url = payload.get("url") or ""
@@ -405,17 +412,10 @@ class Controller:
                     host = urlsplit(url).hostname
                 except ValueError:
                     continue
-                if host in self.cfg.data.browser_overlay_exclusions:
-                    continue
-                reading = self.reading_state
-                if reading and reading.get("url") == url and reading.get("generation") == self._account_generation:
-                    entry = reading["entry"]
-                    if self.cfg.data.hide_adult_content and entry.get("is_adult"):
+                if self._current and self._current.detection.url == url and self._current.media:
+                    video = self._current.detection.video
+                    if video and video.tab_id and video.tab_id != str(tab):
                         continue
-                    states[tab] = {"url": url, "media": f"anilist:MANGA:{entry['anilist_id']}",
-                                   "title": entry["title"], "unit": reading["chapter"], "kind": "MANGA",
-                                   "seconds": int(reading["seconds"]), "position": None}
-                elif self._current and self._current.detection.url == url and self._current.media:
                     media = self._current.media
                     if (self._current.confidence < self.cfg.data.min_match_score
                             or self.cfg.data.hide_adult_content and media.is_adult_content()):
@@ -423,8 +423,11 @@ class Controller:
                     data = self._ui_payload()
                     states[tab] = {"url": url, "media": f"anilist:ANIME:{media.id}", "title": data["title"],
                                    "unit": str(data.get("episode") or ""), "kind": "ANIME",
-                                   "position": self._current.detection.video.current_time if self._current.detection.video else None}
-                    video = self._current.detection.video
+                                    "position": self._current.detection.video.current_time if self._current.detection.video else None,
+                                    "overlayVisible": self.cfg.data.browser_overlay_enabled and host not in self.cfg.data.browser_overlay_exclusions}
+                    states[tab]["playerID"] = video.player_id if video else ""
+                    states[tab]["duration"] = video.duration if video else None
+                    states[tab]["paused"] = video.paused if video else True
                     if self.cfg.data.aniskip_enabled and video and video.duration > 0 and self._current.detection.episode:
                         intervals = self.skip_service.get(media.id, self._current.detection.episode, video.duration)
                         states[tab]["skip"] = next((i for i in intervals if i["start"] <= video.current_time < i["end"]), None)
@@ -442,11 +445,12 @@ class Controller:
     def _overlay_command(self, job):
         from .media import MediaKey
         state = job["state"]; key = MediaKey.parse(state["media"])
-        if job["binding"][0] != self._account_generation or not self.cfg.data.browser_overlay_enabled:
+        if (job["binding"][0] != self._account_generation or not self.cfg.data.detection_enabled
+                or self.cfg.data.privacy_mode or self.privacy.blocked("cloud")):
             raise ValueError("Overlay account or settings changed")
+        if key.kind.value != "ANIME":
+            raise ValueError("Overlay requires an anime session")
         if job["command"] == "togglePause":
-            if key.kind.value != "ANIME":
-                raise ValueError("There is no anime player in this reading session")
             return {"playerAction": "togglePause"}
         if job["command"] == "skip":
             interval = state.get("skip")
@@ -485,7 +489,7 @@ class Controller:
         elif job["command"] == "bookmark":
             from .bookmarks import Bookmarks
             from .private_store import PrivateStore
-            Bookmarks(PrivateStore(self.reading_tracker.path, self._active_account)).save({
+            Bookmarks(PrivateStore(self.private_path, self._active_account)).save({
                 "media": key.key, "title": state["title"], "unit": state["unit"],
                 "timestamp": state.get("position"), "url": state["url"], "spoiler": True})
         return {"message": "Done"}
@@ -495,12 +499,7 @@ class Controller:
         """Capture the shared controller once; no second detection or tracking loop."""
         if not self.cfg.data.detection_enabled:
             return None
-        reading = self.reading_state
-        if reading and reading.get("generation") == self._account_generation:
-            entry = reading["entry"]
-            body = {"media": f"anilist:MANGA:{entry['anilist_id']}", "title": entry["title"],
-                    "unit": reading["chapter"], "volume": reading.get("volume", ""), "url": reading["url"]}
-        elif self._current and self._current.media and self._current.confidence >= self.cfg.data.min_match_score:
+        if self._current and self._current.media and self._current.confidence >= self.cfg.data.min_match_score:
             data = self._ui_payload()
             body = {"media": f"anilist:ANIME:{self._current.media.id}", "title": data["title"],
                     "unit": str(data.get("episode") or ""), "url": data.get("url") or "",
@@ -512,16 +511,30 @@ class Controller:
     def _player_targets(self):
         if not self._current or not self.cfg.data.detection_enabled:
             return []
+        video = self._current.detection.video
         return [{"tab": str(tab), "url": payload["url"], "document": payload["documentID"],
+                 "playerID": video.player_id if video else "",
                  "playerDocument": payload["playerDocument"], "playerURL": payload["playerURL"]}
                 for tab, payload in self.extension.live_tabs()
-                if payload.get("url") == self._current.detection.url and payload.get("playerVersion") == 1
+                 if payload.get("url") == self._current.detection.url and payload.get("playerVersion") == 1
+                 and (not video or not video.tab_id or video.tab_id == str(tab))
                 and payload.get("documentID") and payload.get("playerDocument") and payload.get("playerURL")
                 and (payload.get("video") or {}).get("hasVideo")]
 
+    @history_locked
+    def handoff_position(self, generation, media, unit):
+        from .continuity import position
+        snapshot = self.bookmark_snapshot()
+        if (self.privacy.active() or not snapshot or generation != snapshot["generation"]
+                or snapshot["body"]["media"] != media or snapshot["body"]["unit"] != unit
+                or not self._current.detection.video or self._current.detection.video.seeking):
+            raise ValueError("Play the selected episode outside Incognito to share its position.")
+        video = self._current.detection.video
+        return position(media, unit, video.current_time, video.duration)
+
     def _player_binding(self):
         current = self._current
-        return (self._account_generation, current.media.id if current and current.media else None,
+        return (self._account_generation, self.privacy.epoch, current.media.id if current and current.media else None,
                 current.detection.episode if current else None)
 
     @history_locked
@@ -529,9 +542,17 @@ class Controller:
         return self.player_commands.pending(self._player_binding(), self._player_targets())
 
     @history_locked
+    def extension_collection_plans(self):
+        if not self.cfg.data.detection_enabled or self.privacy.blocked("detection"):
+            return []
+        return self.integrations.collection_plans()
+
+    @history_locked
     def request_player_action(self, action, generation, bookmark=None):
         if generation != self._account_generation:
             raise ValueError("Account changed")
+        if self.privacy.blocked("detection"):
+            raise ValueError("Player controls require active detection")
         targets = self._player_targets()
         if len(targets) != 1:
             raise ValueError("Requires one matching active player in the updated browser extension")
@@ -545,6 +566,8 @@ class Controller:
                     or bookmark.get("url") != self._current.detection.url):
                 raise ValueError("Open the bookmark's exact episode before restoring its timestamp")
             position = bookmark.get("timestamp")
+            if bookmark.get("duration") is not None and abs(bookmark["duration"]-video.duration) > 2:
+                raise ValueError("The active player has a different episode duration")
         return self.player_commands.submit(self._player_binding(), targets[0], action, position, video.duration)
 
     @history_locked
@@ -606,7 +629,6 @@ class Controller:
                     self._diagnostic_channels = dict(self._diagnostic_channels,
                         discord={"ok": False, "at": time.time()})
 
-        self._accumulate_watch_time()
         if self._manual:
             self._trace("manual", title=self._manual.get("title", ""), episode=self._manual.get("episode"))
             # Manual mode: broadcast whatever the user typed and skip detection.
@@ -619,16 +641,17 @@ class Controller:
             self._set_chrome_status(self.chrome.is_available(), "Detection paused")
             return
 
-        if self.reading_state and self.cfg.data.reading_presence_enabled:
-            self._no_video()
-            self._trace("reading", title=self.reading_state["entry"]["title"], source="Extension",
-                        player="Foreground reading", match="Saved reader association")
-            self._sync_reading_presence()
-            return
-
         # Prefer the browser extension: it works with a normally-launched
         # browser, so any tab the user opened counts (no debug-port relaunch).
         ext = self.extension.live_tabs()
+        if self.cfg.data.mpv_enabled or self.cfg.data.vlc_enabled:
+            from .local_players import active
+            local = active(self.cfg.data)
+            if local and (not local.video.paused or not ext):
+                self._trace("matching", title=local.cleaned_title, episode=local.episode, source=local.website)
+                media, confidence = self._resolve_anime(local)
+                self._update_session(local, media, confidence, generation, privacy_epoch)
+                return
         if ext:
             self._tick_extension(ext, generation, privacy_epoch)
             return
@@ -664,10 +687,12 @@ class Controller:
             self._no_anime()
             return
 
-        detection.video = best.video
+        detection.video = detection.video or best.video
         self._apply_manual_override(detection)
         self._trace("matching", title=detection.cleaned_title or detection.raw_title, episode=detection.episode)
         media, confidence = self._resolve_anime(detection)
+        if detection.extraction_confidence is not None:
+            confidence = min(confidence, detection.extraction_confidence * 100)
         self._update_session(detection, media, confidence, generation, privacy_epoch)
 
     def _tick_extension(self, ext, generation=None, privacy_epoch=None):
@@ -677,6 +702,9 @@ class Controller:
         candidates = []
         for tab_key, payload in ext:
             video_raw = payload.get("video") or {}
+            video = _to_video_state(video_raw)
+            video.player_id = str(video_raw.get("playerID") or "")[:100]
+            video.src = f"{tab_key}:{payload.get('playerDocument') or payload.get('documentID') or ''}:{video.player_id}"
             candidates.append(
                 Candidate(
                     _ExtTarget(str(tab_key), payload.get("url") or ""),
@@ -684,10 +712,11 @@ class Controller:
                         "title": payload.get("title") or "",
                         "episode": payload.get("episode"),
                         "episodeTitle": payload.get("episodeTitle"),
+                        "extensionData": payload.get("extensionData"),
                         "visibility": payload.get("visibility") or "visible",
                         "focused": bool(payload.get("focused", True)),
                     },
-                    _to_video_state(video_raw),
+                    video,
                 )
             )
 
@@ -705,10 +734,16 @@ class Controller:
             self._no_anime()
             return
 
-        detection.video = best.video
+        if detection.video:
+            detection.video.src = f"{best.target.id}:{detection.extension_id}:{detection.video.src}"
+        else:
+            detection.video = best.video
+        detection.video.tab_id = str(best.target.id)
         self._apply_manual_override(detection)
         self._trace("matching", title=detection.cleaned_title or detection.raw_title, episode=detection.episode)
         media, confidence = self._resolve_anime(detection)
+        if detection.extraction_confidence is not None:
+            confidence = min(confidence, detection.extraction_confidence * 100)
         self._update_session(detection, media, confidence, generation, privacy_epoch)
 
     # ---------------------------------------------------------------- chrome
@@ -883,19 +918,21 @@ class Controller:
             next_data=next_data,
             episode=candidate.info.get("episode"),
             episode_title=candidate.info.get("episodeTitle") or "",
+            extension_data=candidate.info.get("extensionData"),
         )
 
     # -------------------------------------------------------------- no video
     def _no_video(self):
         """No tab is playing a video: flush watch time, hide RPC (per config),
         or send an idle presence when enabled."""
+        self._watch_progress.clear()
         if self._current is not None:
             self._flush_watch(self._current.key)
             self._current = None
             if not self.cfg.data.idle_presence and self.cfg.data.hide_when_no_video:
                 self._clear_rpc()
             self.bridge.detection.emit({"clear": True})
-        elif self.cfg.data.idle_presence and not (self.reading_state and self.cfg.data.reading_presence_enabled):
+        elif self.cfg.data.idle_presence:
             self._send_idle_presence()
 
     def _no_anime(self):
@@ -904,6 +941,7 @@ class Controller:
     # ------------------------------------------------- manual / idle / watch
     def set_manual_presence(self, title, episode="", website="", url=""):
         """User-driven "Watch anything" presence. Empty title clears it."""
+        self._watch_progress.clear()
         if title:
             self._manual = {
                 "title": title,
@@ -967,20 +1005,29 @@ class Controller:
 
     @history_locked
     def _accumulate_watch_time(self):
-        """Accumulate real playback seconds (per-session delta from the video
-        timer) and flush them into RecentHistory for the stats dialog."""
+        """Use consecutive observed samples; content coverage differs from elapsed time."""
+        from .timeline import measured_span, Timeline
+        from .private_store import PrivateStore
+        from .media import MediaKey
         current = self._current
         if current is None:
             return
         video = current.detection.video or VideoState()
-        now = video.current_time if video.has_video else 0.0
-        prev = self._watch_progress.get(current.key)
-        if prev is not None:
-            delta = now - prev
-            if 0 <= delta <= 20:  # guard against seeks and jumps
-                self._watch_accum[current.key] = self._watch_accum.get(current.key, 0) + delta
-                self._flush_watch(current.key)
-        self._watch_progress[current.key] = now
+        matched = current.media and current.confidence >= self.cfg.data.min_match_score
+        sample_key = (current.key, current.media.id if matched else None, self.privacy.epoch)
+        prev = self._watch_progress.get(sample_key)
+        sample, span = measured_span(prev, video, video.sampled_at if video.sampled_at is not None else time.monotonic())
+        self._watch_progress.clear()
+        if sample:
+            self._watch_progress[sample_key] = sample
+        if span:
+            self._watch_accum[current.key] = self._watch_accum.get(current.key, 0) + span[2]
+            measured = None
+            if (matched and current.detection.episode
+                    and not self.privacy.blocked("history") and not self.privacy.blocked("statistics")):
+                measured = Timeline(PrivateStore(self.private_path, self._active_account)).record(
+                    MediaKey("ANIME", current.media.id), str(current.detection.episode), video.duration, span)
+            self._flush_watch(current.key, measured)
 
     @staticmethod
     def _episode_complete(video):
@@ -999,12 +1046,24 @@ class Controller:
             return
         if self._manual or not self.cfg.data.detection_enabled:
             return
-        if session.media is None or not self._episode_complete(video):
+        if (session.media is None or session.confidence < self.cfg.data.min_match_score
+                or not self._episode_complete(video) or not session.detection.episode):
             return
-        try:
-            episode = int(session.detection.episode)
-        except (TypeError, ValueError):
+        from .timeline import Timeline, coverage
+        from .private_store import PrivateStore
+        from .media import MediaKey
+        timeline = Timeline(PrivateStore(self.private_path, self._active_account))
+        key = MediaKey("ANIME", session.media.id)
+        # An explicit rewatch is local and independent of the original AniList progress.
+        if timeline.cycles(key)["current"] != "first":
             return
+        measured = timeline.episode(key, str(session.detection.episode))
+        if not measured or coverage(measured) < .9 or abs(measured["duration"]-video.duration) > 2:
+            return
+        label = str(session.detection.episode)
+        if not label.isascii() or not label.isdecimal() or len(label) > 8:
+            return
+        episode = int(label)
         if episode <= 0:
             return
         correction=self.watchlog.progress_edit(session.media.id)
@@ -1019,14 +1078,14 @@ class Controller:
                          if media_id(entry) == session.media.id), None)
         expected = ({"progress": baseline.get("progress", 0), "status": baseline.get("status"),
                      "updatedAt": baseline["updated_at"]} if baseline and baseline.get("updated_at") else None)
-        queue = AnimeSyncQueue(self.reading_tracker.path, account)
+        queue = AnimeSyncQueue(self.private_path, account)
         queue.enqueue(session.media.id, episode, session.media.episodes, session.media.display_title(),
                       time.time(), session.session_start, expected)
         self._retry_pending_episodes()
 
     def sync_status(self):
         from .anime_sync import AnimeSyncQueue
-        rows = (AnimeSyncQueue(self.reading_tracker.path, self._active_account).rows()
+        rows = (AnimeSyncQueue(self.private_path, self._active_account).rows()
                 if self._active_account else [])
         with self._anilist_status_lock:
             pending = [f"{row['body']['title']} · Episode {row['body']['episode']}" for row in rows]
@@ -1064,7 +1123,7 @@ class Controller:
         with self._anilist_status_lock:
             if self._durable_sync_running:
                 return
-            queue = AnimeSyncQueue(self.reading_tracker.path, account)
+            queue = AnimeSyncQueue(self.private_path, account)
             jobs = [row for row in queue.rows(due=not force) if row["state"] == "pending"][:20]
             if not jobs:
                 return
@@ -1138,7 +1197,7 @@ class Controller:
         threading.Thread(target=run, daemon=True, name="anime-sync").start()
 
     @history_locked
-    def _flush_watch(self, key):
+    def _flush_watch(self, key, measured=None):
         secs = self._watch_accum.pop(key, 0)
         if secs <= 0:
             return
@@ -1151,6 +1210,9 @@ class Controller:
             video = self._current.detection.video
             if video:
                 playback = {"current_time": video.current_time, "duration": video.duration}
+                if measured:
+                    from .timeline import coverage
+                    playback.update(coverage=coverage(measured), cycle=measured["cycle"])
         if not self.privacy.blocked("history"):
             self.recent.add_watch_seconds(title, episode, website, secs, playback=playback)
         media = self._current.media if self._current and self._current.key == key else None
@@ -1309,15 +1371,16 @@ class Controller:
             logger.info("New session: %s", key)
 
         self._current = CurrentSession(detection, media, confidence, session_start, key)
-        self._maybe_sync_anilist(self._current, detection.video)
         self._watch_meta[key] = (
-            detection.cleaned_title or detection.raw_title,
+            (media.display_title() if media else None) or detection.cleaned_title or detection.raw_title,
             detection.episode,
             detection.website,
             detection.url,
             (media.cover_extra_large or media.cover_large) if media else "",
         )
         self._maybe_add_recent()
+        self._accumulate_watch_time()
+        self._maybe_sync_anilist(self._current, detection.video)
         return self._ui_payload()
 
     @history_locked
@@ -1345,7 +1408,17 @@ class Controller:
             "banner_url": getattr(media, "banner_url", "") if media else "",
             "current_time": detection.video.current_time if detection.video else None,
             "duration": detection.video.duration if detection.video else None,
+            "coverage": 0.0,
         }
+        if (media and detection.episode and detection.video and self._current.confidence >= self.cfg.data.min_match_score
+                and not self.privacy.blocked("statistics")):
+            from .timeline import Timeline, coverage
+            from .private_store import PrivateStore
+            from .media import MediaKey
+            measured = Timeline(PrivateStore(self.private_path, self._active_account)).episode(
+                MediaKey("ANIME", media.id), str(detection.episode))
+            if measured and abs(measured["duration"]-detection.video.duration) <= 2:
+                entry.update(coverage=coverage(measured), cycle=measured["cycle"])
         self.recent.add(entry)
         self.bridge.recent.emit(self.recent.items())
 
@@ -1406,7 +1479,6 @@ class Controller:
         for key in list(self._watch_accum):
             self._flush_watch(key)
         self._account_generation += 1
-        self.reading_state = None
         self.overlay.publish({}, self._account_generation)
         self._diagnostic = {"stage": "waiting"}
         self._watch_accum.clear()
@@ -1417,11 +1489,13 @@ class Controller:
         if username and username not in self._accounts:
             self._accounts.append(username)
         self._active_account = username
-        self.reading_tracker.reset()
+        self.extension_developer.cancel()
+        self.extension_updates.cancel()
         was_private = self.privacy.blocked("sync") or bool(self._private_sync_keys)
         self.privacy.switch(username)
         self.integrations.packages = (); self.integrations.account = None; self.integrations.checked = 0
         self.integrations.health = {}
+        self.integrations.refresh(username)
         if self.privacy.blocked("presence"):
             self._clear_rpc()
         self._private_sync_keys.clear()
@@ -1445,7 +1519,6 @@ class Controller:
         from .backup import create_backup
         for key in list(self._watch_accum):
             self._flush_watch(key)
-        self.reading_tracker.flush()
         return create_backup(self.cfg, APP_DIR, target)
 
     @history_locked
@@ -1453,16 +1526,14 @@ class Controller:
         from .backup import restore_backup
         for key in list(self._watch_accum):
             self._flush_watch(key)
-        self.reading_tracker.reset()
         result = restore_backup(self.cfg, APP_DIR, manifest, preferences)
         self._account_generation += 1
-        self.reading_state = None; self.reading_tracker.loaded = 0
         self.overlay.publish({}, self._account_generation)
         self._watch_accum.clear(); self._watch_progress.clear(); self._watch_meta.clear()
         self._last_recent_key = None; self._current = None
         self._accounts = list(self.cfg.data.anilist_accounts)
         self.watchlog = self._make_watchlog()
-        self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR))
+        self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR), account=self._active_account)
         self.bridge.detection.emit({"clear": True})
         self.bridge.recent.emit(self.recent.items())
         return result
@@ -1742,8 +1813,8 @@ class Controller:
         with self._anilist_status_lock:
             if self._library_sync_running:
                 return
-            editor = LibraryEditor(PrivateStore(self.reading_tracker.path, account), account)
-            if not editor.store.pending(prefix="library:"):
+            editor = LibraryEditor(PrivateStore(self.private_path, account), account)
+            if not editor.store.pending(prefix="library:anilist:ANIME:"):
                 return
             self._library_sync_running = True
         def current():
@@ -1824,7 +1895,7 @@ class Controller:
                     if privacy_epoch != self.privacy.epoch:
                         raise AniListError("Privacy state changed; refresh AniList to reconcile the earlier request.")
                     from .anime_sync import AnimeSyncQueue
-                    AnimeSyncQueue(self.reading_tracker.path, account).cancel(identity)
+                    AnimeSyncQueue(self.private_path, account).cancel(identity)
                     sections = log.anilist_sections()
                     saved = next((e for rows in sections.values() for e in rows if media_id(e) == identity), entry)
                     sections = {label: [e for e in rows if media_id(e) != identity] for label, rows in sections.items()}
@@ -2162,27 +2233,6 @@ class Controller:
             self.arcs.get(entry)
         return dict(self.arcs.presence(entry, state), progress=state["progress"])
 
-    def _sync_reading_presence(self):
-        reading = self.reading_state
-        if not reading or not self.cfg.data.rpc_enabled:
-            return
-        entry = reading["entry"]
-        if self.cfg.data.hide_adult_content and entry.get("is_adult"):
-            self._clear_rpc()
-            return
-        title = "Reading privately" if self.cfg.data.privacy_mode else f"Reading {entry['title']}"
-        state = "Reading" if self.cfg.data.privacy_mode else f"Chapter {reading['chapter'] or 'unknown'}"
-        cover = None if self.cfg.data.privacy_mode else entry.get("cover") or None
-        from .spoilers import level_for
-        if level_for(self.cfg.data, self._active_account) == "strict":
-            state, cover = "Reading · Spoiler-free", None
-        payload = {"details": title[:128], "state": state[:128], "large_image": cover, "large_text": title[:128],
-                   "buttons": None, "start": None, "end": None, "media_type": "MANGA"}
-        if self._should_send(payload):
-            self._update_rpc(payload["details"], payload["state"], cover, title[:128], None, None, None, payload)
-            self._last_sent = {"sig": self._signature(payload), "end": None, "at": time.time()}
-        self._reading_presence_active = True
-
     def now_playing(self):
         """Snapshot of the current presence for the public share page.
 
@@ -2253,10 +2303,7 @@ class Controller:
         broadcast = self.cfg.data.rpc_broadcast
         if broadcast in ("discord", "both"):
             try:
-                if payload.get("media_type") == "MANGA":
-                    self._send_rpc(details, state, cover, title, start, end, buttons, activity_type=ActivityType.PLAYING)
-                else:
-                    self._send_rpc(details, state, cover, title, start, end, buttons)
+                self._send_rpc(details, state, cover, title, start, end, buttons)
                 self._diagnostic_channels = dict(self._diagnostic_channels,
                     discord={"ok": True, "at": time.time()})
                 self._set_discord_status(True, "Connected")
@@ -2291,8 +2338,8 @@ class Controller:
         timestamps = {k: v for k, v in {"start": start, "end": end}.items() if v is not None}
         vencord_activity = {
             "application_id": self.cfg.data.discord_application_id,
-            "name": "Reading" if payload.get("media_type") == "MANGA" else "Anime",
-            "type": 0 if payload.get("media_type") == "MANGA" else 3,
+            "name": "Anime",
+            "type": 3,
             "details": details[:128],
             "state": payload.get("state") or "",
             "timestamps": timestamps or None,
@@ -2378,18 +2425,19 @@ class Controller:
     def set_incognito(self, enabled, rules=None, duration="manual", minutes=30):
         """Split measurements at the boundary; never flush private time after exit."""
         profile = self.privacy.profile()
-        self.reading_tracker.reset()
         for key in list(self._watch_accum):
             self._flush_watch(key)
         if self._current and (self.privacy.blocked("sync") or enabled and (rules or profile["rules"]).get("sync", True)):
             self._private_sync_keys.add(self._current.key)
         self.privacy.configure(enabled, rules if rules is not None else profile.get("rules"), duration, minutes)
+        self.extension_developer.cancel()
+        self.extension_updates.cancel()
+        self.integrations.invalidate_snapshots()
         self._last_sent = None
         if self.privacy.blocked("detection"):
             self._privacy_resume_guard = True
         self._watch_accum.clear(); self._watch_progress.clear(); self._watch_meta.clear()
         self._last_recent_key = None
-        self.reading_state = None
         self._diagnostic = {"stage": "waiting"}
         self.overlay.publish({}, self._account_generation)
         if self.privacy.blocked("presence"):
@@ -2424,6 +2472,7 @@ class Controller:
 
     def request_stop(self):
         self.stop_event.set()
+        self.extension_updates.close()
         self.skip_service.close()
         self.artwork.close()
 
@@ -2440,4 +2489,8 @@ def _to_video_state(raw):
         ended=bool(raw.get("ended")),
         ready_state=int(raw.get("readyState") or 0),
         src=str(raw.get("src") or ""),
+        playback_rate=float(raw.get("playbackRate") or 1),
+        seeking=bool(raw.get("seeking")),
+        seek_generation=int(raw.get("seekGeneration") or 0),
+        sampled_at=float(raw["sampledAt"]) if type(raw.get("sampledAt")) in (float, int) else None,
     )

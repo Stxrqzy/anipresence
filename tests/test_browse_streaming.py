@@ -1,4 +1,5 @@
 import json
+import pytest
 from src.core.streaming import anime_url, valid_search_template
 from src.config import ConfigManager
 from src.anime import browse
@@ -50,3 +51,26 @@ def test_browse_studio_pagination_and_combined_filters(monkeypatch):
     assert result["entries"][0]["title"] == "Example"
     assert len(calls) == 4 and closed == [True]
     browse._studio_cache.clear()
+
+
+def test_catalogue_rejects_non_anime_before_creating_client(monkeypatch):
+    monkeypatch.setattr(browse, "AniListClient", lambda: pytest.fail("Non-anime request reached AniList"))
+    with pytest.raises(ValueError, match="anime"):
+        browse.catalogue({"media_type": "MANGA"})
+
+
+def test_catalogue_query_and_results_are_anime_only(monkeypatch):
+    calls = []
+    class Client:
+        _session = type("Session", (), {"close": lambda _: None})()
+        def _query(self, query, variables):
+            calls.append((query, variables))
+            return {"Page": {"media": [
+                {"id": 1, "type": "ANIME", "title": {"english": "Anime"}, "episodes": 12},
+                {"id": 2, "type": "MANGA", "title": {"english": "Legacy"}}]}}
+    monkeypatch.setattr(browse, "AniListClient", Client)
+    result = browse._catalogue({"episodes_max": 12, "year": 2025})
+    assert [row["anilist_id"] for row in result["entries"]] == [1]
+    query, variables = calls[0]
+    assert "type: ANIME" in query and "chapters" not in query and "volumes" not in query
+    assert variables["episodes_max"] == 13 and variables["year"] == 2025

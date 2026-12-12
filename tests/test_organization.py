@@ -14,8 +14,8 @@ def anime(identity=1, **values):
 
 
 def manga(identity=1, **values):
-    return normalize(dict({"anilist_id": identity, "title": f"Read {identity}", "media_type": "MANGA",
-        "list_status": "CURRENT", "chapter": "12.50", "progress": 12, "chapters": 30}, **values))
+    return dict({"anilist_id": identity, "title": f"Read {identity}", "media_type": "MANGA",
+        "list_status": "CURRENT", "chapter": "12.50", "progress": 12, "chapters": 30}, **values)
 
 
 def test_queue_resume_known_runtime_airing_and_duplicates():
@@ -34,14 +34,20 @@ def test_queue_resume_known_runtime_airing_and_duplicates():
     assert generate_queue([anime(status="COMPLETED")], rules={"rewatch": True})[0]["unit"] == "1"
 
 
-def test_reading_exact_labels_and_explicit_completion():
-    assert generate_queue([manga()])[0]["unit"] == "12.50"
-    assert generate_queue([manga()])[0]["time_estimated"]
-    assert not generate_queue([manga(chapter_completed=True)])  # no invented successor for decimal/special
-    assert generate_queue([manga(chapter="12", chapter_completed=True)])[0]["unit"] == "13"
-    assert not generate_queue([manga(chapter="30", chapter_completed=True)])
-    rows = library_snapshot([anime()], [manga()])
-    assert len(rows) == 2 and rows[0]["media_key"] != rows[1]["media_key"]
+def test_legacy_reading_cannot_become_anime_queue_or_plan(tmp_path):
+    legacy = manga()
+    with pytest.raises(ValueError, match="anime"):
+        normalize(legacy)
+    with pytest.raises(ValueError, match="anime"):
+        Organization(PrivateStore(tmp_path / "p.db", "Alice")).add(legacy, "12")
+    assert not generate_queue([legacy], manual=[dict(legacy, queue_id="anilist:MANGA:1:12.50")])
+    assert library_snapshot([anime(), legacy]) == [anime()]
+    assert not backlog([legacy])
+    assert not plan_session([dict(legacy, minutes=10)], 30)["entries"]
+    # A legacy typed reference cannot bypass the boundary by omitting media_type.
+    assert not library_snapshot([{"anilist_id": 1, "media_key": "anilist:MANGA:1"}])
+    assert not library_snapshot([anime()], {"anilist:ANIME:1": {"media_type": "MANGA"}})
+    assert "reading_minutes" not in queue_rules({"reading_minutes": 12})
 
 
 def test_manual_queue_controls_account_restart_and_session_plan(tmp_path):
@@ -65,7 +71,7 @@ def test_manual_queue_controls_account_restart_and_session_plan(tmp_path):
 
 def test_order_snooze_and_unknown_estimates(tmp_path):
     service = Organization(PrivateStore(tmp_path / "p.db", "Alice"))
-    entries = [anime(1), anime(2), manga(3)]
+    entries = [anime(1), anime(2), anime(3, duration=10)]
     rows = generate_queue(entries)
     service.reorder([rows[2]["queue_id"], rows[0]["queue_id"], rows[1]["queue_id"]])
     reordered = generate_queue(entries, controls=service.mapping("queue_controls"))
@@ -73,9 +79,9 @@ def test_order_snooze_and_unknown_estimates(tmp_path):
     service.control(reordered[0]["queue_id"], snoozed_until=500)
     assert len(generate_queue(entries, controls=service.mapping("queue_controls"), now=200)) == 2
     assert len(generate_queue(entries, controls=service.mapping("queue_controls"), now=501)) == 3
-    reading = next(row for row in rows if row["media_type"] == "MANGA")
-    plan = plan_session([dict(rows[0], minutes=None), reading], 15)
-    assert plan["unknown"] == 1 and plan["estimated"] and plan["minutes"] == 10
+    short = next(row for row in rows if row["anilist_id"] == 3)
+    plan = plan_session([dict(rows[0], minutes=None), short], 15)
+    assert plan["unknown"] == 1 and not plan["estimated"] and plan["minutes"] == 10
     with pytest.raises(ValueError):
         plan_session(rows, float("nan"))
 
@@ -113,13 +119,12 @@ def test_collections_boolean_exclusions_unknowns_and_live_membership(tmp_path):
 def test_decision_filters_feedback_mood_and_deterministic_surprise():
     library = [anime(9, status="COMPLETED", score=90)]
     pool = [anime(1), anime(2, duration=60), anime(3, duration=None), anime(4, genres=["Drama"], mean_score=95)]
-    result = decide(pool, library, kind="ANIME", minutes=30, mood="Exciting", minimum_score=80)
+    result = decide(pool, library, minutes=30, mood="Exciting", minimum_score=80)
     assert [e["anilist_id"] for e in result] == [1, 4]
     assert result[0]["decision_reasons"][0] == "Mood match: Action"
     assert decide(pool, library, surprise="same") == decide(pool, library, surprise="same")
     assert not decide(pool, library, year_from=2000)
-    reading = decide([manga()], [], kind="MANGA", minutes=15, reading_minutes=12)
-    assert reading[0]["time_estimated"] and reading[0]["commitment_minutes"] == 12
+    assert not decide([manga()], [], minutes=15)
 
 
 def test_saved_franchise_continuation_requires_resolved_completed_prefix():

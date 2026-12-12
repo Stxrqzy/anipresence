@@ -1,7 +1,7 @@
 """Attributed music metadata and provider-supplied listening links."""
 import webbrowser
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QListWidget, QListWidgetItem, QCheckBox
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QComboBox, QListWidget, QListWidgetItem, QCheckBox, QLineEdit
 from .cinema import action
 from .details import text
 from .tasks import LatestTask
@@ -14,6 +14,8 @@ class MusicDialog(QDialog):
         super().__init__(owner)
         self.identity = media_id(entry); self.rows = []; self.limit = 20; self.generation = 0
         self.hide_adult = owner.cfg.data.hide_adult_content
+        self.owner = owner
+        self.account_generation = owner.controller._account_generation
         self.setWindowTitle("Openings, endings & music"); self.setObjectName("themeEditor"); self.resize(740, 620)
         body = QVBoxLayout(self)
         body.addWidget(text(entry.get("title") or "Music", "cardHeading"))
@@ -28,9 +30,35 @@ class MusicDialog(QDialog):
         row = QHBoxLayout(); row.addWidget(action("Open source / listening link", self.open_link))
         self.more = action("Show more", self.show_more); row.addWidget(self.more)
         row.addWidget(action("Retry mappings", self.mappings)); body.addLayout(row)
+        row = QHBoxLayout()
+        self.collection = QLineEdit("Favorites")
+        self.collection.setMaxLength(80)
+        self.collection.setAccessibleName("Soundtrack collection name")
+        row.addWidget(self.collection, 1)
+        row.addWidget(action("Save theme to collection", self.save_theme))
+        body.addLayout(row)
         self.notice = text(); body.addWidget(self.notice)
         self.task = LatestTask(self); self.task.completed.connect(self.receive)
         self.mappings()
+
+    def save_theme(self):
+        if self.task.running or not self.list.currentItem():
+            return
+        ctrl = self.owner.controller
+        if ctrl._account_generation != self.account_generation:
+            self.reject()
+            return
+        from ..core.anime_hub import save_soundtrack
+        from ..core.private_store import PrivateStore
+        row = self.list.currentItem().data(Qt.UserRole)
+        account, path, anime = ctrl.active_anilist_account, ctrl.private_path, self.identity
+        name, epoch = self.collection.text(), ctrl.privacy.epoch
+        def work():
+            store = PrivateStore(path, account)
+            if ctrl.privacy.epoch != epoch:
+                raise ValueError("Account or privacy changed")
+            return {"saved": save_soundtrack(store, anime, row, name)}
+        self.task.submit((self.generation, "save"), work)
 
     def mappings(self):
         self.generation += 1; self.notice.setText("Checking exact AniList mappings…")
@@ -45,11 +73,16 @@ class MusicDialog(QDialog):
         self.task.submit((self.generation, "themes"), lambda: themes(self.identity, slug))
 
     def receive(self, token, result):
+        if self.account_generation != self.owner.controller._account_generation:
+            self.reject()
+            return
         if token[0] != self.generation:
             return
         if result.get("error"):
             self.notice.setText(result["error"]); return
-        if token[1] == "editions":
+        if token[1] == "save":
+            self.notice.setText("Saved privately. Open Anime Universe → Soundtracks to browse collections.")
+        elif token[1] == "editions":
             self.edition.clear()
             for row in result["editions"]:
                 self.edition.addItem(row["title"], row["slug"])

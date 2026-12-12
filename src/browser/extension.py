@@ -205,7 +205,7 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             self._authorize_and_reply(empty=True)
             return
         route = self.path.rstrip("/")
-        if route not in ("/report", "/command"):
+        if route not in ("/report", "/command", "/developer"):
             self.send_response(404)
             self.end_headers()
             return
@@ -233,9 +233,10 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             self.end_headers()
             return
 
-        if route == "/command":
+        if route in ("/command", "/developer"):
             try:
-                provider = self.bridge.command_provider
+                provider = (getattr(self.bridge, "developer_result_provider", None) if route == "/developer"
+                            else self.bridge.command_provider)
                 if not callable(provider):
                     raise ValueError("Desktop commands are unavailable")
                 response = provider(body)
@@ -248,6 +249,12 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             actions = getattr(self.bridge, "desktop_actions_provider", None)
             if callable(actions):
                 response["desktopActions"] = actions()
+            plans = getattr(self.bridge, "extension_plans_provider", None)
+            if callable(plans):
+                response["extensionPlans"] = plans()
+            developer = getattr(self.bridge, "developer_actions_provider", None)
+            if callable(developer):
+                response["developerActions"] = developer()
         encoded = json.dumps(response).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -354,7 +361,11 @@ class ExtensionBridge:
                 key = item.get("tab") or item.get("url")
                 if not key:
                     continue
-                self._tabs[str(key)] = {"at": now, "payload": item}
+                payload = {field: item[field] for field in (
+                    "tab", "url", "title", "episode", "episodeTitle", "readerVersion",
+                    "documentID", "visibility", "focused", "video", "extensionData",
+                    "playerVersion", "playerDocument", "playerURL") if field in item}
+                self._tabs[str(key)] = {"at": now, "payload": payload}
                 if len(self._tabs) > 256:
                     self._tabs.pop(next(iter(self._tabs)))
 
@@ -385,7 +396,7 @@ class ExtensionBridge:
                 'running': self.running, 'port': self.bound_port,
                 'connected': bool(self._last_report and now - self._last_report <= 90),
                 'last_report': self._last_report, 'version': self._extension_version,
-                'expected': '1.9.0', 'readers': readers,
+                'expected': '2.0.0', 'readers': readers,
                 'rejected': self._notified_reject > self._last_report,
             }
 

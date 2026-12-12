@@ -10,6 +10,7 @@ Usage:
 import argparse
 import sys
 import time
+import sqlite3
 
 from src.config import APP_DIR, ConfigManager
 from src.logger import setup_logging
@@ -25,7 +26,18 @@ def main():
 
     setup_logging(APP_DIR / "logs", debug=args.debug)
 
-    cfg = ConfigManager(args.config)
+    from src.core.migrations.startup import prepare_profile
+    from pathlib import Path
+    try:
+        prepare_profile(Path(args.config) if args.config else APP_DIR / "config.json", APP_DIR / "private.sqlite3")
+        cfg = ConfigManager(args.config)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        app = QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.critical(None, "AniPresence · Profile migration stopped",
+                             "Profile preparation could not finish. Background workers have not started.\n\n"
+                             + str(exc) + "\n\nOriginal data or its verified recovery archive has been retained.")
+        return 1
     if cfg.data.start_windows and not cfg.credential_error:
         from src.startup import enable_startup
         enable_startup()  # keep the registry entry in sync (e.g. moved exe)

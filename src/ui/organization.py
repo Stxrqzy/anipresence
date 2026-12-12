@@ -100,15 +100,13 @@ class CollectionEditor(QDialog):
 class OrganizationDialog(AccountDialog):
     def __init__(self, owner, page="Queue", add_entry=None):
         super().__init__(owner, "Your workspace")
-        self.path = owner.controller.reading_tracker.path
+        self.path = owner.controller.private_path
         self.snapshot = {}; self.load_id = 0; self.add_entry = add_entry; self.rendering = False
         bar = QHBoxLayout()
         self.page = QComboBox(); self.page.addItems(["Queue", "Collections", "Backlog"])
         self.page.setCurrentText(page); self.page.setAccessibleName("Workspace view")
-        self.kind = QComboBox(); self.kind.addItems(["Combined", "ANIME", "MANGA"])
-        self.kind.setAccessibleName("Media type")
         self.search = QLineEdit(); self.search.setPlaceholderText("Search your workspace")
-        bar.addWidget(self.page); bar.addWidget(self.kind); bar.addWidget(self.search, 1)
+        bar.addWidget(self.page); bar.addWidget(self.search, 1)
         self.body.addLayout(bar)
         self.collections = QComboBox(); self.collections.setAccessibleName("Collection")
         self.body.addWidget(self.collections)
@@ -148,7 +146,7 @@ class OrganizationDialog(AccountDialog):
         self.task = LatestTask(self); self.task.completed.connect(self.loaded)
         self.writer = LatestTask(self); self.writer.completed.connect(self.written)
         self.page.currentTextChanged.connect(self.render)
-        self.kind.currentTextChanged.connect(self.render); self.search.textChanged.connect(self.render)
+        self.search.textChanged.connect(self.render)
         self.collections.currentIndexChanged.connect(self.render)
         self.finished.connect(lambda: self.task.cancel_pending())
         self.refresh_timer = QTimer(self); self.refresh_timer.setInterval(30_000)
@@ -174,7 +172,7 @@ class OrganizationDialog(AccountDialog):
         def work():
             service = self.service()
             if self.add_entry:
-                service.add(self.add_entry, str(self.add_entry.get("episode") or self.add_entry.get("chapter") or ""))
+                service.add(self.add_entry, str(self.add_entry.get("episode") or ""))
                 self.add_entry = None
             corrections = {e["anilist_id"]: log.progress_edit(e["anilist_id"]) for e in anime if e.get("anilist_id")}
             return build_workspace(service.store, anime, log.history(recent.items()), hide_adult=hide,
@@ -216,13 +214,12 @@ class OrganizationDialog(AccountDialog):
         old = self.actions.currentText(); self.actions.clear(); self.actions.addItems(actions)
         if old in actions:
             self.actions.setCurrentText(old)
-        rows = [e for e in rows if (self.kind.currentText() == "Combined" or e.get("media_type") == self.kind.currentText())
-                and self.search.text().casefold() in e.get("title", "").casefold()]
+        rows = [e for e in rows if self.search.text().casefold() in e.get("title", "").casefold()]
         self.visible_entries = rows
         self.results.clear()
         for entry in rows[:200]:
             minutes = entry.get("minutes")
-            label = (("Chapter " if entry.get("media_type") == "MANGA" else "Episode ")+str(entry.get("unit"))
+            label = ("Episode "+str(entry.get("unit"))
                      if entry.get("unit") else entry.get("status", ""))
             if minutes:
                 label += f" · {'~' if entry.get('time_estimated') else ''}{minutes:g} min"
@@ -250,8 +247,7 @@ class OrganizationDialog(AccountDialog):
         entry = self.selected()
         if entry:
             reasons = entry.get("reasons") or entry.get("backlog_reasons") or ["Matches this collection's saved rules"]
-            self.explanation.setText("\n".join(reasons)+
-                ("\nReading time is your configured estimate." if entry.get("time_estimated") else ""))
+            self.explanation.setText("\n".join(reasons))
 
     def write(self, work):
         if not self.current_account() or self.writer.running:
@@ -286,8 +282,8 @@ class OrganizationDialog(AccountDialog):
             value, ok = QInputDialog.getItem(self, "Add to queue", "Library title", labels, editable=False)
             if ok and value in labels:
                 entry = entries[labels.index(value)]
-                unit, ok = QInputDialog.getText(self, "Queue position", "Episode or exact chapter label",
-                                               text=str(entry.get("chapter") or int(entry.get("progress") or 0)+1))
+                unit, ok = QInputDialog.getText(self, "Queue position", "Episode number",
+                                               text=str(int(entry.get("progress") or 0)+1))
                 if ok:
                     self.write(lambda: self.service().add(entry, unit))
             return
@@ -338,8 +334,7 @@ class OrganizationDialog(AccountDialog):
         titles = "\n".join(e["title"]+" · "+str(e.get("unit", "")) for e in result["entries"])
         QMessageBox.information(self, "Your session",
             (titles or "No entries with a suitable known duration.")+
-            f"\n\n{result['minutes']:g} minutes · {result['unused']:g} minutes spare"
-            +("\nIncludes labeled reading-time estimates." if result["estimated"] else "")+
+            f"\n\n{result['minutes']:g} minutes · {result['unused']:g} minutes spare"+
             f"\n{result['unknown']} entries have unknown duration and were omitted.")
 
     def edit_rules(self):
@@ -350,7 +345,7 @@ class OrganizationDialog(AccountDialog):
             if type(value) is bool:
                 widget = QCheckBox(); widget.setChecked(value)
             elif type(value) is int:
-                widget = QSpinBox(); widget.setRange(1, 180 if key == "reading_minutes" else 3650); widget.setValue(value)
+                widget = QSpinBox(); widget.setRange(1, 3650); widget.setValue(value)
             else:
                 widget = QComboBox(); widget.addItems(["automatic", "manual"]); widget.setCurrentText(value)
             widget.setAccessibleName(key.replace("_", " "))

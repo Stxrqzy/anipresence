@@ -37,6 +37,12 @@ class VideoState:
     ended: bool = False
     ready_state: int = 0
     src: str = ""
+    playback_rate: float = 1.0
+    seeking: bool = False
+    seek_generation: int = 0
+    sampled_at: float = None
+    player_id: str = ""
+    tab_id: str = ""
 
 
 @dataclass
@@ -51,6 +57,8 @@ class Detection:
     video: VideoState = None
     anilist_id: int = None   # known AniList ID (e.g. embedded in the URL)
     episode_title: str = ""  # name of the selected episode, when the site provides it
+    extension_id: str = ""   # owning official/community extension in the unified manager
+    extraction_confidence: float = None
 
 
 # Path segments that denote a site's home/browse/listing page rather than a
@@ -89,6 +97,7 @@ class PageContext:
     next_data: str = None    # Crunchyroll __NEXT_DATA__ JSON string (when present)
     episode: int = None      # selected episode read from the player page's DOM
     episode_title: str = ""
+    extension_data: dict = None
 
     @property
     def is_navigation_page(self):
@@ -711,6 +720,8 @@ class DetectorRegistry:
 
     def detect(self, ctx):
         """Return the first successful :class:`Detection`, or None."""
+        if self.integration_runtime is not None:
+            return self.integration_runtime.anime(ctx, custom=self.detectors[-1])
         for detector in self.detectors:
             if not detector.matches(ctx.url):
                 continue
@@ -728,6 +739,4 @@ class DetectorRegistry:
                 detection = None
             if detection:
                 return detection
-        if self.integration_runtime:
-            return self.integration_runtime.anime(ctx)
         return None

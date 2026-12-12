@@ -5,11 +5,18 @@ import uuid
 
 from .media import MediaKey
 from .private_store import RevisionConflict, privacy_atomic
-from .organization import number
+from .organization import number, is_anime_entry
 from ..anime.anilist import AniListConflict, AniListError
 
 STATUSES = {"CURRENT", "REPEATING", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"}
 REMOTE_FIELDS = {"status", "score", "remove"}
+
+
+def anime_key(value):
+    try:
+        return MediaKey.parse(value)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("Library changes require an anime identity") from exc
 
 
 def local_metadata(value):
@@ -58,7 +65,7 @@ class LibraryEditor:
 
     def local_batch(self, keys, changes):
         changes = local_metadata(changes)
-        keys = list(dict.fromkeys(MediaKey.parse(key).key for key in keys))
+        keys = list(dict.fromkeys(anime_key(key).key for key in keys))
         if not 1 <= len(keys) <= 10000:
             raise ValueError("Select between one and 10,000 titles")
         undo = []
@@ -99,6 +106,7 @@ class LibraryEditor:
                     raise RevisionConflict("An undo segment is unavailable. Nothing was changed.")
                 undo.extend(json.loads(part["body"])["entries"])
             for entry in undo:
+                anime_key(entry["identity"])
                 changed = db.execute("""UPDATE documents SET body=?,revision=revision+1,updated=?
                     WHERE owner=? AND collection='library_meta' AND identity=? AND revision=?""",
                     (self.store._encode(entry["before"]), time.time(), self.store.owner, entry["identity"], entry["expected"]))
@@ -117,13 +125,14 @@ class LibraryEditor:
         batch = uuid.uuid4().hex
         prepared = {}
         for entry in entries:
-            key = MediaKey(entry.get("media_type", "ANIME"), int(entry["anilist_id"])).key
+            if not is_anime_entry(entry):
+                raise ValueError("Library changes require an anime entry")
+            key = MediaKey("ANIME", int(entry["anilist_id"])).key
             expected = remote_snapshot(entry)
             if not expected["updatedAt"]:
                 raise ValueError("Refresh AniList before bulk editing: a remote revision is missing.")
             prepared["library:"+key] = {"media": key, "changes": changes, "expected": expected,
                                        "title": str(entry.get("title") or "")[:300],
-                                       "local_revision": entry.get("revision"),
                                        "batch": batch, "state": "pending", "created": time.time()}
         self._stage_prepared(prepared)
         return batch
@@ -134,6 +143,9 @@ class LibraryEditor:
             raise ValueError("Incognito pauses library synchronization.")
         if not 1 <= len(prepared) <= 10000:
             raise ValueError("Select between one and 10,000 titles")
+        for identity, body in prepared.items():
+            if identity != "library:"+anime_key(body["media"]).key:
+                raise ValueError("Library operation identity does not match its anime")
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for identity, body in prepared.items():
@@ -149,23 +161,12 @@ class LibraryEditor:
                            (self.store.owner, identity, revision, encoded))
 
     def settle(self, operation, state, remote=None):
+        anime_key(operation["body"]["media"])
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             body = dict(operation["body"], state=state)
             if remote is not None:
                 body["confirmed"] = remote
-                media = MediaKey.parse(body["media"])
-                if media.kind.value == "MANGA" and body.get("local_revision") and not remote.get("removed"):
-                    row = db.execute("""SELECT body FROM documents WHERE owner=? AND collection='reading'
-                        AND identity=? AND revision=?""",
-                        (self.store.owner, media.key, body["local_revision"])).fetchone()
-                    if row:
-                        reading = json.loads(row["body"])
-                        reading.update(list_status=remote.get("status"), score=remote.get("score", 0),
-                                       progress=remote.get("progress", 0), remote_updated=remote.get("updatedAt", 0))
-                        db.execute("""UPDATE documents SET body=?,revision=revision+1 WHERE owner=?
-                            AND collection='reading' AND identity=? AND revision=?""",
-                            (self.store._encode(reading), self.store.owner, media.key, body["local_revision"]))
             db.execute("""UPDATE documents SET body=? WHERE owner=? AND collection='library_edits'
                 AND identity=? AND revision=?""",
                 (self.store._encode(body), self.store.owner, operation["identity"], operation["revision"]))
@@ -190,7 +191,7 @@ class LibraryEditor:
                 raise ValueError("The confirmed remote revision is unavailable; refresh before editing.")
             prepared[row["identity"]] = dict(body, changes={key: previous[key] for key in body["changes"]},
                 expected={key: confirmed.get(key) for key in ("progress", "status", "score", "updatedAt")},
-                state="pending", batch=batch, created=time.time(), local_revision=None)
+                state="pending", batch=batch, created=time.time())
         self._stage_prepared(prepared)
         return batch
 
@@ -200,7 +201,7 @@ class LibraryEditor:
             return {"done": [], "conflicts": 0, "failed": 0}
         result = {"done": [], "conflicts": 0, "failed": 0}
         try:
-            for index, operation in enumerate(self.store.pending(prefix="library:")[:limit]):
+            for index, operation in enumerate(self.store.pending(prefix="library:anilist:ANIME:")[:limit]):
                 if index and wait(3) or not current():
                     break
                 valid = lambda: current() and self.store.sync_current(lease, operation["identity"], operation["revision"])
@@ -222,14 +223,14 @@ class LibraryEditor:
 
 
 def mutate(client, operation, account, current=lambda: True):
-    media = MediaKey.parse(operation["media"])
+    media = anime_key(operation["media"])
     changes = remote_fields(operation["changes"])
     viewer = client.fetch_viewer()
     if viewer["name"].casefold() != account.casefold():
         raise AniListConflict("Connected account does not own this update")
-    data = client._query("""query($id:Int,$type:MediaType){Media(id:$id,type:$type){
-        mediaListEntry{id progress progressVolumes status score(format:POINT_100) updatedAt}}}""",
-        {"id": media.anilist_id, "type": media.kind.value})
+    data = client._query("""query($id:Int){Media(id:$id,type:ANIME){
+        mediaListEntry{id progress status score(format:POINT_100) updatedAt}}}""",
+        {"id": media.anilist_id})
     raw = (data.get("Media") or {}).get("mediaListEntry")
     remote = raw or {}
     expected = operation["expected"]
@@ -254,7 +255,7 @@ def mutate(client, operation, account, current=lambda: True):
         variables[name] = int(value) if key == "score" else value
         declarations.append(f"${name}:{kind}"); args.append(f"{name}:${name}")
     query = "mutation("+",".join(declarations)+"){SaveMediaListEntry("+",".join(args)+"){"
-    query += "id progress progressVolumes status score(format:POINT_100) updatedAt}}"
+    query += "id progress status score(format:POINT_100) updatedAt}}"
     saved = client._query(query, variables).get("SaveMediaListEntry") or {}
     if any(saved.get(key) != value for key, value in changes.items()):
         raise AniListError("AniList did not confirm the library change")

@@ -57,8 +57,7 @@ class HomeSection(QWidget):
             owner._open_insights()
         elif action == "journal":
             from .journal import JournalDialog
-            key = "chapter" if row.get("media_type") == "MANGA" else "episode"
-            row = dict(row, **{key: row.get("unit", "")})
+            row = dict(row, episode=row.get("unit", ""))
             dialog = JournalDialog(owner, row); dialog.exec(); dialog.deleteLater()
         elif action == "bookmark":
             owner._open_bookmarks(identity=row["workspace_id"])
@@ -114,7 +113,7 @@ class HomeSections(QObject):
         local = visible-{"recommendations", "trending"}
         if local and (changed or time.monotonic()-self.local_at >= 30):
             self.local_at = time.monotonic()
-            account, path = owner.controller.active_anilist_account, owner.controller.reading_tracker.path
+            account, path = owner.controller.active_anilist_account, owner.controller.private_path
             log, recent = owner.controller.watchlog, owner.controller.recent
             anime = [dict(e) for e in owner._library_modern.entries]
             hide_adult = owner.cfg.data.hide_adult_content
@@ -129,7 +128,7 @@ class HomeSections(QObject):
                 entries = snapshot["entries"]; reference = {e["media_key"]: e for e in entries}
                 result = {}
                 if "queue" in local:
-                    result["queue"] = [dict(e, search_source=("Chapter " if e["media_type"] == "MANGA" else "Episode ")+e["unit"]+
+                    result["queue"] = [dict(e, search_source="Episode "+e["unit"]+
                         " · "+e["reasons"][0]) for e in snapshot.get("queue", [])[:6]]
                 if "backlog" in local:
                     result["backlog"] = [dict(e, search_source=" · ".join(e["backlog_reasons"][:2]))
@@ -144,19 +143,14 @@ class HomeSections(QObject):
                     schedule = scheduled_entries({"Watching": [e for e in anime if e.get("status") in {"CURRENT", "REPEATING"}]})
                     result["upcoming"] = [dict(e, search_source=f"Episode {e['next_airing_episode']} · {countdown(e['next_airing_at'])}")
                                           for e in schedule if e["next_airing_at"] >= time.time()-600][:6]
-                if "chapters" in local:
-                    result["chapters"] = []
                 if "activity" in local:
                     result["activity"] = [dict(e, search_source=f"Episode {e.get('episode') or '—'} · {e.get('history_source') or 'Local playback'}")
                                           for e in history[:6]]
                 if "statistics" in local:
                     from ..core.watchlog import format_hours
-                    with store.connect() as db:
-                        reading = db.execute("SELECT sum(seconds) FROM reading_sessions WHERE owner=?", (store.owner,)).fetchone()[0] or 0
                     result["statistics"] = [
                         {"title": "Recorded anime playback", "search_source": format_hours(sum(log.days().values()))+" measured",
-                         "home_action": "statistics"},
-                        {"title": "Recorded reading", "search_source": format_hours(reading)+" measured", "home_action": "statistics"}]
+                         "home_action": "statistics"}]
                 for section, collection in (("journals", "journal"), ("bookmarks", "bookmarks")):
                     if section not in local:
                         continue
@@ -171,6 +165,8 @@ class HomeSections(QObject):
                         try:
                             media = MediaKey.parse(body["media"])
                         except (ValueError, KeyError):
+                            continue
+                        if media.kind.value != "ANIME":
                             continue
                         entry = reference.get(media.key) or {"anilist_id": media.anilist_id, "media_type": media.kind.value,
                                                             "title": f"Title #{media.anilist_id}"}
@@ -213,7 +209,7 @@ class HomeSections(QObject):
         self.local_cache = result
         for key, rows in result.items():
             if key not in self.overview.dashboard_profile["hidden"]:
-                self.sections[key].display(rows, "No reliable chapter-release provider is configured." if key == "chapters" else "")
+                self.sections[key].display(rows)
 
     def remote_loaded(self, signature, result):
         if signature != self.signature or signature[0] != self.overview.window().controller._account_generation:

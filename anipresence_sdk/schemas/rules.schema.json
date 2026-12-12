@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anipresence:plugin-sdk:1:rules",
+  "title": "AniPresence Plugin SDK 1 — Bounded extraction rules",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema", "title", "confidence"],
+  "properties": {
+    "schema": {"const": 1},
+    "title": {"$ref": "#/$defs/fallbacks"},
+    "episode": {"$ref": "#/$defs/fallbacks"},
+    "episode_title": {"$ref": "#/$defs/fallbacks"},
+    "anilist_id": {"$ref": "#/$defs/fallbacks"},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "when": {"type": "array", "maxItems": 12, "items": {"type": "object", "additionalProperties": false,
+      "required": ["source", "op", "value"], "properties": {
+        "source": {"enum": ["url", "path", "title"]}, "op": {"enum": ["contains", "starts_with", "equals", "matches"]},
+        "value": {"type": "string", "maxLength": 512}, "negate": {"type": "boolean"}
+      }
+    }},
+    "players": {"type": "array", "maxItems": 8, "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 200}}
+  },
+  "$defs": {
+    "fallbacks": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/$defs/extractor"}},
+    "extractor": {"type": "object", "additionalProperties": false, "required": ["source"],
+      "properties": {
+        "source": {"enum": ["title", "url", "path", "query", "selector", "metadata", "constant", "setting"]},
+        "key": {"type": "string", "minLength": 1, "maxLength": 200},
+        "attribute": {"enum": ["content", "title", "aria-label", "data-episode-number", "data-anime-title", "datetime"]},
+        "value": {"type": ["string", "number"], "maxLength": 2000},
+        "transforms": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false,
+          "required": ["op"], "properties": {
+            "op": {"enum": ["trim", "collapse_space", "lower", "upper", "slug", "strip_prefix", "strip_suffix", "regex", "replace", "number"]},
+            "value": {"type": "string", "maxLength": 512},
+            "pattern": {"type": "string", "minLength": 1, "maxLength": 512},
+            "group": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 32}, {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,31}$"}]},
+            "replacement": {"type": "string", "maxLength": 512}
+          }
+        }}
+      }
+    }
+  }
+}

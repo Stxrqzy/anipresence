@@ -9,7 +9,6 @@ from .tasks import LatestTask
 from .poster import draw_filled_pixmap
 from .details import artwork_placeholder
 from ..core.private_store import PrivateStore
-from ..core.reading import ReadingLibrary
 from ..core.organization import Organization, library_snapshot
 from ..core.library_editor import LibraryEditor
 
@@ -105,13 +104,12 @@ class LibraryViewDelegate(QStyledItemDelegate):
 class LibraryEditorDialog(AccountDialog):
     def __init__(self, owner):
         super().__init__(owner, "Advanced library editor")
-        self.path = owner.controller.reading_tracker.path
+        self.path = owner.controller.private_path
         self.entries = []; self.load_id = 0; self.undo_id = None; self.last_batch = None
         row = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("Search titles or local tags")
-        self.kind = QComboBox(); self.kind.addItems(["Combined", "ANIME", "MANGA"])
         self.status = QComboBox(); self.status.addItems(["All statuses", "CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING"])
-        row.addWidget(self.search, 1); row.addWidget(self.kind); row.addWidget(self.status); self.body.addLayout(row)
+        row.addWidget(self.search, 1); row.addWidget(self.status); self.body.addLayout(row)
         row = QHBoxLayout()
         self.mode = QComboBox(); self.mode.addItems(["Poster grid", "Compact grid", "Landscape cards", "Detailed list", "Table"])
         self.mode.setCurrentText("Table")
@@ -153,7 +151,7 @@ class LibraryEditorDialog(AccountDialog):
             ("Undo remote batch", self.undo_remote), ("Pending changes", self.pending)]))
         row.addStretch(); row.addWidget(self.button("Refresh", self.load)); row.addWidget(self.button("Close", self.accept))
         self.body.addLayout(row)
-        for label, widget in (("Media type", self.kind), ("Status", self.status), ("Display", self.mode),
+        for label, widget in (("Status", self.status), ("Display", self.mode),
                               ("Sort", self.sort), ("Saved filters", self.saved), ("Bulk action", self.action)):
             widget.setAccessibleName(label)
         self.task = LatestTask(self); self.task.completed.connect(self.loaded)
@@ -161,7 +159,7 @@ class LibraryEditorDialog(AccountDialog):
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(150)
         self.timer.timeout.connect(self.render)
         self.search.textChanged.connect(lambda: self.timer.start())
-        for widget in (self.kind, self.status, self.sort):
+        for widget in (self.status, self.sort):
             widget.currentIndexChanged.connect(self.render)
         self.mode.currentTextChanged.connect(self.change_mode)
         self.saved.activated.connect(self.restore_filter)
@@ -180,9 +178,8 @@ class LibraryEditorDialog(AccountDialog):
         hide = self.owner.cfg.data.hide_adult_content
         def work():
             store = self.service().store
-            reading = list(ReadingLibrary(self.path, self.account).all_entries())
             organization = Organization(store)
-            rows = library_snapshot(anime, reading, organization.mapping("library_meta"))
+            rows = library_snapshot(anime, organization.mapping("library_meta"))
             return {"entries": [e for e in rows if not (hide and e.get("is_adult"))],
                     "filters": organization.documents("library_filters")}
         self.task.submit(self.load_id, work)
@@ -200,8 +197,7 @@ class LibraryEditorDialog(AccountDialog):
 
     def render(self, *_):
         query = self.search.text().casefold().strip()
-        rows = [e for e in self.entries if (self.kind.currentIndex() == 0 or e["media_type"] == self.kind.currentText())
-                and (self.status.currentIndex() == 0 or e["status"] == self.status.currentText())
+        rows = [e for e in self.entries if (self.status.currentIndex() == 0 or e["status"] == self.status.currentText())
                 and query in (e["title"]+" "+" ".join(e.get("local_tags") or [])).casefold()]
         field = self.sort.currentData()
         present = [e for e in rows if e.get(field) is not None]
@@ -314,7 +310,7 @@ class LibraryEditorDialog(AccountDialog):
         name, ok = QInputDialog.getText(self, "Save filter", "Name")
         if ok and name.strip():
             name = name.strip()[:120]
-            value = {"search": self.search.text(), "kind": self.kind.currentText(),
+            value = {"search": self.search.text(),
                      "status": self.status.currentText(), "sort": self.sort.currentText(), "mode": self.mode.currentText()}
             self.write(lambda: (self.service().store.put("library_filters", name, value) and {}))
 
@@ -322,7 +318,7 @@ class LibraryEditorDialog(AccountDialog):
         value = self.saved.currentData()
         if isinstance(value, dict):
             self.search.setText(value.get("search", ""))
-            for key in ("kind", "status", "sort", "mode"):
+            for key in ("status", "sort", "mode"):
                 getattr(self, key).setCurrentText(value.get(key, ""))
 
     def assign_collection(self, entries):

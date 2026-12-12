@@ -21,6 +21,7 @@ def test_franchise_traversal_is_bounded_filters_adult_and_caches(monkeypatch):
                 {"relationType":"SEQUEL","node":media(root+1)},
                 {"relationType":"SIDE_STORY","node":media(99,True)},
                 {"relationType":"CHARACTER","node":media(100)},
+                {"relationType":"SEQUEL","node":dict(media(101),type="MANGA")},
             ]})
         return result
     monkeypatch.setattr("src.anime.franchise.AniListClient._query",query)
@@ -28,5 +29,6 @@ def test_franchise_traversal_is_bounded_filters_adult_and_caches(monkeypatch):
     assert set(result["nodes"]) == {1,2,3}
     assert result["truncated"]
     assert len(calls) == 3
+    assert all(",type:ANIME)" in document for document in calls)
     assert load_franchise(1,True,limit=3) == result
     assert len(calls) == 3

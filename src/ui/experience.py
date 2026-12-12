@@ -7,7 +7,7 @@ PROFILES = {
     "low": {"budget": 32, "workers": 1},
     "quality": {"budget": 192, "workers": 2},
 }
-NAVIGATION_GROUPS = {"Explore": (0, 1), "Activity": (2,), "Library": (3, 7), "Statistics": (4,)}
+NAVIGATION_GROUPS = {"Explore": (0, 1), "Activity": (2,), "Library": (3,), "Statistics": (4,)}
 
 
 def navigation_order(cfg):
@@ -68,6 +68,7 @@ def apply_navigation(owner):
         button = owner._nav_buttons[i]
         layout.addWidget(button); button.setVisible(i not in hidden)
     layout.addStretch(1)
+    layout.addWidget(owner._extensions_button)
     for i in bottom:
         layout.addWidget(owner._nav_buttons[i])
         owner._nav_buttons[i].show()
@@ -89,8 +90,30 @@ class ExperienceSettings(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         privacy = QPushButton("Incognito privacy controls…"); privacy.clicked.connect(owner._open_incognito)
         body.addWidget(privacy)
-        marketplace = QPushButton("Integration Marketplace…"); marketplace.clicked.connect(owner._open_marketplace)
+        marketplace = QPushButton("Extensions Marketplace…"); marketplace.clicked.connect(owner._open_marketplace)
         body.addWidget(marketplace)
+        hub = QPushButton("Anime Universe · Taste DNA, Radar & collections")
+        hub.clicked.connect(lambda: owner._open_anime_hub())
+        body.addWidget(hub)
+        mpv = QCheckBox("Track mpv · local AniPresence IPC pipe")
+        mpv.setChecked(owner.cfg.data.mpv_enabled)
+        mpv.toggled.connect(lambda enabled: owner.cfg.set(mpv_enabled=enabled))
+        body.addWidget(mpv)
+        from PySide6.QtWidgets import QLineEdit
+        vlc = QCheckBox("Track VLC · local Web interface on port 8080")
+        vlc.setChecked(owner.cfg.data.vlc_enabled)
+        vlc.toggled.connect(lambda enabled: owner.cfg.set(vlc_enabled=enabled))
+        body.addWidget(vlc)
+        password = QLineEdit()
+        password.setEchoMode(QLineEdit.Password)
+        password.setPlaceholderText("VLC Web password")
+        password.setText(owner.cfg.data.vlc_password)
+        password.editingFinished.connect(lambda: owner.cfg.set(vlc_password=password.text()))
+        body.addWidget(password)
+        local_hint = QLabel(r"mpv: use --input-ipc-server=\\.\pipe\anipresence-mpv. VLC: enable the Web interface "
+                            "on loopback. Only the parsed title is used for AniList matching. Playing local media takes priority.")
+        local_hint.setWordWrap(True)
+        body.addWidget(local_hint)
         touch = QComboBox()
         for label, value in (("Touch · Automatic", "automatic"), ("Touch · Always", "always"), ("Touch · Never", "never")):
             touch.addItem(label, value)

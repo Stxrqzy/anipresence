@@ -27,8 +27,6 @@ sys.path.insert(0, str(ROOT))
 from websocket import create_connection
 from src.browser.extension import ExtensionBridge
 from src.core.overlay import OverlayProtocol
-from src.core.reading import ReadingLibrary
-from src.core.reading_tracker import ReadingTracker
 from src.core.player_commands import PlayerCommands
 
 
@@ -87,11 +85,16 @@ def main():
     binding = (1, 20, 1)
     bridge = ExtensionBridge(0, secrets.token_hex(32))
     interval = {"start": 1, "end": 10, "duration": 120, "category": "op", "id": "fixture", "source": url}
+    show_overlay = True
 
     def states(tabs):
         protocol.publish({tab: {"url": url, "media": "anilist:ANIME:20", "title": "Local test fixture",
                                "unit": "1", "kind": "ANIME", "document": payload.get("documentID", ""),
-                               "skip": interval, "autoSkip": False, "autoAllowed": True}
+                               "skip": interval, "autoSkip": False, "autoAllowed": True,
+                                "overlayVisible": show_overlay, "duration": 120,
+                                "playerID": payload.get("video", {}).get("playerID"),
+                               "position": payload.get("video", {}).get("currentTime", 0),
+                               "paused": payload.get("video", {}).get("paused", True)}
                           for tab, payload in tabs if payload.get("url") == url}, 1)
         return protocol.states(tabs)
 
@@ -113,6 +116,7 @@ def main():
 
     def desktop_targets():
         return [{"tab": str(tab), "url": payload["url"], "document": payload["documentID"],
+                 "playerID": payload["video"]["playerID"],
                  "playerDocument": payload["playerDocument"], "playerURL": payload["playerURL"]}
                 for tab, payload in bridge.live_tabs() if payload.get("url") == url and payload.get("playerDocument")]
     bridge.desktop_actions_provider = lambda: desktop.pending(binding, desktop_targets())
@@ -161,6 +165,7 @@ def main():
 
     def click(ws, caption):
         node = wait(lambda: find_button(ws, caption), caption)
+        call(ws, "DOM.scrollIntoViewIfNeeded", {"nodeId": node})
         quad = call(ws, "DOM.getBoxModel", {"nodeId": node})["model"]["content"]
         x, y = sum(quad[::2])/4, sum(quad[1::2])/4
         for kind in ("mousePressed", "mouseReleased"):
@@ -200,20 +205,11 @@ def main():
                 sockets.append(ws)
                 call(ws, "Page.reload")
                 wait(lambda: bridge.live_tabs(), "real extension report")
-                wait(lambda: any(p.get("video", {}).get("hasVideo") for _, p in bridge.live_tabs()), "cross-origin player report")
+                wait(lambda: any(p.get("video", {}).get("currentTime", 0) > .25 and not p["video"].get("paused")
+                                 for _, p in bridge.live_tabs()), "playing cross-origin player report")
                 click(ws, "Bookmark")
                 wait(lambda: "bookmark" in commands, "authenticated bookmark command")
-                library = ReadingLibrary(folder / "reading.sqlite3", "fixture")
-                library.save({"anilist_id": 20, "title": "Local reader fixture"},
-                             chapter="12.50", url=url)
-                tracker = ReadingTracker(library.store.path)
-                def measured_reading():
-                    state = tracker.update(bridge.live_tabs(), "fixture", 1, True)
-                    return state if state and state["seconds"] >= 2 else None
-                measured = wait(measured_reading, "foreground reading from real extension samples")
-                tracker.reset()
-                assert measured["chapter"] == "12.50"
-                assert sum(row["seconds"] for row in library.store.sessions()) >= 2
+                assert all("reading" not in payload for _, payload in bridge.live_tabs())
                 click(ws, "Play / pause")
                 wait(lambda: "togglePause" in commands, "authenticated player command")
                 player_target = wait(lambda: next((t for t in targets() if t["type"] == "iframe" and "/player" in t["url"]), None),
@@ -241,9 +237,49 @@ def main():
                 wait(lambda: commands.count("bookmark") == 2, "fullscreen bookmark")
                 screenshot = call(ws, "Page.captureScreenshot", {"format": "png"})["data"]
                 (args.output / "overlay-fullscreen.png").write_bytes(base64.b64decode(screenshot))
+                evaluate(ws, "document.exitFullscreen().then(()=>true)")
+                show_overlay = False
+                wait(lambda: evaluate(ws, """Array.from(document.documentElement.children).some(
+                     e=>e.hidden && e.style.zIndex==='2147483647' && !e.getClientRects().length)"""),
+                     "desktop hides on-page overlay")
+                def extension_worker():
+                    for t in targets():
+                        if t["type"] != "service_worker" or not t["url"].endswith("/background.js"):
+                            continue
+                        if extension_id and t["url"] != f"chrome-extension://{extension_id}/background.js":
+                            continue
+                        connection = create_connection(t["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
+                        if evaluate(connection, "chrome.runtime.getManifest().name") == "AniPresence Bridge":
+                            sockets.append(connection)
+                            return connection
+                        connection.close()
+                worker = wait(extension_worker, "extension worker")
+                panel_url = evaluate(worker, "chrome.runtime.getURL('panel.html')")
+                def panel_target(exclude=None):
+                    return next((t for t in targets() if t["url"] == panel_url and t["id"] != exclude), None)
+                def panel_socket(item):
+                    connection = create_connection(item["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
+                    sockets.append(connection)
+                    wait(lambda: evaluate(connection, "document.querySelector('#title')?.textContent === 'Local test fixture'"),
+                         "authenticated panel state")
+                    return connection
+                evaluate(worker, "chrome.action.openPopup().then(()=>true)")
+                popup = wait(panel_target, "browser action popup")
+                popup_ws = panel_socket(popup)
+                click(popup_ws, "Bookmark scene")
+                wait(lambda: commands.count("bookmark") == 3, "popup bookmark with overlay disabled")
+                wait(lambda: evaluate(popup_ws, "document.querySelector('#notice').textContent === 'Done'"),
+                     "popup command acknowledgement")
+                click(popup_ws, "Side panel")
+                wait(lambda: evaluate(worker, "chrome.runtime.getContexts({}).then(xs=>xs.some(x=>x.contextType==='SIDE_PANEL'))"),
+                     "browser side panel context")
+                sidebar_ws = panel_socket(wait(lambda: panel_target(popup["id"]), "extension side panel"))
+                click(sidebar_ws, "Pause")
+                wait(lambda: evaluate(player_ws, "document.querySelector('video').paused"), "side panel paused player")
                 print(json.dumps({"browser": Path(args.browser).name, "commands": commands,
                                   "iframe_playback": True, "validated_seek": True, "document_fullscreen": True,
-                                   "foreground_reading": True, "desktop_timestamp_restore": True, "desktop_playback": True}))
+                                  "popup_bookmark": True, "side_panel_playback": True,
+                                   "anime_only_reports": True, "desktop_timestamp_restore": True, "desktop_playback": True}))
             except Exception:
                 print(json.dumps({"commands": commands, "video_reports": [p.get("video") for _, p in bridge.live_tabs()]}))
                 if "port" in locals():

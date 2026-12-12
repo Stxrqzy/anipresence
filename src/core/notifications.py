@@ -8,7 +8,7 @@ from .private_store import RevisionConflict
 from ..credentials import redact_credentials
 
 CATEGORIES = ("airing", "releases", "queue", "sync", "account", "extension", "updates", "recaps")
-ACTIONS = {"", "queue", "sync", "anime_sync", "reading", "diagnostics", "updates", "insights", "account", "media"}
+ACTIONS = {"", "queue", "sync", "anime_sync", "diagnostics", "updates", "insights", "account", "media"}
 
 
 def preferences(value=None):
@@ -132,7 +132,7 @@ class NotificationCenter:
         with self.store.connect() as db:
             anime = db.execute("SELECT identity,revision,body,state,error FROM anime_sync WHERE owner=? AND error<>'' LIMIT 100",
                                (self.store.owner,)).fetchall()
-            pending = db.execute("SELECT identity,revision,error FROM outbox WHERE owner=? AND error<>'' LIMIT 100",
+            pending = db.execute("SELECT identity,revision,error FROM outbox WHERE owner=? AND error<>'' AND identity LIKE 'library:anilist:ANIME:%' LIMIT 100",
                                  (self.store.owner,)).fetchall()
             snoozes = db.execute("""SELECT identity,body FROM documents WHERE owner=? AND collection='queue_controls'
                 AND json_extract(body,'$.snoozed_until') BETWEEN ? AND ?
@@ -144,7 +144,7 @@ class NotificationCenter:
                      "Anime update needs attention", row["error"], "anime_sync", now=now)
         for row in pending:
             self.add("sync", f"outbox:{row['identity']}:{row['revision']}", "Library update needs attention",
-                     row["error"], "sync" if row["identity"].startswith("library:") else "reading", now=now)
+                     row["error"], "sync", now=now)
         for row in snoozes:
             until = json.loads(row["body"])["snoozed_until"]
             self.add("queue", f"{row['identity']}:{until}", "A queue snooze has ended",
@@ -164,11 +164,7 @@ class NotificationCenter:
         start = (end-timedelta(days=1)).replace(day=1)
         month = start.strftime("%Y-%m")
         anime = sum(seconds for day, seconds in measured_days.items() if day.startswith(month))
-        with self.store.connect() as db:
-            reading = db.execute("""SELECT coalesce(sum(seconds),0) FROM reading_sessions
-                WHERE owner=? AND started>=? AND started<?""",
-                                 (self.store.owner, start.timestamp(), end.timestamp())).fetchone()[0]
-        if anime > 0 or reading > 0:
+        if anime > 0:
             self.add("recaps", month, f"Your {start.strftime('%B')} activity is ready",
-                     "Explore your recorded watching and reading activity. Missing history is not estimated.",
+                     "Explore your recorded anime activity. Missing history is not estimated.",
                      "insights", now=now)

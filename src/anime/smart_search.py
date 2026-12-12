@@ -14,11 +14,9 @@ class InterpretedQuery:
     remainder: str
 
 
-def interpret(text, kind="ANIME"):
-    if kind not in {"ANIME", "MANGA"}:
-        raise ValueError("Unknown media type")
+def interpret(text):
     rest = " ".join(text.split())[:500]
-    filters = {"media_type": kind, "sort": ["POPULARITY_DESC"]}
+    filters = {"media_type": "ANIME", "sort": ["POPULARITY_DESC"]}
     labels = []
     def take(pattern, apply):
         nonlocal rest
@@ -43,22 +41,18 @@ def interpret(text, kind="ANIME"):
         labels.append(f"Year: {filters['year']}")
     if take(r"\b(?:rated|score)\s+(10(?:\.0)?|\d(?:\.\d)?)\b\s*\+?", lambda m: filters.update(score=max(0, min(99, int(float(m[1])*10)-1)))):
         labels.append(f"Score: at least {(filters['score']+1)/10:g}/10")
-    count_field, unit = ("episodes_max", "episodes") if kind == "ANIME" else ("chapters_max", "chapters")
+    count_field, unit = "episodes_max", "episodes"
     if take(r"\b(?:under|less than)\s+(\d{1,4})\s+"+unit+r"\b",
             lambda m: filters.update({count_field: max(0, int(m[1])-1)})):
         labels.append(f"Length: up to {filters[count_field]} {unit}")
-    elif take(r"\bshort\b", lambda m: filters.update({count_field: 12 if kind == "ANIME" else 30})):
+    elif take(r"\bshort\b", lambda m: filters.update({count_field: 12})):
         labels.append(f"Short interpreted as ≤{filters[count_field]} {unit}")
-    formats = (("movie", "MOVIE"), ("tv", "TV")) if kind == "ANIME" else (("novel", "NOVEL"), ("one-shot", "ONE_SHOT"))
+    formats = (("movie", "MOVIE"), ("tv", "TV"))
     for word, value in formats:
         if take(r"\b"+word+r"s?\b", lambda m, v=value: filters.update(format=v)):
             labels.append("Format: "+value)
             break
-    if kind == "MANGA":
-        for word, country in (("manhwa", "KR"), ("manhua", "CN")):
-            if take(r"\b"+word+r"\b", lambda m, c=country: filters.update(country=c)):
-                labels.append("Origin: "+country)
-    rest = re.sub(r"\b(?:find|show me|recommend|please|anime|manga)\b", " ", rest, flags=re.I)
+    rest = re.sub(r"\b(?:find|show me|recommend|please|anime)\b", " ", rest, flags=re.I)
     rest = " ".join(rest.strip(" ,").split())
     if rest:
         filters["search"] = rest; filters["sort"] = ["SEARCH_MATCH"]

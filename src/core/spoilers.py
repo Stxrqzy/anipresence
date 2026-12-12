@@ -20,9 +20,7 @@ def set_level(cfg, account, level):
 def completed(entry, unit=None):
     if (entry.get("list_status") or entry.get("status")) == "COMPLETED":
         return True
-    unit = unit if unit is not None else entry.get("episode") or entry.get("chapter")
-    if entry.get("chapter_completed") and str(unit) == entry.get("chapter"):
-        return True
+    unit = unit if unit is not None else entry.get("episode")
     try:
         number, progress = Decimal(str(unit)), Decimal(str(entry.get("progress") or 0))
         return number.is_finite() and progress.is_finite() and 0 < number <= progress

@@ -50,7 +50,7 @@ class NotificationDelegate(QStyledItemDelegate):
 class NotificationDialog(AccountDialog):
     def __init__(self, owner):
         super().__init__(owner, "Notifications")
-        self.path = owner.controller.reading_tracker.path; self.request = 0
+        self.path = owner.controller.private_path; self.request = 0
         row = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("Search notifications")
         self.category = QComboBox(); self.category.addItem("All categories", "")
@@ -137,8 +137,6 @@ class NotificationDialog(AccountDialog):
         elif body["action"] == "anime_sync":
             from .sync_queue import open_sync_queue
             open_sync_queue(owner)
-        elif body["action"] == "reading":
-            self.accept(); owner._navigate(owner._reading_tab_index)
         elif body["action"] == "diagnostics":
             owner._open_detection_diagnostics()
         elif body["action"] == "insights":

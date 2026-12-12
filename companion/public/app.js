@@ -116,7 +116,25 @@ function renderSettings(){
     if(!confirm("Remove all paired sessions and cloud data? Your AniList library is kept."))return;
     await api("revoke",{});showPairing();
   }));
-  $("content").append(panel,notifications,devices);
+  const continuity=node("div",undefined,"panel"),summary=node("p","Load a timestamp shared by a paired desktop. Handoffs expire after seven days.","muted");
+  let handoff=null;
+  const clear=button("Clear shared position",async()=>{
+    if(!handoff?.position)return;
+    await api("continuity",{version:handoff.version,position:null});
+    handoff=null;clear.hidden=true;summary.textContent="Shared position cleared.";
+  });
+  clear.hidden=true;
+  continuity.append(node("h2","Continue on another device"),summary,button("Load shared position",async()=>{
+    const result=await api("continuity");
+    if(!state || result.account!==state.account || !continuity.isConnected)return;
+    handoff=result;clear.hidden=!result.position;
+    if(!result.position){summary.textContent="No shared position.";return;}
+    const {media,unit,timestamp}=result.position,id=Number(media.split(":")[2]);
+    const entry=state.library.find(e=>e.anilist_id===id);
+    summary.textContent=`${entry?.title||"AniList #"+id} · Episode ${unit} · ${Math.floor(timestamp/60)}:${String(Math.floor(timestamp%60)).padStart(2,"0")} `;
+    if(entry)summary.append(button("Find episode",()=>openDetails(entry)));
+  }),clear);
+  $("content").append(panel,notifications,continuity,devices);
 }
 $("close-details").onclick=()=>$("details").close();
 $("refresh").onclick=async()=>{$("refresh").disabled=true;try{await anilist.refresh();await loadState();await render();notice("AniList is up to date.");}catch(error){notice(error.message);}finally{$("refresh").disabled=false;}};

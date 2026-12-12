@@ -2,7 +2,7 @@
 import re
 import uuid
 
-from .organization import number
+from .organization import number, is_anime_entry
 
 FIELDS = {
     "media_type": "text", "status": "text", "genres": "list", "tags": "list",
@@ -98,9 +98,11 @@ def validate_collection(body):
 
 
 def collection_entries(body, entries):
+    # Transitional read-only projection; archival owns persisted legacy removal.
+    body = dict(body, members=[key for key in body.get("members", []) if is_anime_entry({"media_key": key})])
     body = validate_collection(body)
     members = set(body["members"])
-    rows = [entry for entry in entries if
+    rows = [entry for entry in entries if is_anime_entry(entry) and
             (entry["media_key"] in members if body["mode"] == "manual" else matches(entry, body["rule"]))]
     key = body["sort"]
     present, missing = [e for e in rows if e.get(key) is not None], [e for e in rows if e.get(key) is None]

@@ -34,7 +34,7 @@ class FakeClient:
 
 def test_local_bulk_atomic_undo_conflicts_and_account_isolation(tmp_path):
     editor = LibraryEditor(PrivateStore(tmp_path / "p.db", "Alice"), "Alice")
-    keys = ["anilist:ANIME:1", "anilist:MANGA:1"]
+    keys = ["anilist:ANIME:1", "anilist:ANIME:2"]
     undo = editor.local_batch(keys, {"local_tags": ["favorite", "favorite"], "priority": 4})
     assert editor.store.get("library_meta", keys[0])["body"]["local_tags"] == ["favorite"]
     editor.local_batch([keys[1]], {"favorite": True})
@@ -107,14 +107,30 @@ def test_preflight_cancellation_and_reading_outbox_separation(tmp_path):
     assert editor.store.pending()[0]["identity"] == "anilist:MANGA:2"
 
 
-def test_manga_ack_updates_remote_snapshot_without_erasing_exact_position(tmp_path):
+def test_legacy_reading_mutations_are_rejected_and_pending_jobs_are_untouched(tmp_path, monkeypatch):
     store = PrivateStore(tmp_path / "p.db", "Alice")
-    revision = store.put("reading", "anilist:MANGA:1", {"chapter": "12.50", "list_status": "CURRENT"})
     editor = LibraryEditor(store, "Alice")
-    editor.stage([entry(media_type="MANGA", revision=revision)], {"status": "PAUSED"})
-    editor.sync(FakeClient())
-    row = store.get("reading", "anilist:MANGA:1")["body"]
-    assert row["chapter"] == "12.50" and row["list_status"] == "PAUSED"
+    with pytest.raises(ValueError, match="anime"):
+        editor.stage([entry(), entry(2, media_type="MANGA")], {"status": "PAUSED"})
+    assert not store.pending()
+    with pytest.raises(ValueError, match="anime"):
+        editor.local_batch(["anilist:ANIME:1", "anilist:MANGA:2"], {"favorite": True})
+    assert not store.get("library_meta", "anilist:ANIME:1")
+    body = {"media": "anilist:MANGA:2", "changes": {"remove": True},
+            "expected": {}, "state": "pending"}
+    store.put("library_edits", "library:anilist:MANGA:2", body, enqueue=body)
+    before = store.pending(now=1e30)
+    client = FakeClient()
+    monkeypatch.setattr(client, "fetch_viewer", lambda: pytest.fail("Legacy mutation reached AniList"))
+    with pytest.raises(ValueError, match="anime"):
+        mutate(client, body, "Alice")
+    assert editor.sync(client) == {"done": [], "conflicts": 0, "failed": 0}
+    assert store.pending(now=1e30) == before
+    assert store.get("library_edits", "library:anilist:MANGA:2")["body"] == body
+    editor.stage([entry()], {"score": 90})
+    client = FakeClient()
+    assert len(editor.sync(client)["done"]) == 1 and client.remote["score"] == 90
+    assert store.pending(now=1e30) == before
 
 
 def test_large_local_batch_and_undo_are_transactional(tmp_path):
