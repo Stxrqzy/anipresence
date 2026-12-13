@@ -1,5 +1,6 @@
 """Shared control geometry and the identical illustrated V2/V3 sidebar."""
 from .modern import modern_qss, revamp_qss, neutral_surfaces
+from .theme_art import surface_color
 
 
 def sidebar_qss(theme,accent,glass):
@@ -21,8 +22,13 @@ def controls_qss(theme,accent):
     from pathlib import Path
     light=theme=="light"
     arrow=(Path(__file__).resolve().parents[2]/"assets"/("chevron-light.svg" if light else "chevron-dark.svg")).as_posix()
-    panel,hover,pressed,ink,muted,edge=("#f4f4f6","#e9e9ee","#dedee6","#202027","#777780","#dcdce3") if light else (
-        "#202024","#2b2b31","#34343c","#eeeef2","#888891","#38383f")
+    if light:
+        panel,hover,pressed,ink,muted,edge="#f4f4f6","#e9e9ee","#dedee6","#202027","#777780","#dcdce3"
+    elif theme == "oled":
+        panel,hover,pressed,ink,muted,edge="#202024","#2b2b31","#34343c","#eeeef2","#888891","#38383f"
+    else:
+        panel = surface_color(theme, accent, 2).name()
+        hover,pressed,ink,muted,edge="#232329","#303037","#eeeef2","#9999a3","#393940"
     rules=f"""
     ROOT QPushButton {{background:{panel};color:{ink};border:1px solid {edge};border-radius:10px;padding:8px 12px;min-height:18px;font-weight:600;}}
     ROOT QPushButton:hover {{background:{hover};border-color:{muted};}}

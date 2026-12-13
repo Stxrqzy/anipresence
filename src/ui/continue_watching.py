@@ -3,6 +3,7 @@ import math
 from PySide6.QtCore import Qt, QPointF, QRectF, QSize, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from .theme_art import surface_color
 
 
 class ContinueCard(QAbstractButton):
@@ -53,7 +54,11 @@ class ContinueCard(QAbstractButton):
         rect = QRectF(self.rect().adjusted(1, 1, -1, -1))
         clip = QPainterPath(); clip.addRoundedRect(rect, 18, 18)
         p.setClipPath(clip)
-        p.fillRect(rect, QColor("#f4effa" if light else "#000000" if window._applied_theme == "oled" else "#181818"))
+        if window._applied_theme == "dark":
+            base = surface_color("dark", accent, 1)
+        else:
+            base = QColor("#f4effa" if light else "#000000")
+        p.fillRect(rect, base)
         art_h = self.height()-166
         area = QRectF(1, 1, self.width()-2, art_h)
         pixmap = QPixmap()
@@ -73,7 +78,6 @@ class ContinueCard(QAbstractButton):
             p.setPen(accent.lighter(150)); font = QFont(self.font()); font.setPixelSize(48); p.setFont(font)
             p.drawText(area, Qt.AlignCenter, "▷")
         fade = QLinearGradient(0, art_h-42, 0, art_h+8)
-        base = QColor("#f4effa" if light else "#000000" if window._applied_theme == "oled" else "#181818")
         fade.setColorAt(0, QColor(base.red(), base.green(), base.blue(), 0)); fade.setColorAt(1, base)
         p.fillRect(QRectF(0, art_h-42, self.width(), 50), fade)
         glow = QRadialGradient(self.width()-20, self.height()+20, self.width()*.7)

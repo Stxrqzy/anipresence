@@ -11,13 +11,13 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.1.2](docs/RELEASE_4.1.2.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.1.3](docs/RELEASE_4.1.3.md) · [Privacy](docs/v4/PRIVACY.md)
 
 ![AniPresence 4.0.2 showing the Extensions catalogue and bundled detectors](docs/screenshots/extensions.png)
 
 ## Get started
 
-1. Download `AniPresence-Setup-4.1.2.exe` from this repository's **Releases** when available.
+1. Download `AniPresence-Setup-4.1.3.exe` from this repository's **Releases** when available.
    Exit the old app from the system tray and run the installer. It includes
    Python and AniPresence Bridge. Profiles live in `%APPDATA%\AniPresence`.
 2. **Browser:** in Settings, open the installed extension folder. In Chrome or
@@ -32,7 +32,7 @@ own browser or local player. AniPresence does not host or stream episodes.
    connecting tracking. Discord and AniList are independent; enable either or both.
 
 **Upgrading?** Desktop releases now live in this public repository. If your
-old updater can't find 4.1.2, install it manually once. The previous default
+old updater can't find 4.1.3, install it manually once. The previous default
 feed migrates automatically; custom feeds and your automatic-check choice are
 preserved. Back up your profile before upgrading from 3.x. The [migration guide](docs/v4/MIGRATION.md)
 explains the reading archive, recovery and the retirement of five closed services.
@@ -141,7 +141,7 @@ then explicitly enable the project. Hot reload is optional.
 For the CLI, use Python 3.11+ and Git:
 
 ```powershell
-python -m pip install git+https://github.com/Stxrqzy/anipresence.git@v4.1.2
+python -m pip install git+https://github.com/Stxrqzy/anipresence.git@v4.1.3
 anipresence-ext init my-site --id my-site --template html5 --domain anime.example.com
 anipresence-ext validate my-site
 anipresence-ext test my-site

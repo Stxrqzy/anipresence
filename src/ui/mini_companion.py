@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt, QTimer, QRect
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QCheckBox, QApplication
 from .polish import controls_qss
+from .theme_art import surface_color
 from .spoilers import present
 from ..core.media import MediaKey
 
@@ -79,7 +80,8 @@ class MiniCompanion(QDialog):
         signature = owner._applied_theme, owner.cfg.data.accent
         if signature != self.style_signature:
             self.style_signature = signature
-            self.setStyleSheet(f"QDialog#miniCompanion {{background:{'#fafafa' if light else '#000000' if owner._applied_theme == 'oled' else '#15151a'};}}"
+            base = "#fafafa" if light else surface_color(*signature).name()
+            self.setStyleSheet(f"QDialog#miniCompanion {{background:{base};}}"
                               f"QDialog#miniCompanion QLabel,QCheckBox {{color:{'#202020' if light else '#eeeeee'};}}"+
                               controls_qss(owner._applied_theme, owner.cfg.data.accent))
         body = (self.snapshot or {}).get("body", {})

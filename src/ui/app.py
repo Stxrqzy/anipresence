@@ -23,6 +23,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from .anime_list import AnimeList, DETAIL_ROLE
+from .theme_art import surface_color
 from .v3_widgets import IllustratedHeader, IllustratedSidebar, Toggle
 from .v3_pages import HistoryPanel, ActivityPanel, AnalyticsPanel
 from PySide6.QtWidgets import (
@@ -360,6 +361,8 @@ def build_theme_qss(theme="dark", accent="", compact=False, mica=False):
     if mica:
         qss = qss.replace("background-color: #0e0f14", "background-color: rgba(0, 0, 0, 0)")
         qss = qss.replace("background-color: #f4f5f7", "background-color: rgba(0, 0, 0, 0)")
+    elif theme == "dark":
+        qss = qss.replace("background-color: #0e0f14", f"background-color: {surface_color(theme, accent).name()}")
     return qss
 
 

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QVBoxLayout, QHBoxL
 from ..anime.details import load_details, known_episode_count
 from .tasks import LatestTask
 from .poster import draw_filled_pixmap
+from .theme_art import surface_color
 
 
 class ImageReveal:
@@ -149,7 +150,7 @@ class Hero(QFrame):
         clip=QPainterPath();clip.addRoundedRect(rect,16,16);p.setClipPath(clip)
         window = self.window()
         light = window._applied_theme == "light"
-        base = QColor("#f4f4f4" if light else "#000000" if window._applied_theme == "oled" else "#141414")
+        base = QColor("#f4f4f4") if light else surface_color(window._applied_theme, window.cfg.data.accent)
         p.fillRect(rect, base)
         if self.url:
             pm = window._images.get(window._cover_cache_path(self.url), 1600, 800)

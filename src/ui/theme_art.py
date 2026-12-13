@@ -71,11 +71,20 @@ def import_art(path, directory):
 
 
 def surface_color(theme, accent, level=0):
-    if theme == "oled" and level == 0:
-        return QColor("#000000")
-    base = QColor(246-level*10, 246-level*10, 248-level*10) if theme == "light" else QColor(17+level*9, 18+level*9, 22+level*9)
+    if theme == "light":
+        base = QColor(246-level*10, 246-level*10, 248-level*10)
+        amount = .035
+    elif theme == "oled":
+        if level == 0:
+            return QColor("#000000")
+        base = QColor(17+level*9, 18+level*9, 22+level*9)
+        amount = .065
+    else:
+        # Canvas, card, raised control, outline. Limit the tint so even a
+        # bright custom accent keeps the canvas close to black.
+        base = QColor(("#050507", "#0e0e11", "#16161a", "#28282e")[level])
+        amount = .025
     tint = QColor(accent)
-    amount = .035 if theme == "light" else .065
     return QColor(*(round(a*(1-amount)+b*amount) for a, b in zip(base.getRgb()[:3], tint.getRgb()[:3])))
 
 

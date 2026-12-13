@@ -1,4 +1,5 @@
 """Scoped styling for the modern shell; the classic theme remains independent."""
+from .theme_art import surface_color
 
 
 def navigation_icon(index, color):
@@ -154,7 +155,15 @@ def neutral_surfaces(qss, theme, accent):
         return match[0]
     qss = re.sub(r"#[0-9a-fA-F]{6}\b", hex_color, qss)
     qss = re.sub(r"rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)", rgba, qss)
-    base = "#000000" if theme == "oled" else "#141414"
+    base = surface_color(theme, accent).name()
+    if theme == "dark":
+        panel = surface_color(theme, accent, 1).name()
+        raised = surface_color(theme, accent, 2).name()
+        qss += f"""
+        QDialog, QToolTip {{ background: {base}; }}
+        QWidget#modernRoot QTableWidget {{ background: {panel}; alternate-background-color: {raised}; }}
+        QWidget#modernRoot QHeaderView::section, QWidget#modernRoot QTabBar::tab:!selected {{ background: {raised}; }}
+        """
     qss += f"""
     QWidget#modernRoot, QWidget#classicRoot, QMainWindow {{ background: {base}; }}
     QMenu {{ background: {base}; color: #eeeeee; border: 1px solid #383838; padding: 6px; }}

@@ -4,17 +4,25 @@ from PySide6.QtCore import (Qt, QRectF, QSize, QPoint, QTimer, QPropertyAnimatio
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QIcon
 from PySide6.QtWidgets import (QPushButton, QWidget, QFrame, QVBoxLayout, QScrollArea,
                               QApplication, QSizePolicy)
+from .theme_art import surface_color
 
 
 def colors(owner):
-    light = getattr(owner, "_applied_theme", "dark") == "light"
+    theme = getattr(owner, "_applied_theme", "dark")
+    light = theme == "light"
+    accent = owner.cfg.data.accent
+    if theme == "dark":
+        background, surface, edge = (surface_color(theme, accent, i) for i in (0, 1, 3))
+    else:
+        background, surface, edge = map(QColor, ("#f6f5fb", "#eeedf5", "#d3cfdf") if light
+                                        else ("#0e0e19", "#191925", "#30303e"))
     return {
-        "background": QColor("#f6f5fb" if light else "#0e0e19"),
-        "surface": QColor("#eeedf5" if light else "#191925"),
-        "edge": QColor("#d3cfdf" if light else "#30303e"),
+        "background": background,
+        "surface": surface,
+        "edge": edge,
         "text": QColor("#252035" if light else "#f5f3fc"),
         "muted": QColor("#706581" if light else "#b9b0cf"),
-        "accent": QColor(owner.cfg.data.accent),
+        "accent": QColor(accent),
     }
 
 

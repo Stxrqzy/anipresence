@@ -1,5 +1,15 @@
 # 4.x implementation and verification ledger
 
+## 4.1.3 · Darker desktop theme
+
+- 35 focused tests passed. With Midnight Violet, Classic, Modern and Cinema
+  rendered the same Dark canvas (`#08070d`), cards (`#111017`) and controls
+  (`#191820`).
+- All eight changed UI modules matched their frozen code. The extracted
+  installer matched 314 files and passed six clean and upgrade launches.
+  Upgrading from 4.0.2 preserved 17 extensions. Installer SHA-256:
+  `202fc55ef5b81431c2ee96cf8af2e1dfa8f8c8c02104a480ec39ccbe49c8a994`.
+
 ## 4.1.2 · Multi-account pairing
 
 - The hosted client uses desktop links and a menu of independent paired
