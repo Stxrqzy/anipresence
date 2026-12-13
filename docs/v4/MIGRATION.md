@@ -1,5 +1,14 @@
 # Profile migrations
 
+## Releases and community trust in 4.0.2
+
+Install the [main repository release](https://github.com/Stxrqzy/anipresence/releases/latest)
+manually if the old feed has no update. On load the old default switches to
+`https://api.github.com/repos/Stxrqzy/anipresence/releases/latest`. Custom URLs
+and the automatic-check setting are preserved. The stable public registry root
+ships with the desktop, independent of backups. Refreshing the community
+catalogue does not install packages or replace local projects.
+
 ## Extensions in 4.0.1
 
 The database remains schema 5. On an account's first use, the integration

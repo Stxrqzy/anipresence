@@ -1,96 +1,84 @@
-# Community infrastructure setup
+# Community Marketplace and publishing
 
-Target names requested for deployment:
+| Resource | Purpose |
+|---|---|
+| [AniPresence](https://github.com/Stxrqzy/anipresence) | Desktop releases, SDK source, bundled adapters and public trust roots |
+| [Community registry](https://github.com/Stxrqzy/anipresence-extensions) | Review, publisher mappings, signing, revocations and GitHub Pages publication |
+| [Developer template](https://github.com/Stxrqzy/anipresence-extension-template) | Starter project with synthetic fixtures |
+| [SDK 1.0.0](https://stxrqzy.github.io/anipresence/1.0.0/) | Searchable API reference and JSON schemas |
+| [Stable registry](https://stxrqzy.github.io/anipresence-extensions/stable.json) | Signed, machine-readable catalogue |
 
-- `Stxrqzy/anipresence-extensions` — registry and review repository.
-- `Stxrqzy/anipresence-extension-template` — starter repository.
-- Versioned searchable SDK documentation on GitHub Pages.
+## Browse and install
 
-**None of these resources has been created or deployed by this work.**
-No remote 4.0 catalogue or publisher-verification service is configured.
+In **Extensions → Discover**, filter by **Community** and refresh. A fresh profile
+starts with local data. A successful empty response is normal: the first stable
+catalogue has zero published extensions. Official adapters and development
+projects are separate. Use **Updates → stable** for the production channel.
+There is no provisioned preview source.
 
-## Template repository scaffold
+When an entry is listed, open its details to fetch and verify the package.
+Review the exact domains, capabilities, compatibility and version before
+installation. Expanded permissions need new approval. Automatic checks are
+opt-in and can defer activation during playback. If offline, retry later;
+the last successful timestamp is not advanced by failures. An expired index
+is display-only. Installed versions still need valid local receipts and must
+not be revoked.
 
-Generate both requested repository directories, five examples and local docs:
+[Request a site](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=extension-request.yml)
+or [report a broken community extension](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=broken-extension.yml).
+For bundled adapters use the [desktop issue tracker](https://github.com/Stxrqzy/anipresence/issues).
 
-```powershell
-python scripts/scaffold_community.py --output path/to/new-community-directory
+## Submit a project
+
+1. Create a project in Studio, use the template above or install the SDK from
+   the main checkout with `python -m pip install .`. Use `anipresence-ext resources`
+   for public links. Keep generated example domains only in synthetic tests.
+2. Declare minimum permissions. Include original or redistributable artwork,
+   a license, a changelog and sanitized fixtures. Record live results separately.
+3. Run `anipresence-ext validate my-site` and `anipresence-ext test my-site`.
+   Use Studio's **Prepare submission** or
+   `anipresence-ext prepare my-site --output review-folder`. Review all exported
+   source files. Nothing is uploaded.
+4. Follow the [registry guidelines](https://github.com/Stxrqzy/anipresence-extensions/blob/main/CONTRIBUTING.md).
+   Fork the registry, place the **contents** of `source/` in
+   `extensions/<manifest-id>/`, and include the `publishers.json` mapping.
+   [Open a PR](https://github.com/Stxrqzy/anipresence-extensions/compare) with
+   the version, digest, fixture output, permission rationale and limitations.
+   Maintainers verify ownership independently of author text.
+
+## Trust and renewal
+
+The desktop ships [trust.json](../../assets/integrations/trust.json) as data in
+both source and frozen builds. `community-stable` pins Ed25519 key ID
+`anipresence-registry-v1` independently of the catalogue. Only the exact signed
+`<id>-<version>.apext` URL below is accepted for an official package:
+
+```text
+https://stxrqzy.github.io/anipresence-extensions/packages/<id>-<version>.apext
 ```
 
-This creates `anipresence-extensions`, `anipresence-extension-template` and
-`sdk-docs` locally. It does not initialize remotes, push commits or deploy Pages.
+The directory is not a browsable index. With no packages it may return 404.
+Clients read `stable.json`, never the directory. HTTPS redirects are not
+followed. Signatures, channel, sequence, expiry, revocations, immutable versions,
+size, digest and package identity are checked. Package data cannot add trust.
 
-Run the local SDK's `init` command with any of its five template choices.
-In addition to package files, it writes:
+**Renew every 30 days, even without package changes.** This is a manually
+approved operation. Before `expires` (Unix seconds, UTC), review the current
+registry commit, last published sequence, mappings and revocations. Dispatch
+the registry's protected `sign.yml` on the reviewed main revision for stable
+with a strictly higher sequence. Approve the run and inspect its results.
+Dispatch `publish.yml` with the successful signing run ID, matching channel
+and sequence. Verify the Pages deployment and run `python scripts/check_marketplace.py`
+from the desktop checkout. This uses HTTPS and a disposable ledger; it checks
+repeat refresh, the signed validity interval, rollback and tampering without
+installing packages. Do not reset the counter or change published version bytes.
+Preserve historical artifacts and revoke compromised versions in a newer index.
 
-- `.github/workflows/validate.yml`
-- `.github/pull_request_template.md`
-- `CONTRIBUTING.md`
-- `SECURITY.md`
+## SDK documentation
 
-Copy the generated directory into the desired template repository and enable
-GitHub's template-repository setting. Set repository variable
-`ANIPRESENCE_SDK_REF` to a reviewed, immutable **40-character commit SHA** in
-`Stxrqzy/anipresence` that actually contains the SDK. Do not use `main` or a
-contributor-supplied ref. The workflow deliberately fails until this is configured.
-Replace the source repository if the SDK is maintained elsewhere.
-
-Workflow action references are pinned to exact commits resolved from the official
-action repositories on 2026-12-05. Before production use, review those commits and
-lock dependency resolution to the organization's supply-chain policy. Configure
-private vulnerability reporting and a verified maintenance/security contact.
-
-PR checks run with read-only contents permission, no persisted checkout
-credentials and no signing credentials. They install only the separately pinned
-SDK and validate declarative files; they never run contributor scripts.
-
-## Registry and signing boundary
-
-The local verifier's exact signed payload is documented in
-`anipresence_sdk/trust.py`. It contains schema, monotonic sequence, issuance,
-expiry, channel, exact package records and revocations. Each record binds
-ID/version, SHA-256, byte length, public HTTPS URL and maintainer-verified
-publisher identity.
-
-Implemented locally:
-
-- `python -m anipresence_sdk.registry build|sign`: deterministic artifact rebuild,
-  fixture checks, publisher mapping and separate Ed25519 signing.
-- `community/anipresence-extensions/`: ready-to-copy registry repository scaffold.
-  PR checks have no signing secrets. Signing rebuilds data from an approved
-  immutable main revision in a separately protected environment, using a
-  separately pinned SDK; PR artifacts are never reused.
-- Desktop persistent sequence/equivocation checks, immutable version digests,
-  sticky revocations, bounded cache, receipts, permission-review tokens,
-  cancellation, update-all, rollback and deferred activation.
-
-Still required: create/configure the repositories and environments, independently
-provision keys, select public artifact hosting and deploy it. The Extensions page
-and opt-in scheduler read `assets/integrations/trust.json`, which initially
-contains no sources. See the scaffold README for the exact variables, secret
-and publication order. No resource has been deployed.
-
-Keys must not be stored in package manifests or committed to the repository.
-Publishing a signed catalogue does not make its key trusted by existing clients.
-The desktop must receive public trust roots through a separately trusted channel.
-
-## Documentation
-
-Local versioned SDK documentation: `docs/sdk/1.0.0/README.md`.
-Machine-readable schemas ship with the SDK package.
-
-Build the local, versioned searchable site:
-
-```powershell
-python scripts/build_sdk_docs.py --output path/to/new-site-directory
-```
-
-The generated `1.0.0/` contains the reference and schemas. Search is browser-local
-and does not make network queries. The builder requires a new directory to avoid
-overwriting existing site versions. A manual Pages build/deploy scaffold is at
-`community/docs-pages.yml`; copy it into the main repository's `.github/workflows`
-only after configuring Pages and its protected environment.
-
-The generated site was exercised in Chromium locally: topic filtering, no-match
-state and schema downloads worked, without console errors. There is no live
-documentation URL to advertise yet.
+Edit [the reference](../sdk/1.0.0/README.md) and build it locally with
+`python scripts/build_sdk_docs.py --output site` into a new directory.
+Dispatch [SDK documentation Pages](https://github.com/Stxrqzy/anipresence/actions/workflows/sdk-pages.yml)
+on `main` to publish. This workflow is independent of registry renewal.
+`scripts/scaffold_community.py --output new-folder` generates **local examples**
+and offline docs only. Do not overwrite the live repositories with scaffolds.

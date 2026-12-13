@@ -48,7 +48,8 @@ def test_wizard_editor_import_and_account_boundary_share_sdk(make_window, tmp_pa
     wizard.deleteLater(); studio.deleteLater()
 
 
-def test_marketplace_details_navigation_filters_and_no_registry(make_window):
+def test_marketplace_details_navigation_filters_and_no_registry(make_window, monkeypatch):
+    monkeypatch.setattr("src.core.extension_registry.sources", lambda: {})
     app, owner = make_window(ui_layout="cinema", smooth_animations=False)
     owner.show()
     owner._extensions_button.click()
@@ -75,6 +76,41 @@ def test_marketplace_details_navigation_filters_and_no_registry(make_window):
     from PySide6.QtTest import QSignalSpy
     assert QSignalSpy(market.task.completed).wait(10000)
     assert market.manager().update_preferences() == {"channel": "preview", "automatic": True, "defer_playback": True}
+
+
+def test_community_empty_cache_expiry_and_resources(make_window, monkeypatch):
+    from test_extension_registry import Ecosystem
+    from anipresence_sdk.community import LINKS
+
+    app, owner = make_window(anilist_username="Alice", smooth_animations=False)
+    env = Ecosystem(owner.controller.private_path)
+    env.publish()
+    monkeypatch.setattr(ExtensionsPage, "manager", lambda _: env.manager())
+    opened = []
+    monkeypatch.setattr("src.ui.community.QDesktopServices.openUrl", lambda url: opened.append(url.toString()) or True)
+    owner.show()
+    owner._open_extensions()
+    page = owner._extensions
+    wait(page.task)
+    page.filter.setCurrentText("Community")
+    assert page.community_state == "unchecked" and not env.calls
+    page.community_action.click()
+    wait(page.task)
+    assert page.empty_title.text() == "No community extensions yet"
+    assert page.list.model().rowCount() == 0 and not page.retry.isVisible()
+    page.reload_button.click()
+    wait(page.task)
+    assert len(env.calls) == 2
+    env.now = 2000
+    page.refresh()
+    wait(page.task)
+    assert page.empty_title.text() == "Catalogue expired"
+    page.filter.setCurrentText("Official")
+    assert page.list.model().rowCount() == 17
+    for action in page.help_button.menu().actions():
+        if not action.isSeparator():
+            action.trigger()
+    assert opened == list(LINKS.values())
 
 
 def test_signed_marketplace_details_permission_review_and_incompatible_update(make_window, monkeypatch):

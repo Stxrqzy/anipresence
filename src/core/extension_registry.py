@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from anipresence_sdk.community import PACKAGES, STABLE
 from anipresence_sdk.packages import MAX_ARCHIVE, read_package
 from anipresence_sdk.trust import MAX_REGISTRY, _https, authorize_package, verify
 from anipresence_sdk.validation import canonical, compatible, permission_changes, read_json, settings, version
@@ -83,6 +84,14 @@ def validate_sources(value):
     return result
 
 
+def check_package_url(root, record):
+    """Match the official publisher's immutable filename convention on shared Pages hosting."""
+    if urlsplit(record["url"]).hostname not in root["download_domains"]:
+        raise ValueError("Package URL is outside the provisioned download domains")
+    if root["url"] == STABLE and record["url"] != f"{PACKAGES}{record['id']}-{record['version']}.apext":
+        raise ValueError("Package URL is outside the official package directory or has the wrong filename")
+
+
 def download_https(url, limit, cancel=None):
     """No redirects/proxies/cookies; pin a public DNS answer for the TLS socket."""
     _https(url)
@@ -91,19 +100,20 @@ def download_https(url, limit, cancel=None):
     addresses = socket.getaddrinfo(parts.hostname, 443, type=socket.SOCK_STREAM)
     if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
         raise ValueError("Registry transport requires a public network destination")
-    address = addresses[0][4][0]
+    address = str(addresses[0][4][0])
     deadline = time.monotonic()+30
+    context = ssl.create_default_context()
 
     class PinnedHTTPS(http.client.HTTPSConnection):
         def connect(self):
             raw = socket.create_connection((address, 443), timeout=10)
             try:
-                self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+                self.sock = context.wrap_socket(raw, server_hostname=self.host)
             except BaseException:
                 raw.close()
                 raise
 
-    connection = PinnedHTTPS(parts.hostname, timeout=10, context=ssl.create_default_context())
+    connection = PinnedHTTPS(parts.hostname, timeout=10, context=context)
     try:
         checkpoint(cancel)
         connection.request("GET", parts.path or "/", headers={
@@ -205,6 +215,8 @@ class RegistryStore:
                     if verified["sha256"] != previous["sha256"]:
                         raise ValueError("Registry sequence was reused with different contents")
             for record in verified["payload"]["packages"]:
+                if root["url"] == STABLE:
+                    check_package_url(root, record)
                 prior = db.execute("""SELECT digest FROM extension_versions
                     WHERE source=? AND identity=? AND version=?""",
                                    (source, record["id"], record["version"])).fetchone()
@@ -250,8 +262,7 @@ class RegistryStore:
                 raise ValueError("Extension version is absent from the signed registry")
             existing = db.execute("SELECT archive FROM extension_artifacts WHERE digest=?",
                                   (record["sha256"],)).fetchone()
-        if urlsplit(record["url"]).hostname not in self.sources[source]["download_domains"]:
-            raise ValueError("Package URL is outside the provisioned download domains")
+        check_package_url(self.sources[source], record)
         raw = bytes(existing["archive"]) if existing else self.transport(record["url"], record["size"], cancel)
         checkpoint(cancel)
         package = read_package(raw, record["sha256"])

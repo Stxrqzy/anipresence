@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget, QScrollArea,
 )
 
+from .community import resources
 from .tasks import LatestTask
 from .workspace_widgets import AccountDialog
 from ..core.integrations import IntegrationManager
@@ -38,6 +39,7 @@ class CreateExtensionDialog(AccountDialog):
         self.body.addLayout(form)
         note = QLabel("Includes manifest, rules, icon, documentation, license, changelog, fixtures and PR checks.")
         note.setWordWrap(True); self.body.addWidget(note)
+        self.body.addWidget(resources(self, "Templates & developer resources"))
         self.body.addStretch()
         self.create = QPushButton("Create local project")
         self.create.setObjectName("primaryAction")
@@ -159,6 +161,8 @@ class ExtensionStudioDialog(AccountDialog):
             for title, callback in actions:
                 button = QPushButton(title); button.clicked.connect(callback); bar.addWidget(button)
                 self.buttons.append(button)
+            if len(actions) == 1:
+                bar.addWidget(resources(self, "Submit & developer resources"))
             self.body.addLayout(bar)
         self.task = LatestTask(self); self.task.completed.connect(self.completed)
         self.timer = QTimer(self); self.timer.setInterval(1500); self.timer.timeout.connect(self.watch_tick)
@@ -514,7 +518,8 @@ class ExtensionStudioDialog(AccountDialog):
             manifest, _ = validate_files(files)
             checkpoint(self.cancel)
             result = prepare(files, Path(parent) / (manifest["id"]+"-"+manifest["version"]+"-submission"))
-            return dict(result, message="Prepared source, package, review report and contribution steps locally. Nothing was uploaded.")
+            return dict(result, message="Prepared locally. Review SUBMISSION.md, then use Submit & developer resources "
+                        "→ Submission guide to open a registry pull request. Nothing was uploaded.")
         self.submit(work)
 
     def external_folder(self):

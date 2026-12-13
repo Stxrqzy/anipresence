@@ -1,4 +1,8 @@
-# AniPresence 4.0.1 — The Community Update
+# AniPresence 4.0.2 — Community Marketplace
+
+Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
+Older clients checking the separate release repository may need a manual
+installation once. The former default feed migrates to the main repository.
 
 ## Upgrade from 3.x
 
@@ -102,8 +106,11 @@ Open **Extensions** in the sidebar, Classic tabs or Settings → Experience.
 Each tab retains its search, filter, sort and scroll position during navigation.
 Use Ctrl+F to search, Enter for details, Escape to return, F5 to refresh
 and Shift+F10, a right-click or a long press for row actions.
-**Discover** lists available
-Extensions. Search by name, domain or author, filter, sort and choose **View
+**Discover** starts with local data. Choose the **Community** filter, then
+**Refresh Marketplace** to fetch the signed catalogue. An empty catalogue is
+valid. **Official** includes all bundled detectors. The **Community** menu has
+support forms, release links and developer resources.
+Search by name, domain or author, filter, sort and choose **View
 details** to inspect version, domains, capability, compatibility and digest.
 **Installed** manages the current account. A lower priority override runs
 earlier. Prefer a specific Extension for an exact host to resolve an overlap;
@@ -122,13 +129,13 @@ The bundled RetroCrush 1.2 Extension supports 4.0. An enabled, unchanged 1.1
 installation upgrades with its existing domain scope. Review the additional
 domain before explicitly updating from 1.0.
 
-**Updates** supports stable and preview channels, manual checks, update-all and
+**Updates** offers manual checks, update-all and
 optional automatic checks every six hours. Channel, automatic updates and playback
 deferral save automatically. Cancel an ongoing check here or a queued activation from
 details. Review new domains or capabilities for the exact package digest.
 Rollback requires a compatible, trusted previous version. A revoked version
-cannot run. The local build ships without a production registry key: no remote
-list is expected until a maintainer [provisions a registry](../community/SETUP.md).
+cannot run. Choose **stable**; preview has no provisioned registry. The signed
+catalogue requires [manual renewal](../community/SETUP.md) every 30 days.
 
 ## Create an Extension
 
@@ -149,5 +156,6 @@ list is expected until a maintainer [provisions a registry](../community/SETUP.m
    settings and page text for private information before export.
 5. Retest, **Package** and **Prepare submission**. The output is a local review
    directory with source, package, digest and test report. No upload happens.
-   See the [SDK reference](../sdk/1.0.0/README.md) for equivalent CLI commands,
+    Follow the [submission guide](https://github.com/Stxrqzy/anipresence-extensions/blob/main/CONTRIBUTING.md).
+    See the [SDK reference](https://stxrqzy.github.io/anipresence/1.0.0/) for equivalent CLI commands,
    resource limits and fixture formats.

@@ -50,7 +50,7 @@ def verify_files(folder):
         "src.core.migrations.backup_v1", "src.core.migrations.backup_v2", "src.core.migrations.backup_file",
         "src.core.migrations.startup", "src.core.migrations.reading_v1", "src.core.migrations.preferences_v1",
         "src.ui.controller_navigation", "src.core.migrations.native_v400",
-        "src.ui.extension_catalogue", "src.ui.extension_details",
+        "src.ui.extension_catalogue", "src.ui.extension_details", "src.ui.community", "anipresence_sdk.community",
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
         "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
@@ -72,11 +72,13 @@ def verify_files(folder):
     assert not removed & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
     for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
-                   "src.anime.tmdb_arcs", "src.anime.tmdb", "src.core.arcs", "src.core.artwork",
+                   "src.anime.tmdb_arcs", "src.anime.tmdb", "src.anime.music", "src.anime.skip",
+                   "src.core.arcs", "src.core.artwork",
                    "src.core.presence", "src.core.spoilers", "src.core.controller", "src.config",
                    "src.ui.presence_designer", "src.ui.app", "src.core.timeline", "src.core.integrations",
                    "src.core.extension_registry", "src.ui.marketplace", "src.ui.extension_studio",
                    "src.core.migrations.reading_v1", "anipresence_sdk.runtime", "src.ui.extension_catalogue",
+                   "src.ui.community", "anipresence_sdk.community", "anipresence_sdk.trust",
                    "src.ui.extension_details", "src.core.migrations.native_v400", "src.browser.detectors",
                    "src.browser.official", "src.browser.extension", "src.browser.sites"):
         frozen = archive.extract(module)
@@ -87,6 +89,12 @@ def verify_files(folder):
     assert list((folder / "_internal/jsonschema_specifications/schemas").rglob("metaschema.json")), "Missing JSON Schema data"
     from src.browser.official import packages
     icons = folder / "_internal/assets/integrations/icons"
+    from src.core.extension_registry import sources, validate_sources
+    from anipresence_sdk.community import STABLE
+    roots = validate_sources(json.loads((icons.parent / "trust.json").read_bytes()))
+    assert roots == sources() and roots["community-stable"]["url"] == STABLE
+    assert roots["community-stable"]["download_domains"] == ["stxrqzy.github.io"]
+    assert set(roots["community-stable"]["keys"]) == {"anipresence-registry-v1"}
     assert {p.stem for p in icons.glob("*.svg")} == set(packages()) | {"retrocrush-episodes"}
     assert list((folder / "_internal").rglob("qsvg.dll")), "Missing SVG support"
     for relative in ("assets/integrations/LICENSE.txt", "docs/sdk/1.0.0/README.md",
@@ -94,7 +102,7 @@ def verify_files(folder):
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "anipresence_sdk/schemas").glob("*.json")],
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations").glob("*.json")]):
         assert (folder / "_internal" / relative).read_bytes() == (ROOT / relative).read_bytes(), f"Data mismatch: {relative}"
-    return {"version": __version__, "frozen_modules": len(expected), "extension_icons": len(list(icons.glob("*.svg"))),
+    return {"version": __version__, "registry": STABLE, "frozen_modules": len(expected), "extension_icons": len(list(icons.glob("*.svg"))),
             "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
 
 
@@ -138,6 +146,7 @@ def launch(folder, output, layout, tab, *, upgrade=False):
     startup = run_application(folder, profile, __version__)
     settings = json.loads(config.read_text(encoding="utf-8"))
     assert settings["ui_layout"] == layout and "reading_measurement_enabled" not in settings
+    assert settings["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     assert settings["navigation_version"] == 3 and settings["current_tab"] == (0 if upgrade and tab == 7 else tab)
     with closing(sqlite3.connect(data / "private.sqlite3")) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
@@ -267,6 +276,7 @@ def check_extensions_profile(previous, folder, output):
         "ui_layout": "cinema", "navigation_version": 2, "current_tab": 0, "custom_sites": custom,
     }), encoding="utf-8")
     old = run_application(previous, profile, "4.0.0")
+    assert json.loads(config.read_bytes())["update_feed_url"].endswith("/anipresence-releases/releases/latest")
     database = data / "private.sqlite3"
 
     def inventory(db):
@@ -289,6 +299,8 @@ def check_extensions_profile(previous, folder, output):
         assert after["retrocrush-episodes"] == before["retrocrush-episodes"]
     settings = json.loads(config.read_text(encoding="utf-8"))
     assert settings["custom_sites"] == custom
+    assert settings["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
+    assert settings["auto_check_updates"] is False
     config.write_text(json.dumps(dict(settings, current_tab=7)), encoding="utf-8")
     restart = run_application(folder, profile, __version__)
     with closing(sqlite3.connect(database)) as db:
@@ -297,12 +309,51 @@ def check_extensions_profile(previous, folder, output):
             "visible_startup_seconds": [old, upgrade, restart]}
 
 
+def check_release_feed_profile(previous, folder, output):
+    """Upgrade an otherwise unchanged 4.0.1 profile; no UI edits should be needed."""
+    profile = output / "from-4.0.1"
+    data = profile / "AniPresence"
+    data.mkdir(parents=True)
+    config = data / "config.json"
+    config.write_text(json.dumps({
+        "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
+        "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
+        "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
+        "ui_layout": "cinema", "navigation_version": 3, "current_tab": 7,
+    }), encoding="utf-8")
+    old = run_application(previous, profile, "4.0.1")
+    before = json.loads(config.read_bytes())
+    assert before["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence-releases/releases/latest"
+    from src.credentials import unseal, system_protector
+    secrets = unseal(before["protected_credentials"], system_protector())
+    assert secrets["extension_token"]
+
+    def inventory():
+        with closing(sqlite3.connect(data / "private.sqlite3")) as db:
+            return db.execute("""SELECT identity,revision,body FROM documents
+                WHERE collection='integrations' ORDER BY identity""").fetchall()
+
+    records = inventory()
+    assert len(records) == 17
+    times = [old]
+    for _ in range(2):
+        times.append(run_application(folder, profile, __version__))
+        after = json.loads(config.read_bytes())
+        assert after["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
+        assert after["auto_check_updates"] is False and after["current_tab"] == 7
+        assert unseal(after["protected_credentials"], system_protector()) == secrets
+        assert inventory() == records
+    return {"previous": "4.0.1", "feed_migrated": True, "extensions_preserved": len(records),
+            "visible_startup_seconds": times}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--previous-directory", type=Path, help="Extracted 3.6.2 application for a profile upgrade test")
     parser.add_argument("--v400-directory", type=Path, help="Extracted 4.0.0 application for native descriptor migration")
+    parser.add_argument("--v401-directory", type=Path, help="Extracted 4.0.1 application for update feed migration")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -318,6 +369,8 @@ def main():
             report["previous_profile"] = check_previous_profile(args.previous_directory.resolve(), folder, output)
         if args.v400_directory:
             report["extensions_upgrade"] = check_extensions_profile(args.v400_directory.resolve(), folder, output)
+        if args.v401_directory:
+            report["feed_upgrade"] = check_release_feed_profile(args.v401_directory.resolve(), folder, output)
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

@@ -1,4 +1,5 @@
 """Local-only repository scaffolds. These do not create or publish resources."""
+from .community import CONTRIBUTE, DOCS, REGISTRY
 
 VALIDATION_WORKFLOW = """name: Validate declarative extension
 on:
@@ -39,7 +40,9 @@ jobs:
           anipresence-ext package extension --output extension.apext --json
 """
 
-CONTRIBUTING = """# Contributing an extension
+CONTRIBUTING = f"""# Contributing an extension
+
+[SDK reference]({DOCS}) · [Registry]({REGISTRY}) · [Submission guide]({CONTRIBUTE})
 
 Use Extensions for installable integrations and AniPresence Plugin SDK for the
 framework. Keep fixtures synthetic or explicitly sanitized. Do not submit

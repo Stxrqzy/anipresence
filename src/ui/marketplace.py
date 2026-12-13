@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.integrations import IntegrationManager, version
+from .community import open_resource, resources
 from .extension_catalogue import (
     LEGACY,
     CatalogueTable,
@@ -86,6 +87,7 @@ class ExtensionsPage(QWidget):
         self.children_dialogs = []
         self.details = None
         self.loaded_once = False
+        self.community_state = "unchecked"
         self.logs = []
         self.validation = {}
         self.task = LatestTask(self)
@@ -107,6 +109,8 @@ class ExtensionsPage(QWidget):
         self.subtitle.setWordWrap(True)
         titles.addWidget(self.subtitle)
         header.addLayout(titles, 1)
+        self.help_button = resources(self, "Community")
+        header.addWidget(self.help_button)
         self.create_button = button("Create Extension", self.create_extension, True)
         self.create_button.setAccessibleName("Create Extension")
         header.addWidget(self.create_button)
@@ -184,7 +188,7 @@ class ExtensionsPage(QWidget):
         self.dev_grid.setContentsMargins(0, 0, 0, 0)
         self.studio = button("Open Developer Studio", self.open_studio)
         self.import_button = button("Import", self.import_project)
-        self.docs = button("SDK Documentation", self.documentation)
+        self.docs = button("Offline SDK Guide", self.documentation)
         self.log_button = button("Logs", self.show_logs)
         pane.addWidget(self.developer_bar)
         self.count = label("", "sectionName")
@@ -210,8 +214,7 @@ class ExtensionsPage(QWidget):
         self.sort = QComboBox()
         self.sort.setAccessibleName("Sort extensions")
         self.sort.addItems(["Name", "Recently installed", "Status", "Publisher"])
-        self.reload_button = button("Refresh", self.refresh)
-        self.reload_button.setAccessibleName("Refresh local catalogue and diagnostics")
+        self.reload_button = button("Refresh", self.refresh_view)
         pane.addWidget(self.tools)
         self.results = QStackedWidget()
         self.results.setMinimumHeight(128)
@@ -230,6 +233,8 @@ class ExtensionsPage(QWidget):
             empty.addWidget(widget)
         self.empty_action = button("Create Extension", self.create_extension, True)
         empty.addWidget(self.empty_action, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.community_action = button("Refresh Marketplace", self.check_registries, True)
+        empty.addWidget(self.community_action, 0, Qt.AlignmentFlag.AlignHCenter)
         empty.addStretch()
         self.results.addWidget(self.empty)
         pane.addWidget(self.results, 1)
@@ -240,7 +245,7 @@ class ExtensionsPage(QWidget):
         self.channel.currentIndexChanged.connect(self.schedule_save)
         self.automatic.toggled.connect(self.schedule_save)
         self.defer.toggled.connect(self.schedule_save)
-        for key, callback in (("Ctrl+F", self.focus_search), ("Escape", self.back), ("F5", self.refresh)):
+        for key, callback in (("Ctrl+F", self.focus_search), ("Escape", self.back), ("F5", self.refresh_view)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
@@ -273,7 +278,6 @@ class ExtensionsPage(QWidget):
         self.create_button.setIconSize(QSize(18, 18))
         self.search.setPlaceholderText("Search extensions…")
         self.reload_button.setIcon(navigation_icon(12, c["muted"]))
-        self.reload_button.setToolTip("Refresh local catalogue and diagnostics")
         self.reload_button.setText("")
         for i, icon in enumerate((1, 9, 12, 11)):
             self.tabs.setTabIcon(i, navigation_icon(icon, c["muted"]))
@@ -323,6 +327,7 @@ class ExtensionsPage(QWidget):
             self.body.setContentsMargins(4 if narrow else 14, 4 if short else 12, 4 if narrow else 14, 6)
             self.body.setSpacing(6 if short else 12)
             self.symbol.setVisible(not tiny)
+            self.help_button.setText("Help" if narrow else "Community")
             self.create_button.setText("Create" if narrow else "Create Extension")
             self.subtitle.setVisible(not (short and tiny))
             for grid in (self.bar, self.dev_grid, self.update_grid):
@@ -382,11 +387,22 @@ class ExtensionsPage(QWidget):
     def filter_changed(self, *_):
         self.populate(0)
 
+    def refresh_view(self):
+        if self.task.running or self.save_timer.isActive():
+            return
+        if self.tab in (0, 2):
+            self.check_registries()
+        else:
+            self.refresh()
+
     def selected(self):
         return self.list.currentIndex().data(Qt.ItemDataRole.UserRole)
 
     def populate(self, offset=None, identity=None):
         tab = self.tab
+        tip = "Refresh signed Marketplace" if tab in (0, 2) else "Refresh local catalogue and diagnostics"
+        self.reload_button.setAccessibleName(tip)
+        self.reload_button.setToolTip(tip)
         scroll = self.list.verticalScrollBar()
         if offset is None:
             offset = scroll.value()
@@ -425,15 +441,26 @@ class ExtensionsPage(QWidget):
             index = next((i for i, row in enumerate(rows) if row["package"]["id"] == identity), 0)
             self.list.selectRow(index)
         total = len(available)
-        self.count.setText(("All Extensions", f"Installed Extensions ({total})",
+        community = tab == 0 and category == "Community"
+        self.count.setText(("Community Marketplace" if community else "All Extensions", f"Installed Extensions ({total})",
                             f"Available Updates ({total})", f"Local Projects ({total})")[tab])
         self.count.setVisible(tab < 2 or total > 0)
         self.tools.setVisible(tab < 2 or total > 0)
         self.results.setCurrentWidget(self.list if rows else self.empty)
         self.empty_action.setVisible(tab == 3 and not total and self.loaded_once)
+        community_empty = community and self.loaded_once and not any(kind(r) == "Community" for r in available)
+        self.community_action.setVisible(community_empty and self.community_state != "unconfigured")
         if not rows:
             if not self.loaded_once:
                 title, text = ("Loading extensions…", "") if self.task.running else ("Catalogue unavailable", "Refresh to try again.")
+            elif community_empty:
+                title, text = {
+                    "unchecked": ("Community Marketplace", "Refresh to load the signed catalogue. Bundled adapters are under Official."),
+                    "unconfigured": ("No registry for this channel", "Choose stable in Updates to browse community extensions."),
+                    "expired": ("Catalogue expired", "Refresh to check for a signed renewal. Bundled adapters still work offline."),
+                    "empty": ("No community extensions yet", "The signed catalogue is empty. Use Community to request a site or submit an extension."),
+                    "available": ("No additional extensions", "No new community entries are available for this profile."),
+                }[self.community_state]
             elif total:
                 title, text = "No matching extensions", "Try another search or change the filter."
             else:
@@ -496,7 +523,7 @@ class ExtensionsPage(QWidget):
                 row["validation"] = self.validation.get(identity, f"{row['fixtures']} fixtures passed at import"
                                                        if row.get("fixtures") is not None else "Imported snapshot")
             if row.get("desktop_update"):
-                row["changelog"] = "1.0.1 · Session diagnostics and revised detection rules. Distributed with AniPresence 4.0.1."
+                row["changelog"] = "1.0.1 · Session diagnostics and revised detection rules. Included since AniPresence 4.0.1."
             elif row.get("official"):
                 row["changelog"] = row["package"]["version"]+" · "+row["package"]["description"]
             candidates = versions.get(identity, {})
@@ -568,8 +595,19 @@ class ExtensionsPage(QWidget):
         preferences = manager.update_preferences()
         channel = preferences["channel"]
         checked = state.get("checked_at") if state.get("channel") == channel else None
-        configured = bool(manager.remote and any(s["channel"] == channel for s in manager.remote.sources.values()))
-        return {"rows": self.catalogue_rows(manager), "preferences": preferences, "checked": checked, "configured": configured}
+        sources = [key for key, source in manager.remote.sources.items()
+                   if source["channel"] == channel] if manager.remote else []
+        listings = []
+        for key in sources:
+            try:
+                listings.append(manager.remote.listing(key))
+            except ValueError:
+                continue
+        community = ("unconfigured" if not sources else "unchecked" if len(listings) < len(sources)
+                     else "expired" if any(item["expired"] for item in listings)
+                     else "available" if any(item["packages"] for item in listings) else "empty")
+        return {"rows": self.catalogue_rows(manager), "preferences": preferences, "checked": checked,
+                "configured": bool(sources), "community": community}
 
     def refresh(self, *_):
         if self.task.running or not self.current_account():
@@ -614,6 +652,7 @@ class ExtensionsPage(QWidget):
         self.developer_bar.setEnabled(False)
         self.create_button.setEnabled(False)
         self.reload_button.setEnabled(False)
+        self.community_action.setEnabled(False)
         self.task.submit(self.sequence, work)
         if not quiet:
             self.message(title)
@@ -621,7 +660,7 @@ class ExtensionsPage(QWidget):
     def loaded(self, sequence, result):
         if sequence != self.sequence or not self.current_account():
             return
-        for widget in (self.update_bar, self.developer_bar, self.create_button, self.reload_button):
+        for widget in (self.update_bar, self.developer_bar, self.create_button, self.reload_button, self.community_action):
             widget.setEnabled(True)
         self.check_updates.setEnabled(not self.save_timer.isActive())
         self.message("")
@@ -647,6 +686,7 @@ class ExtensionsPage(QWidget):
             self.populate()
             return
         if "preferences" in result and not self.save_timer.isActive():
+            self.community_state = result["community"]
             prefs = result["preferences"]
             with QSignalBlocker(self.channel), QSignalBlocker(self.defer), QSignalBlocker(self.automatic):
                 self.channel.setCurrentText(prefs["channel"])
@@ -815,6 +855,8 @@ class ExtensionsPage(QWidget):
         self.submit(work)
 
     def check_registries(self, row=None):
+        if self.task.running or self.save_timer.isActive() or not self.current_account():
+            return
         channel = self.channel.currentText()
         self.back()
         if isinstance(row, dict) and row.get("official"):
@@ -831,15 +873,19 @@ class ExtensionsPage(QWidget):
                        and (not isinstance(row, dict) or row.get("source") == key)] if manager.remote else []
             if not sources:
                 return {**self.snapshot(),
-                        "message": "No signed registry is configured. Official and installed Extensions remain available offline."}
+                        "message": f"No signed registry for {channel}. Choose stable in Updates or use the local catalogue."}
             try:
                 for identity in sources:
                     manager.refresh_registry(identity, self.cancel)
             except OSError:
-                return {"error": "Registry unreachable. Check your connection and retry. Installed versions remain available."}
+                return {"error": "Registry unreachable. Check your connection and retry. Local extensions and cached data remain available."}
+            except ValueError as exc:
+                return {"error": f"Marketplace refresh failed: {exc}. Use Community → Community repository for help."}
             if not isinstance(row, dict):
                 manager.store.put("workspace", "extension_update_state", {"checked_at": time.time(), "channel": channel})
-            return dict(self.snapshot(), message="Signed catalogue refreshed.")
+            snapshot = self.snapshot()
+            return dict(snapshot, message="Signed catalogue refreshed." + (
+                " No community extensions published yet." if snapshot["community"] == "empty" else ""))
         self.submit(work, "Checking for updates…", cancellable=True, retry=lambda: self.check_registries(row))
 
     def update_all(self):
@@ -909,6 +955,7 @@ class ExtensionsPage(QWidget):
         view.setOpenLinks(False)
         if markdown:
             view.setMarkdown(text)
+            view.anchorClicked.connect(lambda url: open_resource(self, url.toString()))
         else:
             view.setPlainText(text)
         layout.addWidget(view)

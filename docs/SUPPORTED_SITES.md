@@ -1,4 +1,8 @@
-# Supported sites and detection audit · 4.0.1
+# Supported sites and detection audit · 4.0.2
+
+This is the bundled inventory introduced in 4.0.1, independent of [community
+downloads](community/SETUP.md). [Report a bundled detector issue](https://github.com/Stxrqzy/anipresence/issues/new)
+or [request website support](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=extension-request.yml).
 
 Checked 12 December 2026. **22 → 17 default Extensions**: 16 compiled
 adapters (including the custom-site adapter) and one declarative package.

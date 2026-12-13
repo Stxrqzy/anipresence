@@ -1,4 +1,4 @@
-"""Signed lifecycle/transport fault injection. No production key or network."""
+"""Signed lifecycle/transport fault injection. No production signing or network."""
 import base64
 import hashlib
 import threading
@@ -74,6 +74,22 @@ class Ecosystem:
 @pytest.fixture
 def ecosystem(tmp_path):
     return Ecosystem(tmp_path / "private.sqlite3")
+
+
+def test_official_registry_is_pinned_to_its_own_pages_directory():
+    from src.core.extension_registry import check_package_url, sources
+    from anipresence_sdk.community import PACKAGES, STABLE
+    root = sources()["community-stable"]
+    assert root["url"] == STABLE and root["channel"] == "stable"
+    assert root["download_domains"] == ["stxrqzy.github.io"]
+    assert root["keys"] == {"anipresence-registry-v1": base64.b64decode("XHN9TJzMrzS6q3mcei3DWBYHF2+/XBjNp8JoNicxnFg=")}
+    record = {"id": "test-site", "version": "1.0.0"}
+    url = PACKAGES+"test-site-1.0.0.apext"
+    check_package_url(root, dict(record, url=url))
+    for invalid in (url.replace("github.io", "github.io.example.org"), url.replace("packages", "other"),
+                    url.replace("test-site", "other-site"), url.replace("https:", "http:"), url+"?download=1"):
+        with pytest.raises(ValueError, match="Package URL"):
+            check_package_url(root, dict(record, url=invalid))
 
 
 def test_signed_activation_requires_digest_bound_permission_review_and_persists(ecosystem):

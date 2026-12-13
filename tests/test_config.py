@@ -32,10 +32,15 @@ def test_defaults_when_key_missing(tmp_path):
 
 def test_release_feed_migration_preserves_custom_feeds(tmp_path):
     path = tmp_path / 'config.json'
-    old = 'https://api.github.com/repos/Stxrqzy/anipresence/releases/latest'
-    new = 'https://api.github.com/repos/Stxrqzy/anipresence-releases/releases/latest'
-    for source, expected in [(old, new), ('https://example.com/update.json', 'https://example.com/update.json')]:
-        path.write_text(json.dumps({'update_feed_url': source, 'auto_check_updates': True}))
+    old = 'https://api.github.com/repos/Stxrqzy/anipresence-releases/releases/latest'
+    new = 'https://api.github.com/repos/Stxrqzy/anipresence/releases/latest'
+    assert ConfigManager(path).data.update_feed_url == new
+    for source, expected in [(old, new), (new, new), ('', ''), ('https://example.com/update.json', 'https://example.com/update.json')]:
+        original = {'update_feed_url': source, 'auto_check_updates': False, 'future_preference': 42}
+        path.write_text(json.dumps(original))
+        cfg = ConfigManager(path)
+        assert cfg.data.update_feed_url == expected and not cfg.data.auto_check_updates
+        assert json.loads(path.read_text()) == dict(original, update_feed_url=expected)
         assert ConfigManager(path).data.update_feed_url == expected
 
 

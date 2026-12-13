@@ -1,6 +1,43 @@
 # 4.0 implementation and verification ledger
 
-## 4.0.1 · Extensions
+## 4.0.2 · Community Marketplace
+
+See the [release notes](../RELEASE_4.0.2.md) and [registry runbook](../community/SETUP.md).
+
+- The deployed stable index was fetched twice using the desktop transport and
+  a temporary ledger. Sequence 1, 0 packages, 17 active bundled extensions,
+  key `anipresence-registry-v1`, expires 2027-01-11 22:00:15 UTC. Negative
+  checks rejected a modified payload, a higher sequence floor, a future issue
+  time and an expired index. Renewal needs manual approval every 30 days.
+- The Qt Community filter showed the verified [empty state](../screenshots/marketplace.png).
+  Offline retry, approvals, package download restrictions, updates, deferred
+  activation, revocation and rollback use controlled fixtures. No live package
+  could be installed from the empty feed.
+- 767 Python checks outside `test_ui_effects.py` passed across runs. A Windows
+  connection abort and a startup timeout passed on rerun. All 68 UI cases
+  passed via the isolated runner. Explicit dialog teardown fixed a combined
+  process access violation; the six-case reproducer passed. 12 Companion tests passed.
+- The SDK wheel passed `resources` and eight commands on each of five starters,
+  including byte comparisons between packages and review handoffs. The local
+  Pages build produced 12 topics. Both unsigned Bridge archives matched the
+  prior 2.0.1 contents. Command, picker, metadata and SDK collector checks passed.
+- The official template at `12b5a1f9b3ab641fcabd32652f415cb2224eb60e`
+  passed both fixtures, review export and disabled development import in a
+  disposable profile. The hosted SDK schemas matched the checkout.
+- Ruff critical checks covered source, SDK, scripts and tests. Targeted Ruff
+  and isolated mypy checks passed, the latter covering ten changed modules.
+- `scripts/build.ps1` produced a 48,267,903-byte Windows installer. Inno
+  Unpacker checked 313 entries; all 312 extracted application files matched
+  the build. Verified 97 modules, 17 icons, offline SDK docs, both Bridge
+  copies and identical source, bundle and installer public trust settings.
+  Setup SHA-256: `2eb97d0036569710f1ecb3ffa3a840b2f301a376416bb26b926d529585293667`.
+- Six extracted fresh/upgrade launches exited cleanly across all three layouts.
+  Real 3.6.2, 4.0.0 and 4.0.1 profiles passed upgrade and restart. An initial
+  feed migration only changed memory; the rebuilt installer persisted the main
+  release URL even without UI edits. The 4.0.1 profile retained credentials,
+  disabled update checks, the Extensions page and all 17 extension records.
+
+## Historical release · 4.0.1 · Extensions
 
 See the [release notes](../../CHANGELOG.md) and [site audit](../SUPPORTED_SITES.md).
 The new page uses the existing account-bound manager, detector runtime, registry

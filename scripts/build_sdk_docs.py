@@ -12,12 +12,17 @@ VERSION = "1.0.0"
 def inline(value):
     value = html.escape(value)
     value = re.sub(r"`([^`]+)`", r"<code>\1</code>", value)
+    value = re.sub(r"\[([^\[\]<>]+)\]\((https://(?:github\.com/Stxrqzy/|stxrqzy\.github\.io/)[\w./-]+)\)",
+                   r'<a href="\2">\1</a>', value)
     return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", value)
 
 
 def render_markdown(text):
     """Render the deliberately small documentation subset; raw HTML stays escaped."""
-    output, paragraph, code, rows = [], [], None, []
+    output: list[str] = []
+    paragraph: list[str] = []
+    code: list[str] | None = None
+    rows: list[list[str]] = []
 
     def flush():
         if paragraph:

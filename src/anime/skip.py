@@ -6,6 +6,7 @@ from dataclasses import asdict
 import requests
 
 from .anilist import AniListClient
+from .. import __version__
 from ..core.media import MediaKey, Source, SkipInterval
 
 
@@ -23,7 +24,7 @@ def load_intervals(identity, episode, duration):
         return []
     url = f"https://api.aniskip.com/v2/skip-times/{mal}/{episode}"
     with requests.get(url, params=[("types[]", kind) for kind in ("op", "ed", "recap")]
-                      + [("episodeLength", duration)], headers={"User-Agent": "AniPresence/3 (desktop companion)"},
+                      + [("episodeLength", duration)], headers={"User-Agent": f"AniPresence/{__version__} (desktop companion)"},
                       timeout=(5, 10), stream=True) as response:
         response.raise_for_status()
         content = bytearray()

@@ -3165,7 +3165,8 @@ class MainWindow(QMainWindow):
             lambda: self.cfg.set(anilist_client_secret=self.anilist_secret_edit.text().strip()))
         mm.addWidget(self.anilist_secret_edit)
         oauth_hint = QLabel(
-            'Register AniPresence at <a href="https://anilist.co/settings/developer">AniList developer settings</a> '
+            '<a href="https://anilist.co/login">Sign in to AniList</a>, then register AniPresence in '
+            '<a href="https://anilist.co/settings/developer">developer settings</a> '
             'with redirect URL <b>http://127.0.0.1:8794/callback</b>, then enter its client ID above. '
             'If AniList shows unsupported_grant_type, enter that application’s Client Secret above. '
             'This enables authorization-code login. The client secret is saved for future sign-ins; '
@@ -5444,10 +5445,8 @@ class MainWindow(QMainWindow):
         version.setAlignment(Qt.AlignCenter)
         layout.addWidget(version)
 
-        desc = QLabel(
-            "Detects the anime playing in your browser and mirrors it to "
-            "Discord Rich Presence via AniList."
-        )
+        desc = QLabel("Share anime playback on Discord, track progress with AniList "
+                      "and discover anime. Extend detection with community adapters.")
         desc.setObjectName("subLabel")
         desc.setWordWrap(True)
         desc.setAlignment(Qt.AlignCenter)
@@ -5464,6 +5463,8 @@ class MainWindow(QMainWindow):
         update_btn.setObjectName("ghost")
         update_btn.clicked.connect(lambda: self._check_for_updates(dialog))
         layout.addWidget(update_btn)
+        from .community import resources
+        layout.addWidget(resources(dialog))
 
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(dialog.accept)

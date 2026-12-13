@@ -1,13 +1,15 @@
 # AniPresence Plugin SDK 1.0.0
 
-**Local SDK:** SDK/CLI, account-scoped desktop activation, browser
-snapshot collection, the Extensions page and local Developer Studio are connected.
-Official detectors use the same desktop extension manager. Authorized element
-picking, snapshot fixtures and local submission handoffs are connected and tested
-with deterministic browser doubles. Website compatibility needs live verification.
-There is no published SDK package, registry or GitHub Pages site to download.
+Build declarative anime detectors with the CLI or Developer Studio. Use synthetic
+fixtures first, then test with an authorized browser tab. A passing fixture does
+not certify live website compatibility.
 
-## Desktop workflow in 4.0.1
+[Online reference](https://stxrqzy.github.io/anipresence/1.0.0/) ·
+[Extension template](https://github.com/Stxrqzy/anipresence-extension-template) ·
+[Registry](https://github.com/Stxrqzy/anipresence-extensions) ·
+[Submission guide](https://github.com/Stxrqzy/anipresence-extensions/blob/main/CONTRIBUTING.md)
+
+## Desktop workflow in 4.0.2
 
 Open **Extensions → Developer**. Select **Create Extension** for a starter or
 **Import** for a folder or `.apext`. Import validates the manifest, rules and
@@ -29,11 +31,12 @@ Changing bytes changes the package SHA-256; publish a new version for revisions.
 
 ## Install locally
 
-From the AniPresence checkout:
+Use Python 3.11 or newer. From the AniPresence 4.0.2 checkout:
 
 ```powershell
 python -m pip install .
 anipresence-ext --version
+anipresence-ext resources --json
 ```
 
 The source equivalent is `python -m anipresence_sdk`. The SDK package contains
@@ -49,6 +52,7 @@ anipresence-ext inspect my-extension --json
 anipresence-ext dev my-extension --watch --json
 anipresence-ext build my-extension --output my-extension.apext --json
 anipresence-ext package my-extension --output my-extension.apext --json
+anipresence-ext prepare my-extension --output review-folder --json
 ```
 
 `build` and `package` are deterministic packaging aliases. Both require at least
@@ -251,23 +255,22 @@ including same-version edits; it does not overwrite the author's source files.
 explains permissions, sanitized fixtures, versioning and the reviewed PR process.
 It does not create remotes, verify an author, sign packages or publish anything.
 
-## Maintainer registry commands
+## Community review and distribution
 
-```powershell
-python -m anipresence_sdk.registry build extensions --publishers publishers.json --revocations revocations.json --base-url https://your-registry.example.com/packages/ --sequence 1 --output artifacts
-python -m anipresence_sdk.registry sign artifacts/payload.json --key-id your-key-id --output artifacts/stable.json
-```
+Use `prepare` with a new output directory to generate the same handoff as Studio.
+Fork the [registry](https://github.com/Stxrqzy/anipresence-extensions). Copy the
+contents of `source/` to `extensions/<manifest-id>/`, include a `publishers.json`
+mapping and [open a pull request](https://github.com/Stxrqzy/anipresence-extensions/compare).
+Explain permissions and live checks, include fixture results and the digest, and
+follow the [review requirements](https://github.com/Stxrqzy/anipresence-extensions/blob/main/CONTRIBUTING.md).
+Contributors never sign releases. Maintainers verify publisher ownership and
+approve signing and publication separately.
 
-The builder reads extension directories as data, runs fixtures, emits deterministic
-packages and an unsigned payload. The signer requires the base64 Ed25519 seed in
-the protected `ANIPRESENCE_REGISTRY_SIGNING_KEY` environment variable; it does not
-print the seed or publish anything. Never set signing secrets in PR workflows.
-
-Local registry workflows and setup instructions:
-`community/anipresence-extensions/`. Desktop roots remain empty until provisioned
-independently. Opt-in automatic checks run in one cancellable desktop worker.
-Local Studio shares validation/fixture/packaging code with the CLI; hot reload
-requires an explicitly imported project and retains the previous active rules
-on validation failure or added permissions. Deployment, live verification and
-release gates remain tracked in
-`docs/v4/STATUS.md`.
+Desktop 4.0.2 trusts the stable registry at
+`https://stxrqzy.github.io/anipresence-extensions/stable.json`. Its Ed25519
+signature, channel, sequence and expiry are checked before use. Each catalogue
+lasts 30 days and needs manually approved renewal with a higher sequence even
+if the package list is unchanged. Only signed `<id>-<version>.apext` files under
+`https://stxrqzy.github.io/anipresence-extensions/packages/` are eligible.
+Use Extensions → Discover → Community → Refresh Marketplace to check the feed.
+Bundled adapters and local development projects are separate from this feed.

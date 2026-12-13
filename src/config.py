@@ -132,7 +132,7 @@ class Config:
     anilist_last_sync: float = 0.0
     custom_sites: list = field(default_factory=list)   # [{"name": str, "host": str}]
     hide_adult_content: bool = True
-    update_feed_url: str = "https://api.github.com/repos/Stxrqzy/anipresence-releases/releases/latest"
+    update_feed_url: str = "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     auto_check_updates: bool = True
     onboarding_complete: bool = False
     hotkey_toggle: str = "Ctrl+Alt+A"        # show/hide the window
@@ -160,7 +160,8 @@ class ConfigManager:
         if not self.path.exists():
             return
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            original = self.path.read_bytes()
+            raw = json.loads(original.decode("utf-8"))
             if not isinstance(raw, dict):
                 return
             if "protected_credentials" in raw:
@@ -200,7 +201,8 @@ class ConfigManager:
             self.data.onboarding_complete = True
         if "auto_check_updates" not in raw and not self.data.update_feed_url:
             self.data.update_feed_url = Config().update_feed_url
-        if self.data.update_feed_url == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest":
+        migrate_feed = self.data.update_feed_url == "https://api.github.com/repos/Stxrqzy/anipresence-releases/releases/latest"
+        if migrate_feed:
             self.data.update_feed_url = Config().update_feed_url
         # Migrate the pre-account single-username config: it becomes one account.
         if not self.data.anilist_accounts and self.data.anilist_username.strip():
@@ -218,6 +220,14 @@ class ConfigManager:
                 self.save()
             except (OSError, CredentialError):
                 self.credential_error = "Credential migration could not be saved; the original configuration is retained."
+        elif migrate_feed and not self.credential_error:
+            # A normal launch may never change any settings. Persist the new
+            # default now, without reserializing credentials or unrelated fields.
+            from anipresence_sdk.packages import atomic_write
+            persisted = json.loads(original)
+            persisted["update_feed_url"] = self.data.update_feed_url
+            if self.path.read_bytes() == original:
+                atomic_write(self.path, json.dumps(persisted, indent=2).encode("utf-8"))
 
     def save(self):
         with self._lock:

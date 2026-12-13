@@ -7,6 +7,7 @@ from collections import OrderedDict
 from urllib.parse import urlsplit
 
 import requests
+from .. import __version__
 from ..core.media import MediaKey
 
 ENDPOINT = "https://rs.animethemes.moe/graphql"
@@ -36,7 +37,7 @@ def _query(query, variables):
             raise ValueError("AnimeThemes is cooling down. Please retry shortly.")
         _next_request = time.monotonic()+1
         with requests.post(ENDPOINT, json={"query": query, "variables": variables},
-                           headers={"User-Agent": "AniPresence/3 (https://github.com/Stxrqzy/anipresence)"},
+                           headers={"User-Agent": f"AniPresence/{__version__} (https://github.com/Stxrqzy/anipresence)"},
                            timeout=(5, 15), stream=True) as response:
             if response.status_code == 429:
                 try:

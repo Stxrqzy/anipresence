@@ -1,5 +1,20 @@
 # Changelog
 
+## [4.0.2 — Community Marketplace](docs/RELEASE_4.0.2.md)
+
+- Connect Extensions to the official signed stable registry. Distinguish an
+  empty catalogue from an unchecked, expired, unavailable or offline source.
+  Refresh directly in Discover. Keep the 17 bundled adapters and local projects
+  separate from downloads.
+- Restrict stable package URLs to the official Pages directory and exact
+  ID/version filename in addition to signature, domain and digest checks.
+- Add community and help menus, online SDK links, template and submission
+  instructions, `anipresence-ext resources` and `anipresence-ext prepare`.
+- Publish Windows releases on the public main repository again. Migrate the
+  former default update URL while retaining custom URLs and check preferences.
+- Add current screenshots, a live Marketplace smoke check, and packaged trust
+  and updater migration verification.
+
 ## 4.0.1 — Extensions
 
 - Replace the Marketplace dialog with a native, account-scoped page. Each tab

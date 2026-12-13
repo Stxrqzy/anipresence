@@ -1,7 +1,10 @@
 # AniPresence Extensions — local registry scaffold
 
-Target repository: `Stxrqzy/anipresence-extensions`. This folder has not been
-uploaded and no registry URL, publisher certification or signing key is active.
+Use the [official registry](https://github.com/Stxrqzy/anipresence-extensions)
+for submissions and the [SDK reference](https://stxrqzy.github.io/anipresence/1.0.0/)
+for development. The [stable catalogue](https://stxrqzy.github.io/anipresence-extensions/stable.json)
+is live on Pages and requires manually approved renewal every 30 days.
+This folder is an example for independent registries, not a deployment mirror.
 
 ## Contributions
 
@@ -15,7 +18,7 @@ PR checks use a separately pinned SDK, never scripts from contributions. The
 builder reconstructs every artifact and runs its fixtures. A successful check
 establishes deterministic behavior, not live website availability or legal access.
 
-## Protected signing setup
+## Protected signing setup for a separate registry
 
 1. Create the target repository and protected `main` branch with required reviews.
 2. Set `ANIPRESENCE_SDK_REF` to a reviewed 40-character commit containing the SDK.
@@ -28,8 +31,8 @@ establishes deterministic behavior, not live website availability or legal acces
 6. Dispatch `sign.yml` from main with an approved immutable main commit, a new
    increasing sequence and the intended channel. Inspect the resulting artifacts.
 7. Publish package bytes at their exact signed URLs, then atomically replace the
-   channel catalogue. Artifact upload is implemented; public hosting deployment
-   deliberately awaits a selected, configured hosting provider.
+   channel catalogue. This local scaffold includes artifact upload only; the
+   official repository has its own protected Pages publishing workflow.
 8. Provision the corresponding **public** key and exact source/download domains
    in the desktop distribution's `assets/integrations/trust.json`. Signing a
    catalogue cannot provision its own client trust.

@@ -280,6 +280,9 @@ def test_v36_activity_explorer_bounded_history_themes_and_navigation(make_window
     assert dialog.compact_nav.isVisible()
     dialog.compact_nav.setCurrentText("Rewind"); assert dialog.rewind_panel.isVisible()
     dialog.close(); dialog.deleteLater()
+    # Deliver the dialog's deferred delete while its Python wrapper and parent
+    # are both alive, before the fixture tears down the main window.
+    app.sendPostedEvents(dialog, QEvent.DeferredDelete)
 
 
 def test_organization_small_window_themes(make_window, tmp_path):

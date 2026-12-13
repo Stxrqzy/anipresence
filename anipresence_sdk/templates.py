@@ -2,6 +2,7 @@
 import base64
 from pathlib import Path
 
+from .community import CONTRIBUTE, DOCS, TEMPLATE
 from .validation import ValidationError, canonical, domain, validate
 
 TEMPLATES = ("minimal", "html5", "url", "spa", "advanced")
@@ -74,7 +75,7 @@ def template(name, identity="example-anime", host="anime.example.com"):
                 "html": html, "expected": None}
     readme = f"""# {manifest['name']}
 
-AniPresence Plugin SDK 1.0.0 `{name}` template.
+[AniPresence Plugin SDK 1.0.0]({DOCS}) `{name}` starter · [GitHub template]({TEMPLATE}).
 This uses synthetic fixtures and example domains, not a verified live website.
 
 1. Replace the manifest identity, author, homepage and explicit domains.
@@ -82,6 +83,8 @@ This uses synthetic fixtures and example domains, not a verified live website.
 3. Add sanitized fixtures: no cookies, access tokens, private pages or personal data.
 4. Run `python -m anipresence_sdk validate .` and `python -m anipresence_sdk test .`.
 5. Run `python -m anipresence_sdk package . --output extension.apext`.
+6. Prepare a local handoff with `anipresence-ext prepare . --output ../submission`
+   and follow the [community contribution guide]({CONTRIBUTE}).
 
 Rules have ordered fallbacks and short regex deadlines. Decimal/special episode
 labels stay strings and do not automatically become AniList integer progress.

@@ -5,6 +5,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from .community import CONTRIBUTE, REGISTRY
 from .packages import build, validate_files
 from .testing import run
 from .validation import ValidationError, canonical
@@ -59,9 +60,10 @@ Package SHA-256: `{report['sha256']}`
 
 ## Request community review
 
-Follow the chosen registry repository's CONTRIBUTING instructions. In the local
-AniPresence registry scaffold, copy `source` into `extensions/{manifest['id']}`
-in your fork and open a pull request. Include the package digest, test results,
+Read the [submission guide]({CONTRIBUTE}). Fork the [community registry]({REGISTRY}),
+copy the contents of `source/` into `extensions/{manifest['id']}/`, and include
+the ID-to-publisher mapping in `publishers.json`. [Open a pull request]({REGISTRY}/compare)
+from your fork. Include the package digest, test results,
 permission rationale, supported URLs and any known limitations. If updating a
 published extension, choose a new version; published version digests are immutable.
 

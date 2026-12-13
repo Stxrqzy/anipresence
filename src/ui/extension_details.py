@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .community import resources
 from .extension_catalogue import LEGACY, domains, kind, status, summary
 from .marketplace import button, label, stamp
 
@@ -94,6 +95,7 @@ class ExtensionDetails(QScrollArea):
             self.paragraph("Latest overlap: "+", ".join(conflict["candidates"])+"\nSelected: "+conflict["winner"])
         if installed.get("enabled"):
             self.layout_box.addWidget(button("Test Detection", lambda: page.test_detection(row)), 0, Qt.AlignmentFlag.AlignLeft)
+        self.layout_box.addWidget(resources(self, "Report an issue or request support"), 0, Qt.AlignmentFlag.AlignLeft)
         self.section("Compatibility & permissions")
         self.paragraph(f"Domains / host families: {', '.join(domains(package))}\n"
                        f"AniPresence {package['min_app']} – {package['max_app']}  ·  Bridge ≥ {package['min_extension']}\n"

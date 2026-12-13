@@ -14,6 +14,12 @@ dependencies = [
   "beautifulsoup4>=4.14.0,<5",
 ]
 
+[project.urls]
+Documentation = "https://stxrqzy.github.io/anipresence/1.0.0/"
+Repository = "https://github.com/Stxrqzy/anipresence"
+Template = "https://github.com/Stxrqzy/anipresence-extension-template"
+Registry = "https://github.com/Stxrqzy/anipresence-extensions"
+
 [project.scripts]
 anipresence-ext = "anipresence_sdk.__main__:main"
 

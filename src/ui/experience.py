@@ -91,6 +91,8 @@ class ExperienceSettings(QWidget):
         body.addWidget(privacy)
         marketplace = QPushButton("Extensions"); marketplace.clicked.connect(owner._open_extensions)
         body.addWidget(marketplace)
+        from .community import resources
+        body.addWidget(resources(self))
         hub = QPushButton("Anime Universe · Taste DNA, Radar & collections")
         hub.clicked.connect(lambda: owner._open_anime_hub())
         body.addWidget(hub)
