@@ -1,5 +1,5 @@
-import { cloud } from "./oauth.js";
-const API = "https://graphql.anilist.co";
+import { cloud, configured } from "./oauth.js";
+import { fields as FIELDS, graphql } from "../backend/provider.mjs";
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
@@ -25,14 +25,11 @@ async function decrypt(value, env) {
   return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, await key(env), bytes.slice(12)));
 }
 async function anilist(query, variables = {}, token = "") {
-  const response = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json",
-    "User-Agent": "AniPresence/4.1.0 (Cloud Companion 2.0)",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ query, variables }),
-    redirect:"error", signal: AbortSignal.timeout(20000) });
+  const response = await graphql(query,variables,token);
   if (!response.ok) {
     const detail = await response.text();
     const edgeCode = detail.match(/error code:\s*(\d+)/i)?.[1];
-    if (response.status === 401 || response.status === 403 && !edgeCode && /invalid token|unauthenticated/i.test(detail))
+    if (response.status === 401 || [400,403].includes(response.status) && !edgeCode && /invalid token|unauthenticated/i.test(detail))
       throw new HttpError(401,"AniList authorization expired. Reconnect your account.");
     if (response.status === 429) throw new HttpError(503, "AniList rate limit reached. Try again shortly.");
     throw new HttpError(502, `AniList could not accept the companion request (HTTP ${response.status}${edgeCode ? `, edge ${edgeCode}` : ""}). Please retry shortly.`);
@@ -43,8 +40,6 @@ async function anilist(query, variables = {}, token = "") {
   if (body.errors?.length) throw new HttpError(502, "AniList rejected the request. Reconnect your account if it has expired.");
   return body.data;
 }
-const FIELDS = `id type title { english romaji native } coverImage { large } bannerImage episodes genres meanScore format seasonYear
-  status studios(isMain:true) { nodes { name } } trailer { id site } nextAiringEpisode { episode airingAt }`;
 export function mediaEntry(media) {
   if (media.type !== undefined && media.type !== "ANIME") throw new HttpError(400, "Expected anime metadata.");
   const trailer = media.trailer || {};
@@ -160,9 +155,9 @@ async function route(request, env) {
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) throw new HttpError(403, "Cross-origin requests are not accepted.");
   if (path.startsWith("/api/cloud/")) return cloud(request,env,
-    {digest,encrypt,decrypt,random,json,body,anilist,HttpError,preferences,mediaEntry,fields:FIELDS});
-  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.1.0", companion:"2.0", transport: "client-direct",
-    oauth: !!(/^\d+$/.test(env.ANILIST_CLIENT_ID||"") && env.ANILIST_CLIENT_SECRET && env.TOKEN_KEY?.length>=32 &&
+    {digest,encrypt,decrypt,random,json,body,HttpError,preferences,mediaEntry});
+  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.1.1", companion:"2.0", transport: "client-direct",
+    oauth: !!(configured(env) &&
       url.protocol==="https:" && env.COMPANION_ORIGIN===url.origin) });
   if (path === "/api/connect" && request.method === "POST") {
     const input = await body(request), token = input.token;

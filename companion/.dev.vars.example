@@ -4,3 +4,6 @@ COMPANION_ORIGIN="https://companion.example.org"
 ANILIST_CLIENT_ID=""
 ANILIST_CLIENT_SECRET=""
 TOKEN_KEY=""
+# Optional trusted Node backend. Configure both together or omit both.
+ANILIST_BACKEND_ORIGIN=""
+ANILIST_BACKEND_KEY=""

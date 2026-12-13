@@ -1,5 +1,22 @@
 # 4.x implementation and verification ledger
 
+## 4.1.1 · Companion sign-in
+
+- Production D1 was backed up and the export restored in memory before
+  applying 0004 and 0005. Historical table counts matched after migration.
+  The 4.1.1 runtime hotfix reached production after reproducing workerd's
+  rejection of `redirect: "error"`. The Worker still received a GraphQL
+  403 in a synthetic test. Health reports configuration, not sign-in success.
+- The optional [Node service](../../companion/backend/README.md) and matching
+  Worker changes are prepared locally. 20 tests passed, including workerd
+  with D1, a local Node server and simulated AniList responses. Public
+  GraphQL via Node succeeded locally. A hosted service, staging sign-in
+  and a real test-list edit remain pending.
+- 54 focused Python tests passed. Inno integrity, 314 extracted files, 100
+  frozen modules, 17 icons, six clean/upgrade launches across the three
+  layouts and an upgrade from 4.0.2 passed. Installer SHA-256:
+  `f4407f7f3dd54c1170fc9ec687581528787076d84712d74a4a08124f66283318`.
+
 ## 4.1.0 · The Connected Experience Update
 
 Local validation on Windows, starting at `v4.0.2` (`30f43b3`). See

@@ -1,8 +1,8 @@
 # AniPresence Cloud Companion 2.0
 
-This is the 4.1.0 web/mobile app and backend for Cloudflare Workers + D1.
+This is the 4.1.1 web/mobile app and backend for Cloudflare Workers + D1.
 The default desktop host is **https://anipresence-companion.tnahexy.workers.dev**.
-Installing desktop 4.1.0 does not update a running host.
+Installing desktop 4.1.1 does not update a running host.
 
 ## Sign in and manage accounts
 
@@ -56,6 +56,13 @@ cannot verify that connection. If access fails, retain paired mode and resolve
 egress with AniList and the provider before advertising direct sign-in.
 Never move the secret or code exchange into client JavaScript.
 
+**Optional server-side hosting:** if AniList rejects requests from your
+Worker, use the [Node backend setup](backend/README.md) on an approved
+HTTPS host. The Worker still owns the browser callback and session. The
+Node service handles code exchange and authenticated AniList queries for
+OAuth profiles, including verification of optional desktop links. The
+existing client-direct pairing path is independent of this setting.
+
 Use Node.js 22.13+ with `node:sqlite`, Wrangler and a Cloudflare account.
 Run these commands from `companion/` for the intended environment:
 
@@ -105,7 +112,7 @@ npm.cmd run deploy
 Invoke-RestMethod "https://anipresence-companion.tnahexy.workers.dev/api/health"
 ```
 
-6. Substitute your origin for the health URL. Expect `version: 4.1.0`,
+6. Substitute your origin for the health URL. Expect `version: 4.1.1`,
    `companion: 2.0`, `oauth: true` and `transport: client-direct` (the
    retained pairing protocol). On staging, check denial/retry, duplicate and
    second-account login, profile switching in two tabs, direct sync with the
@@ -119,7 +126,7 @@ Invoke-RestMethod "https://anipresence-companion.tnahexy.workers.dev/api/health"
 
 ### Security and retention
 
-The Worker exchanges the code on the server, verifies `Viewer.id`, and
+The Worker exchanges the code directly or via the configured backend, verifies `Viewer.id`, and
 encrypts grants with AES-GCM under `TOKEN_KEY`. Never commit real secrets,
 log callback query strings, or enable request/body tracing for these routes.
 The 10-minute single-use state is bound to a separate browser nonce and

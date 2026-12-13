@@ -1,4 +1,5 @@
 // Direct accounts are device scoped. No browser endpoint returns the OAuth token.
+import { httpsOrigin, perform } from "../backend/provider.mjs";
 const DAY = 86400;
 const now = () => Math.floor(Date.now()/1000);
 const cookie = (request, name) => request.headers.get("Cookie")?.split(/;\s*/)
@@ -13,15 +14,43 @@ const redirect = (location, cookies=[]) => {
   return new Response(null,{status:303,headers});
 };
 const statuses = ["CURRENT","COMPLETED","PLANNING","PAUSED","DROPPED","REPEATING"];
-const profileQuery = "query { Viewer { id name avatar { medium } statistics { anime { count episodesWatched minutesWatched meanScore } } } }";
+
+export function configured(env) {
+  if (!/^\d+$/.test(env.ANILIST_CLIENT_ID || "") || !(env.TOKEN_KEY?.length >= 32)) return false;
+  if (!env.ANILIST_BACKEND_ORIGIN && !env.ANILIST_BACKEND_KEY) return !!env.ANILIST_CLIENT_SECRET;
+  return httpsOrigin(env.ANILIST_BACKEND_ORIGIN) && env.ANILIST_BACKEND_ORIGIN !== env.COMPANION_ORIGIN &&
+    /^[a-f0-9]{64}$/.test(env.ANILIST_BACKEND_KEY || "");
+}
+
+async function provider(env, input) {
+  // Never retry an exchange or a mutation on a different transport.
+  if (!configured(env)) throw new Error();
+  if (!env.ANILIST_BACKEND_ORIGIN) return perform(env,input);
+  const res = await fetch(env.ANILIST_BACKEND_ORIGIN+"/v1/anilist", {
+    method:"POST",redirect:"manual",signal:AbortSignal.timeout(25000),
+    headers:{"Content-Type":"application/json",Authorization:`Bearer ${env.ANILIST_BACKEND_KEY}`},
+    body:JSON.stringify({...input,client:env.ANILIST_CLIENT_ID,origin:env.COMPANION_ORIGIN})
+  });
+  if (res.status !== 200) throw new Error();
+  return res.json();
+}
 
 export async function cloud(request, env, tools) {
-  const {digest, encrypt, decrypt, random, json, body, anilist, HttpError, preferences, mediaEntry, fields} = tools;
+  const {digest, encrypt, decrypt, random, json, body, HttpError, preferences, mediaEntry} = tools;
   const url = new URL(request.url);
   const path = url.pathname.slice("/api/cloud/".length);
   const post = request.method === "POST";
   const db = (sql,...args) => env.DB.prepare(sql).bind(...args);
   const fail = (status,message) => { throw new HttpError(status,message); };
+  const anilist = async (operation,variables,token) => {
+    let result;
+    try { result = await provider(env,{operation,variables,token}); }
+    catch { fail(502,"The Companion could not contact AniList. Sync before retrying."); }
+    if (result?.status===401) fail(401,"Reconnect your AniList account.");
+    if (result?.status===429) fail(503,"AniList rate limit reached. Try again shortly.");
+    if (result?.status!==200 || !result.data) fail(502,"AniList request failed. Sync before retrying.");
+    return result.data;
+  };
   if (path==="accounts" && !post && !cookie(request,session)) fail(401,"Sign in with AniList.");
   if (url.protocol !== "https:" || url.origin !== env.COMPANION_ORIGIN)
     fail(503,"Companion sign-in needs its configured HTTPS origin.");
@@ -31,7 +60,7 @@ export async function cloud(request, env, tools) {
   const callback = url.origin+"/api/cloud/callback";
   if (path==="login" && post) {
     await body(request,256);
-    if (!/^\d+$/.test(env.ANILIST_CLIENT_ID || "") || !env.ANILIST_CLIENT_SECRET || !(env.TOKEN_KEY?.length>=32))
+    if (!configured(env))
       fail(503,"The host has not enabled AniList login yet.");
     const state = random(), nonce = random();
     await env.DB.batch([
@@ -53,19 +82,21 @@ export async function cloud(request, env, tools) {
     const code = url.searchParams.get("code");
     if (url.searchParams.has("error") || !code || code.length>4096 || url.searchParams.getAll("code").length!==1)
       return redirect("/?auth=denied",[clear]);
+    let failure = "token";
     try {
-      const response = await fetch("https://anilist.co/api/v2/oauth/token", {
-        method:"POST", redirect:"error", signal:AbortSignal.timeout(15000),
-        headers:{"Content-Type":"application/json",Accept:"application/json"},
-        body:JSON.stringify({grant_type:"authorization_code",client_id:env.ANILIST_CLIENT_ID,
-          client_secret:env.ANILIST_CLIENT_SECRET,redirect_uri:callback,code})
-      });
-      if (!response.ok) return redirect("/?auth=exchange",[clear]);
-      const grant = await response.json();
+      const response = await provider(env,{operation:"exchange",code});
+      if (response.status!==200) {
+        if ([400,401].includes(response.status)) failure = "exchange";
+        if (response.status===429) failure = "limited";
+        throw new Error();
+      }
+      const grant = response.data;
       const token = grant.access_token;
       if (typeof token!=="string" || !token || !(Number(grant.expires_in)>0)) throw new Error();
-      const {Viewer:user} = await anilist(profileQuery,{},token);
+      failure = "viewer";
+      const {Viewer:user} = await anilist("viewer",{},token);
       if (!Number.isSafeInteger(user?.id) || user.id<=0 || !user.name) throw new Error();
+      failure = "session";
       const id = device?.id || random(), secret = random(), hash = await digest(secret);
       const expiry = now()+30*DAY;
       const rotate = device
@@ -80,8 +111,10 @@ export async function cloud(request, env, tools) {
         await encrypt(token,env),Math.min(expiry,now()+Number(grant.expires_in)),hash)]);
       if (!await db("SELECT id FROM web_devices WHERE hash=?",hash).first()) throw new Error();
       return redirect("/",[clear,setCookie(session,secret,30*DAY)]);
-    } catch {
-      return redirect("/?auth=unavailable",[clear]);
+    } catch (error) {
+      if (failure==="viewer" && error instanceof HttpError && error.status===503) failure="limited";
+      // Only fixed status codes leave this route. Never expose provider responses or grant details.
+      return redirect("/?auth="+failure,[clear]);
     }
   }
   if (!device) fail(401,"Sign in with AniList.");
@@ -153,12 +186,7 @@ export async function cloud(request, env, tools) {
     return user;
   };
   if (path==="state" && !post) {
-    const data = await query(`query ($id:Int!) {
-      Viewer { id name avatar { medium } statistics { anime { count episodesWatched minutesWatched meanScore } } }
-      MediaListCollection(userId:$id,type:ANIME) {
-        lists { entries { status progress score(format:POINT_100) updatedAt media { ${fields} } } }
-      }
-    }`,{id:uid});
+    const data = await query("library",{id:uid});
     const viewer = verify(data.Viewer);
     await current();
     if (!data.MediaListCollection?.lists) fail(502,"AniList library unavailable.");
@@ -188,8 +216,7 @@ export async function cloud(request, env, tools) {
     if (!await db(`UPDATE web_profiles SET lease=?,until_at=? WHERE device=? AND uid=?
         AND until_at<? RETURNING uid`,lease,now()+60,...scope,now()).first()) fail(409,"Update in progress.");
     try {
-      const remote = await query(`query($id:Int!){Viewer{id} Media(id:$id,type:ANIME){
-        episodes mediaListEntry { status progress score(format:POINT_100) updatedAt }}}`,{id:input.id});
+      const remote = await query("entry",{id:input.id});
       verify(remote.Viewer);
       const old = remote.Media?.mediaListEntry;
       if (!remote.Media || (remote.Media.episodes && input.progress>remote.Media.episodes))
@@ -200,9 +227,7 @@ export async function cloud(request, env, tools) {
       await current();
       const vars = {id:input.id,status:input.status,progress:input.progress};
       if (old?.score !== input.score) vars.score = input.score;
-      const {SaveMediaListEntry:saved} = await query(`mutation($id:Int!,$progress:Int!,$status:MediaListStatus!,$score:Int){
-        SaveMediaListEntry(mediaId:$id,progress:$progress,status:$status,scoreRaw:$score){
-          userId mediaId progress status score(format:POINT_100) updatedAt }}`,vars);
+      const {SaveMediaListEntry:saved} = await query("save",vars);
       if (saved?.userId!==uid || saved.mediaId!==input.id || saved.progress!==input.progress || saved.status!==input.status)
         fail(502,"Update not confirmed. Sync before retrying.");
       return json({progress:saved.progress,status:saved.status,score:saved.score,updated:saved.updatedAt});
@@ -212,7 +237,7 @@ export async function cloud(request, env, tools) {
   }
   if (path==="link" && post) {
     if (input.confirm !== true) fail(400,"Confirm desktop linking.");
-    verify((await query(profileQuery)).Viewer);
+    verify((await query("viewer")).Viewer);
     let paired;
     if (input.code) {
       if (!/^[0-9a-f]{64}$/.test(input.code)) fail(400,"Invalid link.");
@@ -223,7 +248,7 @@ export async function cloud(request, env, tools) {
         WHERE s.hash=? AND s.expires>?`,await digest(cookie(request,"ap_session")),now()).first();
     }
     if (!paired || paired.anilist_id!==uid) fail(403,"Use a pairing link from this same AniList account.");
-    verify((await anilist(profileQuery,{},await decrypt(paired.token,env))).Viewer);
+    verify((await anilist("viewer",{},await decrypt(paired.token,env))).Viewer);
     await current();
     if (input.code && !await db("DELETE FROM pairings WHERE hash=? AND expires>? RETURNING account_id",
         await digest(input.code),now()).first()) fail(409,"Pairing link expired or used.");

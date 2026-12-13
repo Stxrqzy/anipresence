@@ -250,7 +250,15 @@ async function start(){
   const run=scope;
   const code=new URLSearchParams(location.hash.slice(1)).get("pair"),auth=new URLSearchParams(location.search).get("auth");
   history.replaceState(null,"",location.pathname);
-  const message={denied:"Authorization declined.",invalid:"Invalid or expired login. Try again.",exchange:"AniList rejected the login. Check the registered callback.",unavailable:"Could not verify your AniList profile. Please retry."}[auth];
+  const message={
+    denied:"Authorization declined.",invalid:"Invalid or expired login. Try again.",
+    exchange:"AniList rejected the sign-in code. Start a new sign-in. If this repeats, ask the host to check the OAuth client and callback.",
+    token:"The Companion could not complete the code exchange with AniList. Please try again later.",
+    viewer:"The Companion could not reach or verify your AniList profile. No new session was saved.",
+    session:"The Companion could not save your session. Please start a new sign-in.",
+    limited:"AniList's request limit was reached. Wait a minute before signing in again.",
+    unavailable:"Could not verify your AniList profile. Please retry."
+  }[auth];
   try{
     notice("AniPresence · Loading your collection…");
     try{device=await api("cloud/accounts");}catch(error){if(error.status!==401)throw error;device=null;}

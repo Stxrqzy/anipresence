@@ -28,7 +28,10 @@
   Public catalogue requests go to AniList. The service worker caches the app
   shell, not API responses. Sign out on shared devices. Removing a profile
   deletes its device grant; revoke application access on AniList to invalidate
-  the underlying authorization.
+  the underlying authorization. If the host uses the [optional Node service](../../companion/backend/README.md),
+  that server also processes the authorization code, grant, AniList queries,
+  library data, edits and linked-account verification in memory over HTTPS.
+  It has no database access or profile encryption key.
 - **Optional pairing:** paired mode shares a library snapshot, supported
   preferences and an encrypted credential with the configured host. Legacy
   paired browsers retrieve their own credential into memory. Linking to OAuth

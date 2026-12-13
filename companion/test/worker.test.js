@@ -94,6 +94,16 @@ function oauth(t) {
   return cfg;
 }
 
+test("incomplete or unsafe server configurations fail closed even with a direct client secret",async t=>{
+  const h=oauth(t);
+  h.env.ANILIST_BACKEND_KEY="ab".repeat(32);
+  for(const host of [undefined,h.env.COMPANION_ORIGIN,"http://backend.example","https://name@backend.example","https://backend.example/path"]){
+    h.env.ANILIST_BACKEND_ORIGIN=host;
+    assert.equal((await h.request("cloud/login",{})).status,503);
+    assert.equal((await (await h.request("health")).json()).oauth,false);
+  }
+});
+
 test("OAuth rejects CSRF, mismatched browsers, invalid and replayed state, denial and untrusted redirects",async t=>{
   const h=oauth(t);
   assert.equal((await h.request("cloud/login",{},{Origin:"https://other.example"})).status,403);
