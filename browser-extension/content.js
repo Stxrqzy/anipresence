@@ -9,7 +9,7 @@
   const REPORT_INTERVAL = 3000;
   const MAX_URL = 2000;
   // Captured in this script, so old tabs are detectable after an extension update.
-  const READER_VERSION = "2.0.1";
+  const READER_VERSION = "2.1.0";
   let extensionPlans = [];
   let extensionPlansAt = 0;
 
@@ -78,11 +78,12 @@
   const documentID = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   function snapshot() {
     // Keep event listeners bound to the current player element.
-    const v = document.querySelector("video");
+    const netflix = typeof netflixSnapshot === "function" && netflixSnapshot();
+    const v = netflix ? netflix.player : document.querySelector("video");
     if (v !== observed) {
       observed = v;
       if (v) {
-        ["play", "pause", "seeked", "ended"].forEach((evt) =>
+        ["play", "pause", "seeked", "ended", "loadedmetadata", "emptied"].forEach((evt) =>
           v.addEventListener(evt, sendNow)
         );
       }
@@ -96,6 +97,7 @@
       title: document.title || "",
       episode: readEpisode(),
       episodeTitle: readAniPmEpisodeTitle(),
+      netflix: netflix?.labels,
       visibility: document.visibilityState || "hidden",
       focused: document.hasFocus ? document.hasFocus() : false,
       video: readVideo(v),

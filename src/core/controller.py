@@ -35,7 +35,7 @@ from ..anime.titles import (
 from ..browser.cdp import ChromeClient, ChromeError
 from ..browser.detectors import DetectorRegistry, PageContext, VideoState
 from ..browser.extension import ExtensionBridge, ensure_token
-from ..browser.sites import ANIPM_ALLOWED, REGISTRY, correction_key, correction_aliases
+from ..browser.sites import ANIPM_ALLOWED, REGISTRY, correction_key, correction_aliases, extension_directory
 from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
 from ..discord.rpc import DiscordClient
@@ -59,9 +59,11 @@ def history_locked(method):
 MISS_TTL = 300.0
 
 # JS evaluated in every page target: real video state + page metadata.
-PAGE_INFO_JS = ("(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED)) +
+PAGE_INFO_JS = ("(() => { " + (extension_directory() / "netflix.js").read_text(encoding="utf-8") +
+                "\n const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWED)) +
                 "; const WCO_HOSTS = " + json.dumps(REGISTRY["watchcartoononline"]["hosts"])) + r""";
-  const v = document.querySelector('video');
+  const netflix = netflixSnapshot();
+  const v = netflix ? netflix.player : document.querySelector('video');
   // Keep this reader in sync with browser-extension/content.js.
   function readEpisode() {
     if (WCO_HOSTS.includes(location.hostname)) {
@@ -101,6 +103,7 @@ PAGE_INFO_JS = ("(() => { const ANIPM_HOSTS = " + json.dumps(sorted(ANIPM_ALLOWE
     title: document.title || '',
     episode: readEpisode(),
     episodeTitle: readAniPmEpisodeTitle(),
+    netflix: netflix?.labels,
     visibility: document.visibilityState || '',
     focused: document.hasFocus ? document.hasFocus() : false,
     video: v ? {
@@ -690,8 +693,8 @@ class Controller:
         ctx = self._build_context(best)
         detection = self.registry.detect(ctx) if ctx else None
         if detection is None:
-            logger.debug("no detection on %s", best.target.url)
             self._no_anime()
+            self._missing_netflix_labels(ctx, generation, privacy_epoch)
             return
 
         detection.video = detection.video or best.video
@@ -711,7 +714,7 @@ class Controller:
             raise ValueError("Test Detection requires the active profile and normal detection outside privacy mode.")
         contexts = [PageContext(payload.get("url") or "", payload.get("title") or "",
                                 episode=payload.get("episode"), episode_title=payload.get("episodeTitle") or "",
-                                extension_data=payload.get("extensionData"))
+                                extension_data=payload.get("extensionData"), netflix=payload.get("netflix"))
                     for _, payload in self.extension.live_tabs() if (payload.get("video") or {}).get("hasVideo")]
         return self.integrations.probe(identity, contexts, self.registry.detectors[-1])
 
@@ -732,6 +735,7 @@ class Controller:
                         "title": payload.get("title") or "",
                         "episode": payload.get("episode"),
                         "episodeTitle": payload.get("episodeTitle"),
+                        "netflix": payload.get("netflix"),
                         "extensionData": payload.get("extensionData"),
                         "visibility": payload.get("visibility") or "visible",
                         "focused": bool(payload.get("focused", True)),
@@ -750,8 +754,8 @@ class Controller:
         ctx = self._build_context(best)
         detection = self.registry.detect(ctx) if ctx else None
         if detection is None:
-            logger.debug("no detection on extension tab %s", best.target.url)
             self._no_anime()
+            self._missing_netflix_labels(ctx, generation, privacy_epoch)
             return
 
         if detection.video:
@@ -836,6 +840,7 @@ class Controller:
         if not override:
             return
         if override.get("title"):
+            detection.corrected = True
             detection.cleaned_title = override["title"]
             detection.raw_title = override["title"]
             detection.season = None
@@ -903,6 +908,7 @@ class Controller:
         return score
 
     def _choose_best(self, candidates):
+        candidates = [c for c in candidates if c.video.has_video and not c.video.ended]
         if not candidates:
             return None
         scored = [(self._score(c), c) for c in candidates]
@@ -911,6 +917,9 @@ class Controller:
         # Sticky tab: on a tie, keep the site currently being watched so two
         # open anime tabs don't make the presence flap between them.
         if len(top) > 1 and self._current is not None:
+            for c in top:
+                if c.target.url == self._current.detection.url:
+                    return c
             current_host = urlsplit(self._current.detection.url).netloc.lower()
             for c in top:
                 if urlsplit(c.target.url).netloc.lower() == current_host:
@@ -933,6 +942,16 @@ class Controller:
                 ok, raw = self.chrome.evaluate(candidate.target, NEXT_DATA_JS)
                 next_data = raw if ok and isinstance(raw, str) else None
                 self._next_data_cache[candidate.target.id] = (url, next_data)
+        labels = candidate.info.get("netflix")
+        if host == "netflix.com" or host.endswith(".netflix.com"):
+            self._trace("unsupported", netflix="Domain matched · " + (
+                "No usable player labels yet" if candidate.info.get("netflix") is not None
+                else "Missing player labels · show controls or reload with Bridge 2.1.0"))
+            # Reuse a confirmed correction even if the controls disappear after
+            # a reload. The enabled adapter still decides whether the URL qualifies.
+            override = self.cfg.data.overrides.get(self._override_key(url))
+            if override and override.get("title") and override.get("episode") and not labels:
+                labels = {"title": override["title"], "method": "page"}
         return PageContext(
             url=url,
             document_title=candidate.info.get("title") or candidate.target.title,
@@ -940,7 +959,18 @@ class Controller:
             episode=candidate.info.get("episode"),
             episode_title=candidate.info.get("episodeTitle") or "",
             extension_data=candidate.info.get("extensionData"),
+            netflix=labels,
         )
+
+    def _missing_netflix_labels(self, ctx, generation, privacy_epoch):
+        from ..browser.detectors import Detection, NetflixDetector
+        reader = NetflixDetector()
+        if (not ctx or not reader.matches(ctx.url) or reader.is_navigation(ctx)
+                or generation != self._account_generation or privacy_epoch != self.privacy.epoch
+                or self.privacy.active() or self.cfg.data.privacy_mode
+                or not any(p["id"] == "official-netflix" for p in self.integrations.packages)):
+            return
+        self._prompt_match(Detection("Netflix", ctx.url), [], "", None, 0)
 
     # -------------------------------------------------------------- no video
     def _no_video(self):
@@ -1276,6 +1306,9 @@ class Controller:
                 search += f" Season {detection.season}"
 
         key = normalize_search(search)
+        netflix = getattr(detection, "website", "") == "Netflix"
+        if netflix:
+            key = ("netflix:manual:" if detection.corrected else "netflix:") + key
         cached = self.cache.get(key)
         if cached:
             media = Media.from_dict(cached)
@@ -1304,6 +1337,14 @@ class Controller:
             results = []
 
         media, confidence = best_match(results, search, self.cfg.data.min_match_score)
+        if netflix:
+            exact = [m for m in results if self._netflix_title_match(detection, m)]
+            if len(exact) == 1:
+                media, confidence = exact[0], 100.0
+            else:
+                if exact:
+                    results = exact
+                media, confidence = None, 0.0
         if media:
             self.cache.set(key, self.anilist.as_dict(media))
             if confidence < self.cfg.data.min_match_score:
@@ -1329,9 +1370,10 @@ class Controller:
         URL, so a wrong guess only needs fixing once.
         """
         now = time.time()
-        if now - self._match_prompted.get(detection.url, 0.0) < 60.0:
+        prompt_key = (detection.url, bool(search)) if detection.website == "Netflix" else detection.url
+        if now - self._match_prompted.get(prompt_key, 0.0) < 60.0:
             return
-        self._match_prompted[detection.url] = now
+        self._match_prompted[prompt_key] = now
         candidates = [
             {
                 "id": m.id,
@@ -1346,7 +1388,10 @@ class Controller:
         self.bridge.match_pending.emit(
             {
                 "url": detection.url,
+                "_account_generation": self._account_generation,
+                "_privacy_epoch": self.privacy.epoch,
                 "search": search,
+                "episode": detection.episode,
                 "current_title": (
                     current.display_title()
                     if current is not None
@@ -1359,6 +1404,16 @@ class Controller:
 
     # -------------------------------------------------------------- session
     def _update_session(self, detection, media, confidence, generation=None, privacy_epoch=None):
+        if detection.website == "Netflix":
+            if generation != self._account_generation or privacy_epoch != self.privacy.epoch:
+                return
+            self._trace("matching", netflix=f"Domain matched · {detection.source} · "
+                        f"Season {detection.season or 'unknown'} · Episode {detection.episode or 'unknown'}")
+            if not self._verified_netflix(detection, media, confidence):
+                self._no_anime()
+                self._trace("ambiguous", match="Unverified · progress held")
+                self._prompt_match(detection, [media] if media else [], detection.cleaned_title, media, confidence)
+                return
         payload = self._record_session(detection, media, confidence, generation, privacy_epoch)
         if payload is not None:
             self._trace("matched" if media else "match_error" if self._diagnostic.get("stage") == "match_error" else "unmatched",
@@ -1371,6 +1426,35 @@ class Controller:
             self._sync_presence()
             self.bridge.detection.emit(payload)
 
+    @staticmethod
+    def _netflix_title_match(detection, media):
+        import re
+
+        def canonical(title):
+            return re.sub(r"\b(\d+)(?:st|nd|rd|th) season\b", r"season \1", normalize_search(title))
+
+        query = canonical(detection.cleaned_title)
+        if not query:
+            return False
+        if detection.season and detection.season > 1 and not re.search(r"\bseason \d+\b", query):
+            query += f" season {detection.season}"
+        titles = [media.title_native, media.title_romaji, media.title_english, *media.synonyms]
+        return query in {canonical(t) for t in titles if t}
+
+    def _verified_netflix(self, detection, media, confidence):
+        """The catalogue includes live action. A fuzzy hit alone isn't evidence."""
+        if not media or confidence < self.cfg.data.min_match_score:
+            return False
+        if not detection.corrected and not self._netflix_title_match(detection, media):
+            return False
+        if detection.source == "movie" and media.format != "MOVIE":
+            return False
+        if media.format == "MOVIE" and not detection.episode:
+            detection.episode = 1
+        if not detection.episode:
+            return False
+        return not (isinstance(detection.episode, int) and media.episodes and detection.episode > media.episodes)
+
     @history_locked
     def _record_session(self, detection, media, confidence, generation=None, privacy_epoch=None):
         if privacy_epoch is not None and privacy_epoch != self.privacy.epoch:
@@ -1382,6 +1466,10 @@ class Controller:
             normalize_search(detection.cleaned_title or detection.raw_title),
             detection.episode,
         )
+        if detection.website == "Netflix" and media:
+            # Season-relative ordinals repeat. Never carry a timeline sample
+            # across different AniList entries or Netflix watch identities.
+            identity += (media.id, urlsplit(detection.url).path)
         key = "|".join(str(x) for x in identity)
         if self.privacy.blocked("sync") or self._privacy_resume_guard:
             self._private_sync_keys.add(key)
@@ -2042,6 +2130,7 @@ class Controller:
                 "title_english": media.title_english,
                 "created_at": item.get("created_at") or 0,
                 "updated_at": item.get("updated_at") or 0,
+                "repeat": item.get("repeat") or 0, "format": media.format, "source": media.source,
                 "season_year": media.season_year,
                 "url": media.site_url,
                 "cover": media.cover_extra_large or media.cover_large,
@@ -2089,6 +2178,7 @@ class Controller:
             "title_english": media.title_english,
             "created_at": item.get("created_at") or 0,
             "updated_at": item.get("updated_at") or 0,
+            "repeat": item.get("repeat") or 0, "format": media.format, "source": media.source,
             "season_year": media.season_year,
             "url": media.site_url,
             "cover": media.cover_extra_large or media.cover_large,

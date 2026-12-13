@@ -1,5 +1,20 @@
 # Profile migrations
 
+## Connected Experience in 4.1.0
+
+Exit from the tray, back up `%APPDATA%\AniPresence` privately, then install
+4.1.0. The signed catalogue, SDK and existing account databases remain in
+use. On each profile, only an exact recognized historical Netflix descriptor
+is upgraded to 1.1.0. Disabled settings and uninstall decisions are retained.
+Reload the installed extension **and refresh existing tabs**. Check Bridge
+worker and reader versions are both 2.1.0.
+
+New Gemini credentials start empty and generation is opt-in. Re-enter keys
+after moving a portable backup to another machine. A full profile copy
+contains private data; use a separate pre-upgrade copy to roll back.
+Cloud hosts must follow the [D1 and OAuth steps](../../companion/README.md).
+Existing pairings are not automatically attached to a signed-in web user.
+
 ## Releases and community trust in 4.0.2
 
 Install the [main repository release](https://github.com/Stxrqzy/anipresence/releases/latest)

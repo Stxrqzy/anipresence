@@ -93,6 +93,8 @@ class Config:
     mini_companion: dict = field(default_factory=dict)
     hotkey_bookmark: str = "Ctrl+Alt+M"
     taste_profiles: dict = field(default_factory=dict)
+    gemini_keys: dict = field(default_factory=dict, repr=False)
+    recommendation_settings: dict = field(default_factory=dict)
     companion_url: str = "https://anipresence-companion.tnahexy.workers.dev"
     companion_sessions: dict = field(default_factory=dict, repr=False)
     glass_effects: bool = True
@@ -235,6 +237,8 @@ class ConfigManager:
                 raise CredentialError(self.credential_error)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             snapshot = asdict(self.data)
+            if not self._protector and snapshot["gemini_keys"]:
+                raise CredentialError("Protected credential storage is required for Gemini.")
             if self._protector:
                 secrets = {key: snapshot.pop(key) for key in SECRET_FIELDS}
                 snapshot["protected_credentials"] = seal(secrets, self._protector)

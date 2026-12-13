@@ -1,4 +1,4 @@
-# Supported sites and detection audit · 4.0.2
+# Supported sites and detection audit · 4.1.0
 
 This is the bundled inventory introduced in 4.0.1, independent of [community
 downloads](community/SETUP.md). [Report a bundled detector issue](https://github.com/Stxrqzy/anipresence/issues/new)
@@ -24,7 +24,7 @@ hosts can be inspected for an open-ended family.
 |---|---|---|
 | Crunchyroll · `crunchyroll.com` | One Piece series and watch pages challenged (403). | CDP selects the structured episode matching the watch ID, including season and episode name when available. Avoids using adjacent recommendations. Bridge uses page title. |
 | HIDIVE · `hidive.com` | `/season/24567` identified Oshi No Ko season 2. `/video/626053` returned a shell. | Skip season listings. Parse `/stream/…/season-N/E` or numeric season and episode; use title on other routes. Opaque video IDs are not episode numbers. |
-| Netflix · `netflix.com` | Anime genre and `/title/80107103` showed One Piece, episode listings and preview elements. | Only `/watch/…` qualifies. Strip service text and extract explicit episode or season/episode labels. No title-page autoplay. |
+| Netflix · `netflix.com` | Public listings and previews; Bridge 2.1.0 and CDP tested with sanitized snapshots. Authenticated playback pending. | Adapter 1.1.0 reads `/watch/…` player labels, Media Session, matching JSON-LD and page title. No title-page autoplay or inferred episode offsets. [Troubleshooting and acceptance](v4/NETFLIX.md). |
 | Hulu · `hulu.com` | `/hub/anime` returned a catalogue; `/genre/anime` returned 404. | Ignore hub previews. Remove Watch/Streaming/Online wrappers and split explicit episodes from the title. |
 | GoGoAnime · `gogoanime`, `gogo-stream`, `gogoplay` with optional digits and one suffix | **Legacy, unverified.** `gogoanime3.co` redirected to a parking-style host, `.cl` failed. `anitaku.to` and `.bz` failed; `.io/browse/` had listings but continuity was unconfirmed. [Reporting on stalled updates](https://torrentfreak.com/animefenix-shuts-down-gogoanime-anitaku-freezes-in-time-241202/). | Tighten host boundaries. Parse `-episode-N`, then title, then the original low-priority generic fallback. No Anitaku mapping added. |
 | AnimePahe · `animepahe.ru`, `.su`, `.com`, `.org`, `.pw` | `.ru` redirected to `.su`; `.com` and `.org` to `.pw`. Destination connection failed or was challenged. `.net` redirected to `ww547.animepahe.net`. | Include observed redirect targets, exclude parked `.net`. `/an/` and `/a/` slugs or page title for opaque `/play/` links. Redirects alone do not certify the player. |

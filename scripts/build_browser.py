@@ -5,7 +5,7 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("background.js", "content.js", "sdk.js", "picker.js", "site-registry.js",
+FILES = ("background.js", "content.js", "sdk.js", "netflix.js", "picker.js", "site-registry.js",
          "sites.json", "options.html", "options.js", "panel.html", "panel.css", "panel.js")
 
 

@@ -16,12 +16,13 @@ class DiagnosticsPanel(QWidget):
         self.form.setRowWrapPolicy(QFormLayout.WrapLongRows); body.addLayout(self.form)
         self.fields = {}
         for label in ("Browser", "Detection source", "Player", "Detected title", "Episode",
-                      "AniList match", "Last poll", "Discord RPC", "Vencord"):
+                      "Netflix", "AniList match", "Last poll", "Discord RPC", "Vencord"):
             value = QLabel("—"); value.setWordWrap(True); value.setTextFormat(Qt.PlainText)
             value.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self.fields[label] = value; self.form.addRow(label, value)
 
     def set_report(self, report):
+        self.form.setRowVisible(self.fields["Netflix"], "Netflix" in report["rows"])
         self.heading.setText(report["title"]); self.hint.setText(report["hint"])
         for key, value in report["rows"].items():
             self.fields[key].setText(value)

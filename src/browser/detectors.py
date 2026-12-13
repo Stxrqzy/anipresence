@@ -60,6 +60,7 @@ class Detection:
     extension_id: str = ""   # owning official/community extension in the unified manager
     extraction_confidence: float = None
     season: int = None
+    corrected: bool = False
 
     def __post_init__(self):
         if self.season is None:
@@ -107,6 +108,7 @@ class PageContext:
     episode: int = None      # selected episode read from the player page's DOM
     episode_title: str = ""
     extension_data: dict = None
+    netflix: dict = None
 
     @property
     def is_navigation_page(self):
@@ -342,21 +344,49 @@ class AnimePaheDetector(BaseDetector):
 
 
 class NetflixDetector(BaseDetector):
-    """Netflix: title comes from the page title (DRM hides episode numbers)."""
+    """Read only the selected watch page. Never infer an ordinal from its ID."""
     name = "Netflix"
     hosts = [re.compile(r"(?:^|\.)netflix\.com$")]
 
     def is_navigation(self, ctx):
         # Public title pages include autoplay previews and episode lists.
-        return not re.search(r"/watch/[^/]+", ctx.path)
+        return not re.search(r"/watch/\d+/?$", ctx.path)
 
     def detect(self, ctx):
-        t = ctx.document_title or ""
-        title, episode = _extract_title_episode_from_page_title(t)
-        if not title:
+        data = ctx.netflix if isinstance(ctx.netflix, dict) else {}
+        method = data.get("method", "page")
+        if method not in ("player", "accessible", "structured", "movie", "media", "page"):
             return None
-        return Detection(self.name, ctx.url, raw_title=t, cleaned_title=title,
-                         episode=episode, source="page")
+        def field(key):
+            value = data.get(key)
+            return value.strip()[:180] if isinstance(value, str) else ""
+        t = field("label") or (ctx.document_title if ctx.netflix is None else "")
+        t = re.split(r"\s*\|\s*Netflix|\s+[-–—]\s+Netflix$", t, flags=re.I)[0].strip()
+        title = field("title")
+        if title.casefold() == "netflix":
+            title = ""
+        match = re.search(
+            r"(?<![A-Za-z0-9])(?:(?:season|saison|temporada|staffel|シーズン|s|t)\s*(\d{1,3})\s*[:.,·–— -]*|第(\d+)期\s*)?"
+            r"(?:(?:e(?:p(?:isode)?)?|épisode|episodio|episódio|folge|capítulo|bölüm)\.?\s*(\d{1,5})(?!\d|\.\d)|"
+            r"第\s*(\d+)\s*話|(\d+)\s*화|((?:ova|oad|sp|special)\s*\d+))", t, re.I)
+        season = episode = None
+        subtitle = field("name")
+        if match:
+            season = int(match[1] or match[2] or 0) or None
+            episode = match[6] or int(match[3] or match[4] or match[5]) or None
+            prefix = t[:match.start()].strip(" :·–—,-")
+            if prefix and (not title or method == "media"):
+                title = prefix
+            subtitle = subtitle or t[match.end():].strip(" :·–—,-")
+        if not title:
+            if match:
+                return None
+            title = t
+        title = re.sub(r"^(?:Watch|Watching|Regarder|Ver)\s+", "", title, flags=re.I).strip()
+        if not title or title.casefold() in ("netflix", "video", "play", "pause", "player"):
+            return None
+        return Detection(self.name, ctx.url, raw_title=t or title, cleaned_title=title,
+                         episode=episode, season=season, episode_title=subtitle[:128], source=method)
 
 
 class HuluDetector(BaseDetector):

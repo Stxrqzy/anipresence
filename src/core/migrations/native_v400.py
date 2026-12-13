@@ -29,6 +29,9 @@ PINS = {
 
 def historical(package):
     from ..integrations import digest
+    if isinstance(package, dict) and package.get("id") == "official-netflix":
+        if digest(package) == "0c43058ad0befed56557e786bb2ca61aba3671702b813bc42c1f652d6d9a83d1":
+            return True  # Exact bundled 4.0.1/4.0.2 descriptor only.
     return (isinstance(package, dict) and package.get("kind") == "trusted-adapter"
             and package.get("version") == "1.0.0" and digest(package) in PINS)
 

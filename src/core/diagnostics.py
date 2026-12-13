@@ -3,6 +3,7 @@ import time
 
 
 STAGES = {
+    "ambiguous": ("Netflix · check the anime match", "Episode or title mapping is uncertain. Show the player labels or confirm the title and episode via manual correction."),
     "waiting": ("Waiting for the first poll", "Start an anime video in your browser."),
     "starting": ("Checking connections", "The next detection poll is in progress."),
     "browser": ("Browser not connected", "Enable AniPresence Bridge and refresh the watching tab, or launch the configured browser with remote debugging."),
@@ -53,6 +54,10 @@ def detection_report(config, snapshot, extension, channels, now=None):
         "AniList match": match,
         "Last poll": f"{age}s ago" if age is not None else "Not yet",
     }
+    if snapshot.get("netflix"):
+        rows["Netflix"] = snapshot["netflix"]
+        if stage == "unsupported":
+            hint = snapshot["netflix"]
     for name, channel in (("Discord RPC", "discord"), ("Vencord", "vencord")):
         health = channels.get(channel) or {}
         if not config.rpc_enabled:

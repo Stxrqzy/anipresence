@@ -362,10 +362,14 @@ class ExtensionBridge:
                 if not key:
                     continue
                 payload = {field: item[field] for field in (
-                    "tab", "url", "title", "episode", "episodeTitle", "readerVersion",
+                    "tab", "url", "title", "episode", "episodeTitle", "netflix", "readerVersion",
                     "documentID", "visibility", "focused", "video", "extensionData",
                     "playerVersion", "playerDocument", "playerURL") if field in item}
-                self._tabs[str(key)] = {"at": now, "payload": payload}
+                age = item.get("sampleAgeMs", 0)
+                if type(age) not in (int,float) or not 0 <= age <= 15000:
+                    age = 15000
+                self._tabs[str(key)] = {"at": now, "payload": payload,
+                                        "sample": now-age/1000 if "sampleAgeMs" in item else None}
                 if len(self._tabs) > 256:
                     self._tabs.pop(next(iter(self._tabs)))
 
@@ -376,6 +380,8 @@ class ExtensionBridge:
         with self._lock:
             for key, entry in list(self._tabs.items()):
                 if now - entry["at"] <= ttl:
+                    if entry.get("sample") is not None and now-entry["sample"] > 12:
+                        continue
                     fresh.append((key, entry["payload"]))
                 else:
                     self._tabs.pop(key, None)

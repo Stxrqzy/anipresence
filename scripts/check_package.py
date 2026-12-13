@@ -50,6 +50,7 @@ def verify_files(folder):
         "src.core.migrations.backup_v1", "src.core.migrations.backup_v2", "src.core.migrations.backup_file",
         "src.core.migrations.startup", "src.core.migrations.reading_v1", "src.core.migrations.preferences_v1",
         "src.ui.controller_navigation", "src.core.migrations.native_v400",
+        "src.anime.recommendation_engine", "src.ui.ai_settings", "src.ui.tray_panel",
         "src.ui.extension_catalogue", "src.ui.extension_details", "src.ui.community", "anipresence_sdk.community",
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
@@ -72,6 +73,8 @@ def verify_files(folder):
     assert not removed & set(archive.toc), "Removed feature in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
     for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
+                   "src.ui.ai_settings", "src.ui.tray_panel", "src.anime.recommendation_engine",
+                   "src.ui.browse", "src.anime.taste", "src.anime.browse", "src.anime.anilist",
                    "src.anime.tmdb_arcs", "src.anime.tmdb", "src.anime.music", "src.anime.skip",
                    "src.core.arcs", "src.core.artwork",
                    "src.core.presence", "src.core.spoilers", "src.core.controller", "src.config",
@@ -309,9 +312,9 @@ def check_extensions_profile(previous, folder, output):
             "visible_startup_seconds": [old, upgrade, restart]}
 
 
-def check_release_feed_profile(previous, folder, output):
-    """Upgrade an otherwise unchanged 4.0.1 profile; no UI edits should be needed."""
-    profile = output / "from-4.0.1"
+def check_release_feed_profile(previous, folder, output, version="4.0.1"):
+    """Upgrade an otherwise unchanged profile; only the pinned Netflix package changes."""
+    profile = output / ("from-"+version)
     data = profile / "AniPresence"
     data.mkdir(parents=True)
     config = data / "config.json"
@@ -321,12 +324,14 @@ def check_release_feed_profile(previous, folder, output):
         "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
         "ui_layout": "cinema", "navigation_version": 3, "current_tab": 7,
     }), encoding="utf-8")
-    old = run_application(previous, profile, "4.0.1")
+    old = run_application(previous, profile, version)
     before = json.loads(config.read_bytes())
-    assert before["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence-releases/releases/latest"
+    repo = "anipresence-releases" if version == "4.0.1" else "anipresence"
+    assert before["update_feed_url"] == f"https://api.github.com/repos/Stxrqzy/{repo}/releases/latest"
     from src.credentials import unseal, system_protector
     secrets = unseal(before["protected_credentials"], system_protector())
     assert secrets["extension_token"]
+    assert "gemini_keys" not in secrets
 
     def inventory():
         with closing(sqlite3.connect(data / "private.sqlite3")) as db:
@@ -335,15 +340,25 @@ def check_release_feed_profile(previous, folder, output):
 
     records = inventory()
     assert len(records) == 17
+    from src.browser.official import packages
+    def expected(identity, rev, raw):
+        if identity == "official-netflix":
+            return identity, rev+1, dict(json.loads(raw), package=packages()[identity])
+        return identity, rev, json.loads(raw)
+    target = [expected(*row) for row in records]
     times = [old]
     for _ in range(2):
         times.append(run_application(folder, profile, __version__))
         after = json.loads(config.read_bytes())
         assert after["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
         assert after["auto_check_updates"] is False and after["current_tab"] == 7
-        assert unseal(after["protected_credentials"], system_protector()) == secrets
-        assert inventory() == records
-    return {"previous": "4.0.1", "feed_migrated": True, "extensions_preserved": len(records),
+        # The feed-only migration deliberately leaves the old DPAPI envelope
+        # intact; a later settings save may introduce the new, empty field.
+        upgraded_secrets = unseal(after["protected_credentials"], system_protector())
+        assert upgraded_secrets.pop("gemini_keys", {}) == {}
+        assert upgraded_secrets == secrets
+        assert [(key, rev, json.loads(raw)) for key, rev, raw in inventory()] == target
+    return {"previous": version, "feed_migrated": version == "4.0.1", "extensions_preserved": len(records),
             "visible_startup_seconds": times}
 
 
@@ -354,6 +369,7 @@ def main():
     parser.add_argument("--previous-directory", type=Path, help="Extracted 3.6.2 application for a profile upgrade test")
     parser.add_argument("--v400-directory", type=Path, help="Extracted 4.0.0 application for native descriptor migration")
     parser.add_argument("--v401-directory", type=Path, help="Extracted 4.0.1 application for update feed migration")
+    parser.add_argument("--v402-directory", type=Path, help="Extracted 4.0.2 application for Netflix migration")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -371,6 +387,8 @@ def main():
             report["extensions_upgrade"] = check_extensions_profile(args.v400_directory.resolve(), folder, output)
         if args.v401_directory:
             report["feed_upgrade"] = check_release_feed_profile(args.v401_directory.resolve(), folder, output)
+        if args.v402_directory:
+            report["connected_upgrade"] = check_release_feed_profile(args.v402_directory.resolve(), folder, output, "4.0.2")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

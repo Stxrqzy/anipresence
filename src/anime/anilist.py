@@ -22,6 +22,7 @@ query ($search: String, $perPage: Int) {
   Page(page: 1, perPage: $perPage) {
     media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
       id
+      format
       title { romaji english native }
       synonyms
       coverImage { extraLarge large }
@@ -36,7 +37,7 @@ query ($search: String, $perPage: Int) {
       meanScore
       genres
       isAdult
-      tags { name isAdult }
+      tags { name isAdult isMediaSpoiler }
     }
   }
 }
@@ -46,6 +47,7 @@ _MEDIA_QUERY = """
 query ($id: Int) {
   Media(id: $id, type: ANIME) {
     id
+    format
     title { romaji english native }
     synonyms
     coverImage { extraLarge large }
@@ -60,7 +62,7 @@ query ($id: Int) {
     meanScore
     genres
     isAdult
-    tags { name isAdult }
+    tags { name isAdult isMediaSpoiler }
   }
 }
 """
@@ -74,6 +76,7 @@ query ($name: String) {
       entries {
         status
         progress
+        repeat
         createdAt
         score(format: POINT_100)
         updatedAt
@@ -84,6 +87,7 @@ query ($name: String) {
           siteUrl
           episodes
           duration
+          format source
           status
           studios(isMain:true) { nodes { name } }
           season
@@ -92,7 +96,7 @@ query ($name: String) {
           meanScore
           isAdult
           genres
-          tags { name isAdult }
+          tags { name isAdult isMediaSpoiler }
         }
       }
     }
@@ -109,6 +113,7 @@ query ($userId: Int) {
       entries {
         status
         progress
+        repeat
         createdAt
         score(format: POINT_100)
         updatedAt
@@ -119,6 +124,7 @@ query ($userId: Int) {
           siteUrl
           episodes
           duration
+          format source
           status
           studios(isMain:true) { nodes { name } }
           season
@@ -127,7 +133,7 @@ query ($userId: Int) {
           meanScore
           isAdult
           genres
-          tags { name isAdult }
+          tags { name isAdult isMediaSpoiler }
         }
       }
     }
@@ -184,7 +190,7 @@ query ($season: MediaSeason, $seasonYear: Int, $perPage: Int) {
       nextAiringEpisode { airingAt episode }
       meanScore
       genres
-      tags { name isAdult }
+      tags { name isAdult isMediaSpoiler }
       isAdult
     }
   }
@@ -225,6 +231,8 @@ class Media:
     duration: Optional[int] = None
     studios: list = field(default_factory=list)
     media_status: str = ""
+    format: str = ""
+    source: str = ""
 
     @classmethod
     def from_dict(cls, d):
@@ -237,6 +245,8 @@ class Media:
         next_airing = d.get("nextAiringEpisode") or {}
         return cls(
             id=d.get("id"),
+            format=d.get("format") or "",
+            source=d.get("source") or "",
             title_romaji=(title.get("romaji") if not flat else d.get("title_romaji")) or "",
             title_english=(title.get("english") if not flat else d.get("title_english")) or "",
             title_native=(title.get("native") if not flat else d.get("title_native")) or "",
@@ -399,6 +409,7 @@ class AniListClient:
                         "created_at": entry.get("createdAt") or 0,
                         "score": entry.get("score") or 0,
                         "updated_at": entry.get("updatedAt") or 0,
+                        "repeat": entry.get("repeat") or 0,
                     }
                 )
         return results

@@ -46,7 +46,7 @@ class CompanionPanel(QWidget):
         super().__init__();self.owner=window;self.sequence=0;self.busy=False
         self.current_account=self.account();self._library_revision=None
         body=QVBoxLayout(self);body.setContentsMargins(0,0,0,0);body.setSpacing(12)
-        description=QLabel("Connect to the AniPresence cloud companion to use your library, progress and taste preferences on phone or web. You can also enter your own Worker URL.")
+        description=QLabel("Cloud Companion 2.0 supports direct AniList sign-in on configured hosts. Pair this desktop only for shared playback positions or the existing paired-device sync. Never share a one-time link.")
         description.setWordWrap(True);body.addWidget(description)
         self.url=QLineEdit(window.cfg.data.companion_url);self.url.setPlaceholderText("https://anipresence-companion.your-name.workers.dev")
         self.url.setAccessibleName("Cloudflare Worker URL");body.addWidget(self.url)
@@ -82,7 +82,12 @@ class CompanionPanel(QWidget):
         self.owner.cfg.set(companion_sessions=sessions)
 
     def local_preferences(self):
-        return dict(taste_preferences(self.owner),theme=self.owner.cfg.data.theme,
+        prefs = taste_preferences(self.owner)
+        shared = {k:prefs[k] for k in ("favorite_genres","avoid_genres","feedback","notifications") if k in prefs}
+        if "feedback" in shared:
+            shared["feedback"] = {key:{"vote":value.get("vote"),"genres":value.get("genres", [])}
+                                  for key,value in shared["feedback"].items()}
+        return dict(shared,theme=self.owner.cfg.data.theme,
                     streaming_site=self.owner.cfg.data.streaming_site)
 
     def submit(self,operation,work):
@@ -176,7 +181,11 @@ class CompanionPanel(QWidget):
         changed_during_sync=result.get("_local_snapshot",self.local_preferences())!=self.local_preferences()
         if preferences and not changed_during_sync:
             profiles=dict(self.owner.cfg.data.taste_profiles)
-            profiles[account]={k:preferences[k] for k in ("favorite_genres","avoid_genres","feedback","notifications") if k in preferences}
+            local_votes = profiles.get(account, {}).get("feedback", {})
+            if "feedback" in preferences:
+                preferences["feedback"] = {key:dict(local_votes.get(key, {}), **row)
+                                           for key,row in preferences["feedback"].items()}
+            profiles[account]=dict(profiles.get(account, {}), **{k:preferences[k] for k in ("favorite_genres","avoid_genres","feedback","notifications") if k in preferences})
             changes={"taste_profiles":profiles}
             if preferences.get("theme") in ("dark","light","system","oled"):changes["theme"]=preferences["theme"]
             from ..core.streaming import SITES

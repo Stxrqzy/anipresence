@@ -789,6 +789,8 @@ class IntegrationRuntime:
             result = trial.anime(context, custom)
             if result:
                 fields = ["title" if result.cleaned_title else "identity"]
+                if identity == "official-netflix":
+                    fields.append("via " + result.source)
                 if result.episode:
                     fields.append("episode")
                 if result.season:
@@ -799,6 +801,8 @@ class IntegrationRuntime:
         if identity in trial.errors:
             return trial.errors[identity]
         if identity in trial.attempts:
+            if identity == "official-netflix":
+                return "Netflix video found · missing player labels. Show playback controls, or reload this watch tab with Bridge 2.1.0."
             return "Matching domain, but no episode metadata was extracted from this snapshot."
         return "No matching Bridge video. Start an episode on a supported domain and try again."
 

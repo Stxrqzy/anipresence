@@ -70,8 +70,8 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
           seasonYear: $year, season: $season, format: $format, status: $status,
           countryOfOrigin: $country, averageScore_greater: $score, isAdult: $adult) {
       id title { english romaji native } synonyms coverImage { extraLarge large }
-      episodes duration meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false)
-      studios(isMain:true) { nodes { name } } tags { name isAdult }
+      episodes duration meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false) popularity source
+      studios(isMain:true) { nodes { name } } tags { name isAdult isMediaSpoiler }
       trailer { id site } nextAiringEpisode { episode airingAt }
     }
   }
@@ -177,7 +177,8 @@ def recommendations(library, hide_adult=True, preferences=None):
     cached=_cached(key)
     if cached is not None:return cached
     fields="""id type isAdult title { english romaji native } coverImage { extraLarge large }
-               episodes meanScore genres seasonYear format tags { name isAdult }"""
+               episodes duration meanScore genres seasonYear format tags { name isAdult isMediaSpoiler }
+               popularity source status studios(isMain:true) { nodes { name } } bannerImage"""
     query="query ("+", ".join(f"$id{i}: Int" for i in range(len(seeds)))+") {"
     for i in range(len(seeds)):
         query+=f"""seed{i}: Media(id: $id{i}, type: ANIME) {{

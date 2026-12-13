@@ -39,6 +39,9 @@ class AnimeHub(ReferenceDialog):
         bar = QHBoxLayout()
         self.open = QPushButton("Open selection")
         self.remove = QPushButton("Remove from collection")
+        self.personal = QPushButton("Explore For you")
+        self.personal.clicked.connect(self.show_recommendations)
+        bar.addWidget(self.personal)
         self.refresh_button = QPushButton("Refresh")
         for widget in (self.open, self.remove, self.refresh_button):
             bar.addWidget(widget)
@@ -57,6 +60,12 @@ class AnimeHub(ReferenceDialog):
         owner.bridge.privacy_changed.connect(self.reject)
         self.group = None
         self.refresh()
+
+    def show_recommendations(self):
+        if self.check_account():
+            self.accept()
+            self.owner._navigate(self.owner._browse_tab_index)
+            self.owner._browse.select_discovery("personal")
 
     def check_account(self, *_):
         if self.owner.controller._account_generation != self.generation:
@@ -124,7 +133,7 @@ class AnimeHub(ReferenceDialog):
                 rows = [(f"{label} · {group}   —   {len(ids)} titles", {"group": ids})
                         for label, group, ids in data["universe"]]
         elif page == "Taste DNA":
-            self.notice.setText("Local affinity weights from AniList ratings and status, genre preferences, feedback and private ratings. Higher means stronger affinity.")
+            self.notice.setText("Taste DNA 2.0 · Local genre, theme, studio and format signals. Negative values lower affinity. Private ratings stay here.")
             rows = [(f"{genre}   ·   {score:+.2f}", {}) for genre, score in data["dna"]]
         elif page == "Radar":
             self.notice.setText("AniList schedule from your last library refresh. Local dates; streaming availability may differ. Open a row for the source.")
@@ -160,6 +169,7 @@ class AnimeHub(ReferenceDialog):
         else:
             self.notice.setText(self.notice.text()+" No matching records.")
         self.open.setEnabled(bool(self.results.count()) and page not in ("Achievements", "Taste DNA"))
+        self.personal.setVisible(page == "Taste DNA")
 
     def selected(self):
         item = self.results.currentItem()

@@ -1,1 +1,35 @@
 @import url("/base.css");
+.welcome{margin:6vh auto;padding:36px;text-align:center;max-width:480px;background:var(--panel);border:1px solid var(--line);border-radius:22px}
+.welcome h1{font-size:34px}.welcome .eyebrow{margin-top:16px}.welcome .primary{width:100%}
+.welcome summary{cursor:pointer;color:var(--muted);padding:12px}
+#account,#profiles button{display:flex;align-items:center;gap:10px;text-align:left}
+#account{max-width:205px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#accounts{width:min(390px,96vw);margin:75px max(3vw,calc((100vw - 1320px)/2)) auto auto;padding:20px}
+#accounts h2{margin:5px auto 18px}#profiles{display:grid;clear:both;gap:10px}
+#account img,#profiles img{width:30px;height:30px;border-radius:50%;object-fit:cover}
+#profiles button[aria-current=true]{border-color:var(--accent)}
+#profiles button{background:var(--raised);font-size:14px}
+#profiles button:hover{border-color:var(--accent)}
+.editor{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.editor label{font-size:13px;display:grid;gap:6px;color:var(--muted)}
+.editor input,.editor select{min-width:0;width:100%;color:var(--ink)}
+.editor .primary{grid-column:1/-1}
+body.oled{--bg:#000;--panel:#0a0a0e}
+.account{gap:8px}.account button{min-width:0}
+@media(min-width:1000px){
+  body.signed header{position:fixed;inset:0 auto 0 0;width:210px;height:100vh;padding:26px 14px;flex-direction:column;align-items:stretch;background:var(--panel);border-right:1px solid var(--line)}
+  body.signed nav{top:100px;left:14px;width:180px;transform:none;flex-direction:column;bottom:auto;border:0;box-shadow:none}
+  body.signed nav button{text-align:left}
+  body.signed main{padding-left:242px}
+  .account{flex-direction:column-reverse;align-items:stretch}
+  #accounts{margin:auto auto 22px 218px}
+}
+@media(max-width:600px){
+  #account{display:flex;max-width:135px}#account span{overflow:hidden;text-overflow:ellipsis}
+  .brand{min-width:0;overflow:hidden}.brand img{flex-shrink:0}
+  #accounts{width:100%;max-width:100%;margin:auto 0 0;border-radius:22px 22px 0 0;padding-bottom:max(24px,env(safe-area-inset-bottom))}
+  .welcome{padding:24px 18px;margin-top:2vh}.detail-hero h2{overflow-wrap:anywhere;font-size:19px}
+  .editor{grid-template-columns:1fr}.account{max-width:80%}header{gap:8px}
+}
+@media(prefers-reduced-motion:no-preference){dialog[open],.welcome{animation:appear .15s ease-out}}
+@keyframes appear{from{opacity:0;translate:0 6px}}

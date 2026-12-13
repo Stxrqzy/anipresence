@@ -52,6 +52,7 @@ def entry_from_media(media):
     titles = media.get("title") or {}
     return {"anilist_id": media["id"],
             "media_type": "ANIME",
+            "popularity": media.get("popularity"), "source": media.get("source"),
             "title": titles.get("english") or titles.get("romaji") or titles.get("native") or "Unknown",
             "title_english": titles.get("english") or "",
             "aliases": [*filter(None, titles.values()), *(media.get("synonyms") or [])],
@@ -62,7 +63,7 @@ def entry_from_media(media):
             "media_status": media.get("status"), "season": media.get("season"),
             "description": plain_description(media.get("description")),
             "studios": [s["name"] for s in (media.get("studios") or {}).get("nodes") or []],
-            "tags": [t["name"] for t in media.get("tags") or [] if not t.get("isAdult")],
+            "tags": [t["name"] for t in media.get("tags") or [] if not t.get("isAdult") and not t.get("isMediaSpoiler")],
             "trailer_url": trailer_url(media.get("trailer")),
             "airing_at": (media.get("nextAiringEpisode") or {}).get("airingAt"),
             "next_episode": (media.get("nextAiringEpisode") or {}).get("episode")}

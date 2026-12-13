@@ -102,6 +102,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     developerActions.delete(tabKey);
   }
   if (!existing && !isTop) return false;
+  if (!isTop && /^https:\/\/(?:[\w-]+\.)*netflix\.com\/(?:[^/]+\/)?watch\//i.test(existing.payload.url)) return false;
   const now = Date.now();
   let frames = extensionFrames.get(tabKey);
   if (!frames) { frames = new Map(); extensionFrames.set(tabKey, frames); }
@@ -121,6 +122,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       title: isTop ? msg.title : existing.payload.title,
       episode: isTop ? (msg.episode ?? null) : existing.payload.episode,
       episodeTitle: isTop ? (msg.episodeTitle || '') : existing.payload.episodeTitle,
+      netflix: isTop ? msg.netflix : existing.payload.netflix,
       readerVersion: isTop ? (msg.readerVersion || '') : existing.payload.readerVersion,
       documentID: isTop ? msg.documentID : existing.payload.documentID,
       visibility: isTop ? msg.visibility : existing.payload.visibility,
@@ -131,7 +133,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     // Only the anime report protocol crosses into the desktop process. Old
     // content scripts can remain alive after an extension update.
     merged = Object.fromEntries(
-      ["url", "title", "episode", "episodeTitle", "readerVersion", "documentID",
+      ["url", "title", "episode", "episodeTitle", "netflix", "readerVersion", "documentID",
        "visibility", "focused", "video"].filter(key => key in msg).map(key => [key, msg[key]])
     );
   }
@@ -226,7 +228,8 @@ async function flush(checkIdle = false) {
       extensionFrames.delete(tabKey);
       developerActions.delete(tabKey);
     } else {
-      live.push({...entry.payload, extensionData: extensionSnapshot(extensionFrames.get(tabKey), now),
+      live.push({...entry.payload, sampleAgeMs: Math.max(0,now-entry.videoAt),
+        extensionData: extensionSnapshot(extensionFrames.get(tabKey), now),
         video: now-entry.videoAt > 15000 ? {hasVideo: false} : entry.payload.video});
     }
   }

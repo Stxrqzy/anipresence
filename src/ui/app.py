@@ -1027,12 +1027,23 @@ class MainWindow(QMainWindow):
         quit_act = menu.addAction("Quit AniPresence")
         quit_act.triggered.connect(self._quit_app)
         self._tray.setContextMenu(menu)
+        self._tray_menu = menu
         self._tray.setToolTip("AniPresence")
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
 
     def _on_tray_activated(self, reason):
-        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick, QSystemTrayIcon.MiddleClick):
+        if reason == QSystemTrayIcon.Trigger:
+            from .tray_panel import TrayPanel
+            if not hasattr(self, "_quick_tray"):
+                self._quick_tray = TrayPanel(self)
+            if self._quick_tray.isVisible():
+                self._quick_tray.hide()
+            else:
+                self._quick_tray.present()
+        elif reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.MiddleClick):
+            if hasattr(self, "_quick_tray"):
+                self._quick_tray.hide()
             self._toggle_visible()
 
     def _toggle_visible(self):
@@ -1289,6 +1300,11 @@ class MainWindow(QMainWindow):
             self._extensions_host.layout().addWidget(self._extensions)
 
     def _refresh_incognito(self, *_):
+        if getattr(self, "_match_panel_url", None) and self.controller.privacy.active():
+            self._hide_match_chooser()
+        if hasattr(self, "_browse") and self._browse.discovery_mode == "personal":
+            if getattr(self._browse, "personal_session", None) != (self.controller._account_generation, self.controller.privacy.epoch):
+                self._browse.invalidate_personal(refresh=False)
         if getattr(self, "_extensions", None):
             self._extensions.privacy_changed()
         if hasattr(self, "incognito_button"):
@@ -2126,6 +2142,8 @@ class MainWindow(QMainWindow):
             self.anilist_combo.setCurrentIndex(index)
 
     def _connect_account_menu(self):
+        if not self.isVisible():
+            self._animated_restore()
         self._show_account_settings()
         self._on_anilist_login()
 
@@ -2259,6 +2277,8 @@ class MainWindow(QMainWindow):
             self._stats_page.ensureWidgetVisible(self.stats_search)
 
     def _show_account_settings(self):
+        if not self.isVisible():
+            self._animated_restore()
         self.tabbar.setCurrentIndex(self._settings_tab_index)
         self._account_section.expand()
         self._settings_page.ensureWidgetVisible(self.anilist_combo)
@@ -3298,10 +3318,13 @@ class MainWindow(QMainWindow):
         from .settings import SettingsSection
         from .experience import ExperienceSettings
         experience = ExperienceSettings(self)
+        from .ai_settings import AISettings
+        self.ai_settings = AISettings(self)
         sections = [(appearance, "Appearance & fonts", True), (streaming, "Streaming destination", True),
                     (experience, "Experience · Sidebar, performance & TV", False),
                     (self._general_settings, "General & privacy", False), (misc, "AniList account & sync", True),
                      (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
+                     (self.ai_settings, "AI Recommendations · Taste DNA 2.0", False),
                      (companion, "Cloud companion · Phone & web", False),
                     (custom, "Custom detection sites", False), (hotkeys, "Keyboard shortcuts", False),
                      (updates, "Updates", False), (diagnostics, "Detection diagnostics", False)]
@@ -3532,6 +3555,7 @@ class MainWindow(QMainWindow):
         self._populate_anilist_accounts()
 
     def _on_sync_status(self, status):
+        self._tray_sync = status
         last = status.get('last_success')
         when = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(last)) if last else 'Never'
         pending = status.get('pending') or []
@@ -3861,6 +3885,7 @@ class MainWindow(QMainWindow):
             self.library_refresh_btn.setText("Refresh")
             return
         self._last_library_payload = payload
+        self._library_account_generation = self.controller._account_generation
         self.library_refresh_btn.setEnabled(True)
         self.library_refresh_btn.setText("Refresh")
         message = payload.get("message") or ""
@@ -4707,6 +4732,18 @@ class MainWindow(QMainWindow):
             menu.close()
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
+        if hasattr(self, "ai_settings") and self.ai_settings.account != active.casefold():
+            self._hide_match_chooser()
+            previous = self.ai_settings.account
+            self.ai_settings.load()
+            if getattr(self, "_library_account_generation", None) != self.controller._account_generation:
+                self._last_library_payload = None
+                self._last_calendar_payload = None
+                self._library_modern.pending_edits.clear()
+                self._on_library_loaded({"username": active, "message": "Loading library…"})
+            self._browse.invalidate_personal()
+            if self._current_payload and (previous or "_account_generation" in self._current_payload):
+                self.show_placeholder()
         if hasattr(self, "_airing_panel"):
             self._sync_airing_account()
             self._render_airing()
@@ -4806,6 +4843,10 @@ class MainWindow(QMainWindow):
     def _prepare_anilist_account(self, name):
         if name != self.controller.active_anilist_account:
             self.controller.switch_anilist_account(name)
+            self._hide_match_chooser()
+            self._library_account_generation = self.controller._account_generation
+            self.ai_settings.load()
+            self.show_placeholder()
             self._last_library_payload = None
             self._last_calendar_payload = None
             self._library_modern.reset_filters()
@@ -4925,7 +4966,7 @@ class MainWindow(QMainWindow):
             self._activity_playback_key = key
             self._record_activity("Playback", "Paused" if payload.get("paused") else "Started watching",
                                   title=payload.get("title"),episode=payload.get("episode"))
-        if self._match_panel_url and self._match_panel_url != payload.get("url"):
+        if self._match_panel_url and (self._match_panel_url != payload.get("url") or payload.get("website") == "Netflix"):
             self._hide_match_chooser()
         title = payload.get("title") or "Unknown title"
         self.anime_title.setText(title)
@@ -5876,13 +5917,18 @@ class MainWindow(QMainWindow):
 
     def _on_match_pending(self, payload):
         """Populate the inline "Did you mean?" chooser for a shaky match."""
+        if (payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation
+                or payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch):
+            return
         self._match_panel_url = payload.get("url") or ""
         self._clear_match_chooser()
         candidates = payload.get("candidates") or []
         current_title = payload.get("current_title") or ""
         conf = payload.get("confidence") or 0
         self.match_chooser_label.setText(
-            f"Did you mean? · AniList match was only {conf:.0f}% confident"
+            f"Did you mean? · AniList match was only {conf:.0f}% confident" if candidates and conf < 100
+            else "Check the title and episode before tracking." if current_title
+            else "Netflix · Show player controls or enter the anime title and episode."
         )
         for cand in candidates:
             btn = QToolButton()
@@ -5895,7 +5941,7 @@ class MainWindow(QMainWindow):
             if cand.get("is_current"):
                 btn.setProperty("current", True)
                 btn.setStyleSheet("QToolButton { border: 1px solid palette(highlight); }")
-            url = cand.get("url") or ""
+            url = self._match_panel_url
             title = cand.get("title") or ""
             btn.clicked.connect(
                 lambda _=False, u=url, t=title: self._on_match_choice(u, t)
@@ -5919,6 +5965,9 @@ class MainWindow(QMainWindow):
                 lambda _=False, u=self._match_panel_url, t=current_title: self._on_match_choice(u, t)
             )
             self.match_chooser_actions.addWidget(use_btn)
+        manual = QPushButton("Correct title / episode")
+        manual.clicked.connect(lambda: self._on_wrong_match(payload))
+        self.match_chooser_actions.addWidget(manual)
         dismiss_btn = QPushButton("Not these")
         dismiss_btn.setObjectName("ghost")
         dismiss_btn.setToolTip("Hide this suggestion; it will not come back for a minute.")
@@ -5947,18 +5996,19 @@ class MainWindow(QMainWindow):
         """Pin the user's pick to this page so it never needs fixing again."""
         self.controller.set_manual_override(url, title, None)
         self._hide_match_chooser()
-        self._log_line(f"Match fixed for {url}: {title}")
+        self._log_line("Match corrected for the current page.")
         self._notify("AniPresence", f"Using '{title}' for this page.")
 
-    def _on_wrong_match(self):
-        url = self._current_payload.get("url") if self._current_payload else None
+    def _on_wrong_match(self, candidate=None):
+        current = candidate if isinstance(candidate, dict) else self._current_payload
+        url = current.get("url") if current else None
         if not url:
             return
-        current = self._current_payload
+        generation = self.controller._account_generation
         title, ok = QInputDialog.getText(
             self, "Wrong match?",
             "Correct title:",
-            text=current.get("detected_title") or current.get("title") or "",
+            text=current.get("detected_title") or current.get("title") or current.get("current_title") or "",
         )
         if not ok or not title.strip():
             return
@@ -5969,12 +6019,13 @@ class MainWindow(QMainWindow):
         )
         episode = None
         if ok2 and ep_str.strip():
-            try:
-                episode = int(float(ep_str.strip()))
-            except ValueError:
-                episode = ep_str.strip()
+            value = ep_str.strip()
+            episode = int(value) if value.isdecimal() and len(value) <= 5 else value
+        if not ok2 or generation != self.controller._account_generation:
+            return
         self.controller.set_manual_override(url, title.strip(), episode)
-        self._log_line(f"Manual override saved for {url}")
+        self._hide_match_chooser()
+        self._log_line("Manual override saved for the current page.")
         self._notify("AniPresence", "Override saved. It applies on the next detection tick.")
 
     def _next_episode(self):
@@ -5997,7 +6048,7 @@ class MainWindow(QMainWindow):
             return
         url = f"http://127.0.0.1:{self.controller.extension.bound_port}/now"
         webbrowser.open(url)
-        self._log_line(f"Opening Now Playing page: {url}")
+        self._log_line("Opening Now Playing page.")
 
     def _on_share_tunnel(self):
         """Start/stop a cloudflared quick tunnel exposing the Now Playing page."""
@@ -6196,6 +6247,7 @@ class MainWindow(QMainWindow):
     def show_placeholder(self):
         self._progress_animation.stop()
         self._current_payload = None
+        self._raw_detection_payload = None
         if hasattr(self,"_cinema_overview") and self.cfg.data.ui_layout == "cinema":
             self._cinema_overview.refresh()
         self._load_banner("")
@@ -6217,7 +6269,7 @@ class MainWindow(QMainWindow):
         self.fix_match_btn.setEnabled(False)
         self.next_ep_btn.setEnabled(False)
         self.copy_url_btn.setEnabled(False)
-        if self._tray:
+        if self._tray and hasattr(self, "_tray_act_site"):
             self._tray_act_site.setEnabled(False)
             self._tray_act_pwa.setEnabled(False)
             self._tray.setToolTip("AniPresence")

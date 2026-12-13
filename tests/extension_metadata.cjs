@@ -7,6 +7,46 @@ const content = fs.readFileSync('browser-extension/content.js', 'utf8');
 const registry = fs.readFileSync('browser-extension/site-registry.js', 'utf8');
 const background = fs.readFileSync('browser-extension/background.js', 'utf8');
 
+for(const transport of ["bridge","cdp"]){
+  let controls=true, episode="S1:E4", message, tick;
+  const player={paused:false,readyState:4,currentTime:165,duration:1440,currentSrc:"opaque",
+    getAttribute:()=>null,addEventListener(){}};
+  const heading={querySelector:()=>({textContent:"Example"}),querySelectorAll:()=>[
+    {textContent:episode},{textContent:"Forward"}],getAttribute:()=>null};
+  const document={title:"Netflix",querySelector:s=>s==="video"?player:controls?heading:null,
+    querySelectorAll:s=>s==="video"?[player]:[],addEventListener(){}};
+  const location={hostname:"www.netflix.com",pathname:"/watch/123",href:"https://www.netflix.com/watch/123"};
+  const window={};window.top=window;
+  const context=vm.createContext({document,location,window,performance:{now:()=>50},
+    chrome:{runtime:{sendMessage:m=>{message=m;}}},setInterval(fn){tick??=fn;},
+    AniPresenceSDK:{playerState:()=>({id:"video",seeks:0}),collect:()=>({})}});
+  if(transport==="bridge"){
+    for(const code of [registry,fs.readFileSync("browser-extension/netflix.js","utf8"),content])
+      vm.runInContext(code,context);
+  }else tick=()=>{message=vm.runInContext(cdp,context);};
+  tick();assert.equal(message.netflix.title,"Example");
+  controls=false;player.paused=true;tick();
+  assert.equal(message.netflix.label,"S1:E4 Forward");assert.equal(message.video.paused,true);
+  controls=true;location.pathname="/watch/124";tick();assert.equal(message.netflix.title,undefined);
+  episode="S1:E5";tick();assert.equal(message.netflix.label,"S1:E5 Forward");
+  player.currentSrc="another";tick();assert.equal(message.netflix.title,undefined);
+  controls=false;context.navigator={mediaSession:{metadata:{album:"Example",title:"S2:E1"}}};tick();
+  assert.equal(message.netflix.method,"media");
+  location.pathname="/watch/125";
+  const structured=[
+    {"@type":"TVEpisode",url:"/watch/124",episodeNumber:15,partOfSeries:{name:"Wrong title"}},
+    {"@type":"TVEpisode",url:"/watch/125",episodeNumber:2,partOfSeries:{name:"Example"},
+      partOfSeason:{seasonNumber:2},name:"New episode"}
+  ];
+  document.querySelectorAll=s=>s==="video"?[player]:s.includes("ld+json")?[{textContent:JSON.stringify(structured)}]:[];
+  tick();assert.equal(message.netflix.method,"structured");assert.equal(message.netflix.label,"S2E2");
+  assert.equal(message.netflix.name,"New episode");
+  location.pathname="/watch/126";context.navigator.mediaSession.metadata=null;
+  player.getAttribute=key=>key==="aria-label"?"Example · Saison 2 Épisode 3":null;
+  tick();assert.equal(message.netflix.method,"accessible");
+  location.pathname="/title/126";tick();assert.equal(message.netflix.method,undefined);
+}
+
 for (const [host, ordinal, heading, selected, expected, expectedTitle] of [
   ['ani.pm', '5.', '5. A named episode', '4', 5, 'A named episode'],
   ['ani.pm', '85.', '85.Hate  Among\n the Uchihas', '85', 85, 'Hate Among the Uchihas'],

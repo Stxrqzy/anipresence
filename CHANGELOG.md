@@ -1,5 +1,18 @@
 # Changelog
 
+## [4.1.0 — The Connected Experience Update](docs/RELEASE_4.1.0.md)
+
+- Taste DNA 2.0 adds configurable local ranking, personalized Discovery
+  sections, richer feedback and optional Gemini reranking with protected
+  per-profile keys and automatic local fallback.
+- Left-click the Windows tray icon for playback, status, account switching and
+  quick actions. Right-click keeps the native menu.
+- Bridge 2.1.0 and CDP share a Netflix watch-page reader. Hold uncertain
+  matches for correction and separate coverage by watch identity.
+- Cloud Companion 2.0 adds hosted AniList OAuth, multi-account sessions and
+  direct list editing. Existing pairing remains available. Hosts must apply D1
+  migration 0005 and configure OAuth before enabling direct sign-in.
+
 ## [4.0.2 — Community Marketplace](docs/RELEASE_4.0.2.md)
 
 - Connect Extensions to the official signed stable registry. Distinguish an

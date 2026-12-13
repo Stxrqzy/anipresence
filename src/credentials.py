@@ -18,6 +18,7 @@ def credential_values(config):
     values = [config.anilist_access_token, config.anilist_client_secret, config.tmdb_credential, config.extension_token,
               config.vlc_password]
     values.extend(config.anilist_sessions.values())
+    values.extend(config.gemini_keys.values())
     values.extend(item.get("token") for item in config.companion_sessions.values() if isinstance(item, dict))
     return {value for value in values if isinstance(value, str) and value}
 
@@ -37,6 +38,7 @@ def redact_credentials(text, *, credentials=None):
 
 
 SECRET_FIELDS = {
+    "gemini_keys": {},
     "anilist_access_token": "", "anilist_client_secret": "", "anilist_sessions": {},
     "companion_sessions": {}, "tmdb_credential": "", "extension_token": "", "vlc_password": "",
 }

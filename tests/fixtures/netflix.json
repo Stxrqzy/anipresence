@@ -1,0 +1,10 @@
+[
+  ["Netflix", {}, null],
+  ["Netflix", {"method":"player","title":"Example","label":"S2:E3 Departure"}, ["Example",2,3,"Departure"]],
+  ["Netflix", {"method":"accessible","label":"Example · Saison 2 Épisode 5 : Retour"}, ["Example",2,5,"Retour"]],
+  ["Netflix", {"method":"media","title":"冒険","label":"第12話 明日"}, ["冒険",null,12,"明日"]],
+  ["Netflix", {"method":"structured","title":"Example","label":"E105","name":"A new day"}, ["Example",null,105,"A new day"]],
+  ["Netflix", {"method":"movie","title":"Example Film"}, ["Example Film",null,null,""]],
+  ["Netflix", {"method":"player","title":"Example","label":"OVA 3"}, ["Example",null,"OVA 3",""]],
+  ["Watch Example S1E7 | Netflix", null, ["Example",1,7,""]]
+]

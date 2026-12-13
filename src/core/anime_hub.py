@@ -5,7 +5,7 @@ import json
 import time
 
 from ..anime.music import safe_link
-from ..anime.taste import profile
+from ..anime.taste import profile, trait_profile
 from .media import MediaKey
 from .media_identity import media_id
 from .organization import is_anime_entry
@@ -81,6 +81,12 @@ def snapshot(store, library, preferences, *, hide_adult=True, now=None):
         for genre in titles.get(row["anime"], {}).get("genres") or []:
             weights[genre] += weight + int(row["favorite"])
     dna = [(key, round(weight, 2)) for key, weight in weights.most_common() if weight]
+    signals = trait_profile(library, preferences)
+    for kind, caption in (("tags", "Theme"), ("studios", "Studio"), ("source", "Source"), ("format", "Format")):
+        matches = [(f"{caption} · {value}", round(score, 2)) for (field, value), score in signals.most_common()
+                   if kind == field and score]
+        dna.extend(matches[:8])
+        dna.extend(item for item in matches[-3:] if item[1] < 0 and item not in dna)
     milestones = []
     if enabled and store.allowed("statistics"):
         complete = Counter()

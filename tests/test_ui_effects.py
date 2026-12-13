@@ -50,6 +50,57 @@ def make_window(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_tray_flyout_tracks_owner_and_disposes_timers(make_window, monkeypatch):
+    from src.ui.tray_panel import TrayPanel, position
+    from PySide6.QtCore import QPoint, QRect, QSize, Qt
+    from PySide6.QtTest import QTest
+    app, window = make_window(smooth_animations=False, anilist_accounts=["Alice", "Bob"], anilist_username="Alice")
+    monkeypatch.setattr(window.controller, "sync_anilist", lambda: None)
+    tray = TrayPanel(window)
+    for area in (QRect(-1920,0,1920,1040), QRect(0,-600,800,600)):
+        for corner in (area.topLeft(), area.bottomRight()):
+            size = QSize(360,430)
+            assert area.contains(QRect(position(area,size,corner),size))
+    tray.present(QPoint(20,20))
+    assert tray.timer.isActive() and tray.title.text()=="Waiting for playback"
+    for key, field in (("tracking","detection_enabled"),("rpc","rpc_enabled"),("sync","anilist_sync_enabled")):
+        value = getattr(window.cfg.data, field)
+        tray.buttons[key].click()
+        assert getattr(window.cfg.data, field) != value
+        tray.buttons[key].click()
+    window._current_payload = {"title":"Example","episode":2,"episodes_total":12,"duration":60,
+                               "current_time":15,"website":"Netflix","episode_title":"Beginning"}
+    tray.refresh()
+    assert tray.progress.value()==250 and "Beginning" in tray.detail.text() and tray.buttons["player"].isHidden()
+    tray.buttons["private"].click()
+    assert tray.title.text()=="Incognito"
+    tray.buttons["private"].click()
+    window._switch_account_menu("Bob")
+    tray.refresh()
+    assert not tray.isVisible() and not tray.timer.isActive()
+    tray.present()
+    QTest.keyClick(tray, Qt.Key_Escape)
+    assert not tray.timer.isActive()
+
+
+def test_ai_profile_switch_hides_key_and_clears_suggestions(make_window):
+    app, window = make_window(anilist_username="Alice", anilist_accounts=["Alice","Bob"])
+    panel = window.ai_settings
+    panel.key.setText("test-only-gemini-key")
+    panel.enabled.setChecked(True)
+    panel.tags.setText("Gore, Violence")
+    panel.weights["themes"].setValue(135)
+    panel.save()
+    assert "test-only-gemini-key" not in window.cfg.path.read_text()
+    assert "gemini" not in str(window._companion.local_preferences())
+    window._switch_account_menu("Bob")
+    assert not panel.key.text() and not panel.enabled.isChecked() and not panel.tags.text()
+    window._switch_account_menu("Alice")
+    assert panel.weights["themes"].value()==135 and panel.key.text()=="test-only-gemini-key"
+    panel.clear_key()
+    assert not window.cfg.data.gemini_keys
+
+
 def test_organization_queue_collection_and_editor_modes(make_window, tmp_path):
     from PySide6.QtCore import Qt
     from src.ui.organization import OrganizationDialog, CollectionEditor

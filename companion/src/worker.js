@@ -1,3 +1,4 @@
+import { cloud } from "./oauth.js";
 const API = "https://graphql.anilist.co";
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -25,17 +26,20 @@ async function decrypt(value, env) {
 }
 async function anilist(query, variables = {}, token = "") {
   const response = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json",
-    "User-Agent": "AniPresence/4.0.0 (Cloud Companion)",
+    "User-Agent": "AniPresence/4.1.0 (Cloud Companion 2.0)",
     ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(20000) });
+    redirect:"error", signal: AbortSignal.timeout(20000) });
   if (!response.ok) {
     const detail = await response.text();
     const edgeCode = detail.match(/error code:\s*(\d+)/i)?.[1];
-    if (response.status === 401) throw new HttpError(401, "Your AniList authorization expired. Reconnect AniList in desktop Settings, then connect the companion.");
+    if (response.status === 401 || response.status === 403 && !edgeCode && /invalid token|unauthenticated/i.test(detail))
+      throw new HttpError(401,"AniList authorization expired. Reconnect your account.");
     if (response.status === 429) throw new HttpError(503, "AniList rate limit reached. Try again shortly.");
     throw new HttpError(502, `AniList could not accept the companion request (HTTP ${response.status}${edgeCode ? `, edge ${edgeCode}` : ""}). Please retry shortly.`);
   }
   const body = await response.json();
+  if (body.errors?.some(e=>e.status===401 || /invalid token|unauthenticated/i.test(e.message)))
+    throw new HttpError(401,"Reconnect your AniList account.");
   if (body.errors?.length) throw new HttpError(502, "AniList rejected the request. Reconnect your account if it has expired.");
   return body.data;
 }
@@ -123,7 +127,7 @@ export function preferences(value) {
   }
   result.feedback = {};
   for (const [id, item] of Object.entries(value.feedback || {}).slice(-400)) {
-    if (/^[1-9]\d{0,8}$/.test(id) && ["like", "hide"].includes(item?.vote))
+    if (/^[1-9]\d{0,8}$/.test(id) && ["like", "hide", "less", "watched", "dismiss", "more"].includes(item?.vote))
       result.feedback[id] = { vote: item.vote, genres: (Array.isArray(item.genres) ? item.genres : []).filter(g => typeof g === "string" && g.length < 60).slice(0, 15) };
   }
   if (["dark", "light", "system", "oled"].includes(value.theme)) result.theme = value.theme;
@@ -139,9 +143,9 @@ export function rank(entries, library, prefs) {
     for (const g of e.genres || []) add(g, weight);
   }
   for (const g of prefs.favorite_genres || []) add(g, 4);
-  for (const e of Object.values(prefs.feedback || {})) for (const g of e.genres || []) add(g, e.vote === "like" ? 2 : -2);
+  for (const e of Object.values(prefs.feedback || {})) for (const g of e.genres || []) add(g, ["like","more"].includes(e.vote) ? 2 : -2);
   const saved = new Set(library.map(e => e.anilist_id));
-  return entries.filter(e => !saved.has(e.anilist_id) && prefs.feedback?.[e.anilist_id]?.vote !== "hide" &&
+  return entries.filter(e => !saved.has(e.anilist_id) && !["hide","watched","less","dismiss"].includes(prefs.feedback?.[e.anilist_id]?.vote) &&
     !e.genres.some(g => (prefs.avoid_genres || []).includes(g))).map(e => {
       const matches = e.genres.filter(g => (weights.get(g) || 0) > 0).sort((a, b) => weights.get(b) - weights.get(a)).slice(0, 2);
       return { ...e, affinity: e.genres.reduce((sum, g) => sum + Math.max(-5, Math.min(5, weights.get(g) || 0)), 0) / Math.sqrt(e.genres.length || 1) +
@@ -155,7 +159,11 @@ async function route(request, env) {
   if (request.method !== "GET" && request.method !== "POST") throw new HttpError(405, "Method not allowed.");
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) throw new HttpError(403, "Cross-origin requests are not accepted.");
-  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.0.0", transport: "client-direct" });
+  if (path.startsWith("/api/cloud/")) return cloud(request,env,
+    {digest,encrypt,decrypt,random,json,body,anilist,HttpError,preferences,mediaEntry,fields:FIELDS});
+  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.1.0", companion:"2.0", transport: "client-direct",
+    oauth: !!(/^\d+$/.test(env.ANILIST_CLIENT_ID||"") && env.ANILIST_CLIENT_SECRET && env.TOKEN_KEY?.length>=32 &&
+      url.protocol==="https:" && env.COMPANION_ORIGIN===url.origin) });
   if (path === "/api/connect" && request.method === "POST") {
     const input = await body(request), token = input.token;
     if (typeof token !== "string" || token.length < 10 || token.length > 4096) throw new HttpError(400, "Connect AniList on your desktop first.");
@@ -340,7 +348,10 @@ export default {
       response.headers.set("X-Frame-Options", "DENY");
       response.headers.set("Content-Security-Policy", "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self' https://graphql.anilist.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
       return response;
-    } catch (error) { return json({ error: error.status ? error.message : "The companion could not complete this request. Please retry." }, error.status || 500); }
+    } catch (error) {
+      return json({error:error instanceof HttpError ? error.message : "The companion could not complete this request. Please retry."},
+        error instanceof HttpError ? error.status : 500, {"Referrer-Policy":"no-referrer"});
+    }
   }
 };
 

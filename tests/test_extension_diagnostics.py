@@ -4,15 +4,22 @@ from pathlib import Path
 from src.browser.extension import ExtensionBridge
 
 
+def test_netflix_sanitized_metadata():
+    from src.browser.detectors import NetflixDetector, PageContext
+    for title, labels, expected in json.loads((Path(__file__).parent/"fixtures/netflix.json").read_bytes()):
+        result = NetflixDetector().detect(PageContext("https://www.netflix.com/watch/100",title,netflix=labels))
+        assert ([result.cleaned_title,result.season,result.episode,result.episode_title] if result else None)==expected
+
+
 def test_bridge_diagnostics_detects_stale_reader_and_worker(monkeypatch):
     clock = [1000]
     monkeypatch.setattr('src.browser.extension.time.time', lambda: clock[0])
     bridge = ExtensionBridge(token='do-not-expose')
-    bridge.report({'extensionVersion': '2.0.1', 'tabs': [
+    bridge.report({'extensionVersion': '2.1.0', 'tabs': [
         {'tab': '1', 'url': 'https://ani.pm/anime/private', 'readerVersion': '1.6.2'}]})
     d = bridge.diagnostics()
     assert d['connected']
-    assert d['version'] == d['expected'] == '2.0.1'
+    assert d['version'] == d['expected'] == '2.1.0'
     assert d['readers'] == ['1.6.2']
     assert 'do-not-expose' not in str(d) and 'private' not in str(d)
     bridge.report({'tabs': [{'tab': '1', 'url': 'url'}]})

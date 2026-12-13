@@ -1,14 +1,39 @@
-# AniPresence 4.0.2 — Community Marketplace
+# AniPresence 4.1.0 — The Connected Experience Update
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
 installation once. The former default feed migrates to the main repository.
 
+## Quick controls
+
+Left-click the Windows tray icon for a compact view of the active account,
+playback, Discord status and AniList sync. Choose the account at the top to
+switch profiles. **Detection** pauses recognition; only **Pause playback** or
+**Resume playback** controls a player, and that button needs one compatible
+Bridge target. **Clear presence** clears once; turn off **Presence** for a
+lasting change. **Incognito** hides the card's playback details. Escape or
+click outside to dismiss. Double-click or middle-click toggles the desktop
+window. Right-click opens the native menu.
+
+## Connected discovery and mobile access
+
+- Open **Discovery → For you** from Classic, Modern or Cinema. Select a
+  section, inspect its explanation and give feedback. **Anime Universe →
+  Taste DNA → Explore For you** opens the same results. See [weights, Gemini
+  and troubleshooting](GEMINI.md). A Gemini key is optional.
+- Reload **Bridge 2.1.0** and refresh open tabs. If Netflix says “Video
+  found · title not recognized”, see [Netflix detection](NETFLIX.md).
+- On a configured [Cloud Companion 2.0](../../companion/README.md), use
+  **Continue with AniList**. Choose a title to edit status, progress or score.
+  **Sync AniList** refreshes the library. Use the account button to add,
+  switch or remove accounts. Desktop pairing is optional for direct sign-in.
+- Review [what stays local and what is shared](PRIVACY.md).
+
 ## Upgrade from 3.x
 
 1. Exit AniPresence, including its tray process. Keep a copy of the entire
    `%APPDATA%\AniPresence` directory before installing.
-2. Start 4.0. It prepares every account before starting detection or sync.
+2. Start 4.1. It prepares every account before starting detection or sync.
    Anime records stay active. Reading records, original mixed records and pending
    reading jobs move to `legacy/reading-v1.sqlite3`. Changed reading preferences
    go to `legacy/preferences-v1.json`. No AniList reading list is changed.
@@ -79,7 +104,7 @@ prevent a jump.
 - Select the episode or a mapped TMDB arc, set a private rating or favorite and
   choose **Save privately**. Arc numbers avoid revealing future arc names.
 
-With a [paired 4.0 Companion](../../companion/README.md), choose **Load handoff**
+With a [paired Companion](../../companion/README.md), choose **Load handoff**
 before **Share position**. Only the anime ID, episode label, timestamp and duration
 are shared for seven days. On another paired desktop, open the same episode in a
 matching player, load the handoff and choose **Resume here**. The paired web

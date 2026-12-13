@@ -11,13 +11,13 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.0.2](docs/RELEASE_4.0.2.md)
+[What's new in 4.1.0](docs/RELEASE_4.1.0.md) · [Privacy](docs/v4/PRIVACY.md)
 
 ![AniPresence 4.0.2 showing the Extensions catalogue and bundled detectors](docs/screenshots/extensions.png)
 
 ## Get started
 
-1. Download `AniPresence-Setup-4.0.2.exe` from this repository's **Releases**.
+1. Download `AniPresence-Setup-4.1.0.exe` from this repository's **Releases** when available.
    Exit the old app from the system tray and run the installer. It includes
    Python and AniPresence Bridge. Profiles live in `%APPDATA%\AniPresence`.
 2. **Browser:** in Settings, open the installed extension folder. In Chrome or
@@ -32,7 +32,7 @@ own browser or local player. AniPresence does not host or stream episodes.
    connecting tracking. Discord and AniList are independent; enable either or both.
 
 **Upgrading?** Desktop releases now live in this public repository. If your
-old updater can't find 4.0.2, install it manually once. The previous default
+old updater can't find 4.1.0, install it manually once. The previous default
 feed migrates automatically; custom feeds and your automatic-check choice are
 preserved. Back up your profile before upgrading from 3.x. The [migration guide](docs/v4/MIGRATION.md)
 explains the reading archive, recovery and the retirement of five closed services.
@@ -66,6 +66,15 @@ is an optional alternative for users who already run Vencord.
 
 ## Discovery and playback tools
 
+**Discovery → For you** uses [Taste DNA 2.0](docs/v4/GEMINI.md) to rank
+AniList candidates. Local ranking is the default. You can opt in to Gemini
+per profile, tune the weights, hide tags or tell a recommendation why it
+missed. Click the tray icon for playback, account switching and quick
+controls. Right-click for the native menu.
+
+Use **Bridge 2.1.0** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
+explains how to check the detected episode and resolve uncertain matches.
+
 Browse anime, search and filter titles, explore recommendations, franchise order,
 characters, staff, themes and related series. Anime Universe includes Taste DNA,
 airing Radar, soundtrack collections and optional achievements. Use reminders and
@@ -74,8 +83,9 @@ artwork and story arcs where mappings are available.
 
 Bridge offers a toolbar popup, side panel/sidebar, an optional overlay, playback
 controls, bookmarks and AniSkip intervals where available. A matching browser
-player is required for commands. The optional [self-hosted Companion](companion/README.md)
-supports pairing and position handoff. Choose Classic, Modern or Cinema layouts,
+player is required for commands. [Cloud Companion 2.0](companion/README.md)
+supports independent AniList sign-in on configured hosts, optional desktop
+pairing and position handoff. Choose Classic, Modern or Cinema layouts,
 themes and accent colors, keyboard shortcuts, touch or TV controls.
 
 ## Supported integrations
@@ -131,7 +141,7 @@ then explicitly enable the project. Hot reload is optional.
 For the CLI, use Python 3.11+ and Git:
 
 ```powershell
-python -m pip install git+https://github.com/Stxrqzy/anipresence.git@v4.0.2
+python -m pip install git+https://github.com/Stxrqzy/anipresence.git@v4.1.0
 anipresence-ext init my-site --id my-site --template html5 --domain anime.example.com
 anipresence-ext validate my-site
 anipresence-ext test my-site

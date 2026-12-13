@@ -11,7 +11,7 @@ from . import detectors as legacy
 BESPOKE = (
     ("official-crunchyroll", legacy.CrunchyrollDetector, "Structured episode/series metadata, then page title."),
     ("official-hidive", legacy.HidiveDetector, "Stream URL title/season/episode, then page title."),
-    ("official-netflix", legacy.NetflixDetector, "Public page title and explicit episode labels; no DRM bypass."),
+    ("official-netflix", legacy.NetflixDetector, "Player and accessibility labels, Media Session, public structured data and page title. Use Bridge 2.1.0 or newer."),
     ("official-hulu", legacy.HuluDetector, "Public page title and explicit episode labels; no DRM bypass."),
     ("official-gogoanime", legacy.GoGoAnimeDetector, "GoGoAnime, gogo-stream and gogoplay mirrors; URL/title and legacy generic fallback."),
     ("official-animepahe", legacy.AnimePaheDetector, "Episode routes and public player titles, including .su and .pw redirects."),
@@ -52,6 +52,7 @@ def packages():
         pattern, name = legacy.KNOWN_SITES[index]
         if identity not in result:
             add(identity, name, [pattern.pattern], "Reads episode labels and series titles from the page or URL.")
+    result["official-netflix"].update(version="1.1.0", min_app="4.1.0", min_extension="2.1.0")
     add(CUSTOM_ID, "Your custom anime sites", ["User-configured domains"],
         "Uses your existing custom site names and escaped domain matchers. Manual match corrections remain in Settings.")
     return result

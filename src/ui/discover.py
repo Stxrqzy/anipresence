@@ -60,14 +60,22 @@ class DiscoverSpotlight(Hero):
         body=QVBoxLayout(self);body.setContentsMargins(20,16,20,16);body.setSpacing(8)
         self.title=text("Discover your next favorite","cardHeading");body.addWidget(self.title)
         self.description=text();body.addWidget(self.description)
+        self.description.setTextFormat(Qt.PlainText)
         row=QGridLayout();self.actions=row
         self.details=QPushButton("View details");self.details.setObjectName("primaryAction")
         self.details.clicked.connect(lambda:self.window()._open_anime(self.entry))
         self.trailer=QPushButton("Watch trailer");self.trailer.clicked.connect(self.open_trailer)
         self.studio=QPushButton();self.studio.clicked.connect(lambda:self.panel.open_collection(studio=(self.entry.get("studios") or [""])[0]))
-        self.like=QPushButton("More like this");self.like.clicked.connect(lambda:self.panel.feedback(self.entry,"like"))
+        self.like=QPushButton("More like this");self.like.clicked.connect(lambda:self.panel.feedback(self.entry,"more"))
         self.dismiss=QPushButton("Not interested");self.dismiss.clicked.connect(lambda:self.panel.feedback(self.entry,"hide"))
-        self.buttons=(self.details,self.trailer,self.studio,self.like,self.dismiss)
+        from PySide6.QtWidgets import QMenu
+        self.extra = QPushButton("Feedback")
+        menu = QMenu(self.extra)
+        for caption, vote in (("Interested","like"),("Already watched","watched"),
+                              ("Show fewer like this","less"),("Hide recommendation","dismiss")):
+            menu.addAction(caption).triggered.connect(lambda checked=False,v=vote:self.panel.feedback(self.entry,v))
+        self.extra.setMenu(menu)
+        self.buttons=(self.details,self.trailer,self.studio,self.like,self.dismiss,self.extra)
         for i,button in enumerate(self.buttons):row.addWidget(button,0,i)
         body.addLayout(row);self.hide()
 
@@ -83,7 +91,8 @@ class DiscoverSpotlight(Hero):
         self.studio.setText(studios[0] if studios else "Studio")
         personal=self.panel.discovery_mode=="personal"
         self.like.setVisible(personal);self.dismiss.setVisible(personal)
-        self.setVisible(getattr(self.panel,"cinema",False));self.reflow();self.update()
+        self.extra.setVisible(personal)
+        self.setVisible(personal or getattr(self.panel,"cinema",False));self.reflow();self.update()
 
     def open_trailer(self):
         url=self.entry.get("trailer_url") or ""

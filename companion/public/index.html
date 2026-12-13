@@ -4,23 +4,28 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#121216"><meta name="description" content="Your anime library, seasonal discovery and airing calendar, wherever you are.">
   <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><link rel="stylesheet" href="/style.css">
-  <title>AniPresence · Companion</title>
+  <title>AniPresence · Cloud Companion 2.0</title>
 </head>
 <body>
   <header><a class="brand" href="/" aria-label="AniPresence home"><img src="/wordmark.png" alt="AniPresence"><span>COMPANION</span></a>
-    <div class="account"><span id="account"></span><button id="refresh" hidden>Sync AniList</button></div></header>
+    <div class="account"><button id="account" hidden aria-haspopup="dialog" aria-controls="accounts"></button><button id="refresh" hidden>Sync AniList</button></div></header>
   <main>
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="pairing" class="welcome" hidden>
-      <p class="eyebrow">YOUR ANIME. EVERYWHERE.</p><h1>Pick up your story.</h1>
-      <p>Connect this device from AniPresence desktop → Settings → Cloud companion. Open the one-time pairing link here.</p>
-      <p class="muted">Your library and progress stay with your AniList account. The desktop can be offline after pairing.</p>
+      <img src="/icon.png" alt="" width="64" height="64">
+      <p class="eyebrow">ANIPRESENCE · CLOUD COMPANION 2.0</p><h1>Welcome back</h1>
+      <p>Manage your anime list, discover new shows and check your airing schedule on any device.</p>
+      <button class="primary" id="login">Continue with AniList</button>
+      <p class="muted">Your authorization is encrypted on the server. This device uses a secure session cookie.
+        Your desktop history, journals and bookmarks stay on your PC.</p>
+      <details><summary>Optional desktop connection</summary><p>Open the one-time link from desktop Settings → Cloud companion to pair instead, or link later from Settings.</p></details>
     </section>
     <section id="app" hidden>
       <div class="page-title"><div><p class="eyebrow" id="eyebrow">YOUR COLLECTION</p><h1 id="title">Library</h1></div><span class="muted" id="sync-time"></span></div>
       <div id="tools"></div><div id="content"></div>
     </section>
   </main>
+  <dialog id="accounts" aria-label="Manage accounts"><button class="close" id="close-accounts">Close</button><h2>Accounts</h2><div id="profiles"></div></dialog>
   <nav id="nav" aria-label="Main navigation" hidden>
     <button data-page="library" aria-current="page">Library</button><button data-page="discover">Discover</button>
     <button data-page="calendar">Calendar</button><button data-page="settings">Settings</button>

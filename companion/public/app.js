@@ -4,24 +4,92 @@ const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefi
 let state=null,page="library",generation=0,discovery=[],season=["WINTER","SPRING","SUMMER","FALL"][Math.floor(new Date().getMonth()/3)],year=new Date().getFullYear(),mode="season",discoverPage=1,hasNext=false;
 const genres=["Action","Adventure","Comedy","Drama","Fantasy","Horror","Mystery","Romance","Sci-Fi","Slice of Life","Sports","Supernatural","Thriller"];
 function notice(message){$("notice").textContent=message||"";const detail=$("detail-notice");if(detail&&$("details").open)detail.textContent=message||"";}
+let device=null, scope=new AbortController(), switching=false;
+const cache=new Map();
+const channel=typeof BroadcastChannel==="function"?new BroadcastChannel("ap-profile"):null;
+if(channel)channel.onmessage=()=>{reset();location.reload();};
 async function api(path,data){
-  const response=await fetch("/api/"+path,{credentials:"same-origin",method:data===undefined?"GET":"POST",
-    headers:data===undefined?{}:{"Content-Type":"application/json"},body:data===undefined?undefined:JSON.stringify(data)});
+  const session=scope;
+  const headers=data===undefined?{}:{"Content-Type":"application/json"};
+  if(device)headers["X-AP-Profile"]=`${device.active}:${device.revision}`;
+  const prefix=device&&!path.startsWith("cloud/")?"cloud/":"";
+  const response=await fetch("/api/"+prefix+path,{credentials:"same-origin",method:data===undefined?"GET":"POST",
+    headers,signal:session.signal,body:data===undefined?undefined:JSON.stringify(data)});
   const result=await response.json();
+  session.signal.throwIfAborted();
   if(!response.ok){
-    if(response.status===401)showPairing();
+    if(response.status===401 && path!=="cloud/accounts" && path!=="pair"){
+      if(device)cache.delete(device.active);
+      showPairing();
+    }
     const error=new Error(result.error||"Request failed");error.status=response.status;throw error;
   }
   return result;
 }
 function button(caption,action,cls){const b=node("button",caption,cls);b.addEventListener("click",async()=>{
-  b.disabled=true;try{await action();}catch(error){notice(error.message);}finally{b.disabled=false;}});return b;}
+  const run=scope;b.disabled=true;try{await action();}catch(error){if(run===scope||error.status===401)notice(error.message);}finally{b.disabled=false;}});return b;}
 function image(entry){const img=node("img");img.src=/^https:\/\//.test(entry.cover||"")?entry.cover:"/icon.png";img.alt="";img.loading="lazy";img.addEventListener("error",()=>{img.src="/icon.png";},{once:true});return img;}
 const anilist=createAniList(api);
-function showPairing(){state=null;anilist.forget();generation++;$("pairing").hidden=false;$("app").hidden=true;$("nav").hidden=true;$("refresh").hidden=true;}
-async function loadState(){state=await api("state");$("pairing").hidden=true;$("app").hidden=false;$("nav").hidden=false;$("refresh").hidden=false;
-  $("account").textContent=state.account;applyTheme();$("sync-time").textContent=state.synced_at?`Synced ${new Date(state.synced_at*1000).toLocaleString()}`:"Sync AniList for the latest changes";}
-function applyTheme(){document.body.classList.toggle("light",state?.preferences.theme==="light"||(state?.preferences.theme==="system"&&matchMedia("(prefers-color-scheme: light)").matches));}
+function reset(){
+  scope.abort();scope=new AbortController();state=null;anilist.forget();generation++;discovery=[];notified.clear();
+  page="library";mode="season";year=new Date().getFullYear();season=["WINTER","SPRING","SUMMER","FALL"][Math.floor(new Date().getMonth()/3)];
+  $("details").close();$("accounts").close();
+  for(const id of ["tools","content","account","profiles","detail-content","sync-time","eyebrow"])$(id).replaceChildren();
+  for(const id of ["app","nav","refresh","pairing","account"])$(id).hidden=true;
+  document.body.classList.remove("light","oled","signed");notice("");
+}
+function showPairing(){reset();$("pairing").hidden=false;if(device){$("account").hidden=false;$("account").textContent="Accounts";}}
+function display(snapshot){
+  state=snapshot;
+  if(device)cache.set(device.active,snapshot);
+  document.body.classList.add("signed");
+  $("pairing").hidden=true;$("app").hidden=false;$("nav").hidden=false;$("refresh").hidden=false;
+  $("account").hidden=false;$("account").replaceChildren(image({cover:state.avatar}),node("span",state.account+" ▾"));
+  applyTheme();$("sync-time").textContent=state.synced_at?`Synced ${new Date(state.synced_at*1000).toLocaleString()}`:"Sync AniList for the latest changes";
+}
+async function loadState(){const snapshot=await api("state");if(device&&snapshot.uid!==device.active)throw new Error("Account changed. Reload this tab.");display(snapshot);}
+function applyTheme(){document.body.classList.toggle("oled",state?.preferences.theme==="oled");document.body.classList.toggle("light",state?.preferences.theme==="light"||(state?.preferences.theme==="system"&&matchMedia("(prefers-color-scheme: light)").matches));}
+async function login(){
+  $("accounts").close();$("login").disabled=true;notice("Opening AniList…");
+  try{const result=await api("cloud/login",{});sessionStorage.setItem("ap-login","pending");location.assign(result.url);}
+  catch(error){notice(error.message);$("login").disabled=false;}
+}
+$("login").onclick=login;
+async function change(action,id){
+  if(switching)return;
+  switching=true;
+  reset();notice("AniPresence · Switching profile…");
+  try{
+    await api(action,{id});
+    if(action==="remove")cache.delete(id);
+    if(action==="logout-all")cache.clear();
+    channel?.postMessage("changed");
+    device=null;
+    if(action==="logout-all"){showPairing();return;}
+    await start();
+  }catch(error){showPairing();notice(error.message);}
+  finally{switching=false;}
+}
+function accounts(manage=false){
+  const box=$("profiles");box.replaceChildren();
+  for(const p of device?.accounts||[]){
+    const selected=p.uid===device.active;
+    const b=button("",()=>selected?$("accounts").close():change("switch",p.uid));
+    b.append(image({cover:p.avatar}),node("span",p.username+" · "+(p.connected?"Connected":"Reconnect")+(selected?" ✓":"")));
+    b.setAttribute("aria-current",String(selected));box.append(b);
+    if(manage)box.append(button("Remove "+p.username+" from this device",()=>change("remove",p.uid)));
+  }
+  box.append(button(device?"Add account":"Continue with AniList",login,"primary"),
+    node("span","For another account, switch users on anilist.co first. Authorizing the same account renews its session.","muted"));
+  if(device){
+    if(!manage)box.append(button("Manage accounts",()=>accounts(true)));
+    box.append(button("Sign out of this account",()=>change("remove",device.active)),
+      button("Sign out of all accounts",()=>change("logout-all")));
+  }else box.append(button("Sign out of paired device",async()=>{await api("logout",{});showPairing();}));
+  if(!$("accounts").open)$("accounts").showModal();
+}
+$("account").onclick=()=>accounts();
+$("close-accounts").onclick=()=>$("accounts").close();
 function poster(entry){const card=button("",()=>openDetails(entry),"poster");card.append(image(entry),node("h3",entry.title));
   card.append(node("span",entry.progress!==undefined?`${entry.progress} / ${entry.episodes||"?"} watched`:[entry.format,entry.season_year,entry.mean_score?`★ ${(entry.mean_score/10).toFixed(1)}`:""].filter(Boolean).join(" · "),"meta"));
   if(entry.suggestion_reason)card.append(node("span",entry.suggestion_reason,"reason"));return card;}
@@ -38,7 +106,15 @@ async function render(){
     search.addEventListener("input",draw);
     $("tools").append(search,select([["CURRENT","Watching"],["COMPLETED","Completed"],["PLANNING","Planning"],["PAUSED","Paused"],["DROPPED","Dropped"],["","All anime"]],status,v=>{status=v;draw();},"Library status"));draw();
   }else if(page==="discover"){
-    $("tools").append(select([["season","This season"],["personal","For you"]],mode,v=>{mode=v;render();},"Discovery mode"),
+    const search=node("input");search.placeholder="Search all anime";search.setAttribute("aria-label","Search AniList");
+    const find=button("Search",async()=>{
+      const text=search.value.trim();if(!text)return;
+      const current=++generation;
+      const entries=await anilist.search(text);
+      if(current===generation)renderGrid(entries);
+    });
+    search.onkeydown=e=>{if(e.key==="Enter")find.click();};
+    $("tools").append(search,find,select([["season","This season"],["personal","For you"]],mode,v=>{mode=v;render();},"Discovery mode"),
       select(["WINTER","SPRING","SUMMER","FALL"].map(s=>[s,s[0]+s.slice(1).toLowerCase()]),season,v=>{season=v;render();},"Season"),
       select(Array.from({length:new Date().getFullYear()-1988},(_,i)=>[new Date().getFullYear()+1-i,String(new Date().getFullYear()+1-i)]),year,v=>{year=Number(v);render();},"Year"));
     const skeleton=node("div",undefined,"grid");for(let i=0;i<8;i++)skeleton.append(node("div",undefined,"skeleton"));$("content").append(skeleton);
@@ -77,7 +153,22 @@ function openDetails(entry){
   const provider=state.preferences.streaming_site||"Crunchyroll",watch=node("a",`Find on ${provider}`);
   watch.href=(providers[provider]||providers.Crunchyroll)+encodeURIComponent(entry.title);
   watch.target="_blank";watch.rel="noopener noreferrer";actions.prepend(watch);
-  if(saved){host.append(node("p","Episode progress","eyebrow"));const editor=node("div",undefined,"progress-editor"),input=node("input");
+  if(device){
+    const editor=node("div",undefined,"editor");
+    const status=select([["CURRENT","Watching"],["PLANNING","Plan to watch"],["COMPLETED","Completed"],
+      ["PAUSED","Paused"],["DROPPED","Dropped"],["REPEATING","Rewatching"]],saved?.status||"PLANNING",()=>{},"List status");
+    const number=(value,max)=>{const box=node("input");box.type="number";box.min=0;box.max=max;box.value=value||0;return box;};
+    const progress=number(entry.progress,entry.episodes||10000),rating=number(entry.score,100);
+    for(const [label,control] of [["Status",status],["Episodes watched",progress],["Score / 100 · 0 clears",rating]]){
+      const wrap=node("label",label);wrap.append(control);editor.append(wrap);
+    }
+    editor.append(button(saved?"Save to AniList":"Add to AniList",async()=>{
+      const result=await api("entry",{id:entry.anilist_id,progress:progress.valueAsNumber,status:status.value,
+        score:rating.valueAsNumber,expected:saved?.updated??null,was:saved&&{progress:saved.progress,status:saved.status,score:saved.score}});
+      if(saved)Object.assign(saved,result);else state.library.push({...entry,...result});
+      $("details").close();await render();notice("Saved to AniList.");
+    },"primary"));host.append(editor);
+  }else if(saved){host.append(node("p","Episode progress","eyebrow"));const editor=node("div",undefined,"progress-editor"),input=node("input");
     input.type="number";input.min="0";input.max=String(entry.episodes||10000);input.value=entry.progress;input.setAttribute("aria-label","Episodes watched");
     editor.append(input,button("Save to AniList",async()=>{
       const result=await anilist.progress({id:entry.anilist_id,progress:Number(input.value),expected:entry.progress});
@@ -101,7 +192,7 @@ function renderSettings(){
   panel.append(node("label","Theme"),select([["system","System"],["dark","Dark"],["light","Light"],["oled","OLED"]],prefs.theme||"system",v=>prefs.theme=v,"Theme"));
   panel.append(node("label","Preferred streaming service"),select(["ani.pm","Crunchyroll","Netflix","HIDIVE"].map(s=>[s,s]),
     prefs.streaming_site||"Crunchyroll",v=>prefs.streaming_site=v,"Preferred streaming service"));
-  panel.append(button("Save preferences",async()=>{await savePreferences(prefs);notice("Preferences synced across your devices.");},"primary"));
+  panel.append(button("Save preferences",async()=>{await savePreferences(prefs);notice(device?"Preferences saved for this account on this device.":"Preferences synced across paired devices.");},"primary"));
   panel.append(button("Reset feedback",async()=>{prefs.feedback={};await savePreferences(prefs);notice("Recommendation feedback reset.");}));
   const notifications=node("div",undefined,"panel");notifications.append(node("h2","Airing reminders"),node("p","Get reminders while this companion is open. Your browser must support notifications; background push is not enabled.","muted"));
   notifications.append(button("Enable reminders",async()=>{
@@ -134,20 +225,57 @@ function renderSettings(){
     summary.textContent=`${entry?.title||"AniList #"+id} · Episode ${unit} · ${Math.floor(timestamp/60)}:${String(Math.floor(timestamp%60)).padStart(2,"0")} `;
     if(entry)summary.append(button("Find episode",()=>openDetails(entry)));
   }),clear);
-  $("content").append(panel,notifications,continuity,devices);
+  if(device){
+    const stats=state.stats||{};
+    devices.replaceChildren(node("h2",state.account),node("p",
+      `${stats.count??"—"} anime · ${stats.episodesWatched??"—"} episodes · ${stats.minutesWatched??"—"} minutes on AniList · Mean score ${stats.meanScore??"—"}`,"muted"),
+      button("Manage accounts",()=>accounts(true)),node("h3","Desktop connection"),
+      node("p",state.linked?"Linked · Only explicitly shared positions are available.":"Optional · Link for shared playback positions and import supported preferences if this profile is new. Journals and bookmarks remain local.","muted"));
+    devices.append(button(state.linked?"Unlink desktop":"Link existing paired browser",async()=>{
+      if(!state.linked&&!confirm("Link the same AniList account for shared positions and import preferences if you haven’t saved any here?"))return;
+      await api(state.linked?"unlink":"link",{confirm:true});await loadState();await render();
+    }));
+    $("content").append(devices,panel,notifications);
+    if(state.linked)$("content").append(continuity);
+  }else $("content").append(panel,notifications,continuity,devices);
 }
 $("close-details").onclick=()=>$("details").close();
-$("refresh").onclick=async()=>{$("refresh").disabled=true;try{await anilist.refresh();await loadState();await render();notice("AniList is up to date.");}catch(error){notice(error.message);}finally{$("refresh").disabled=false;}};
+$("refresh").onclick=async()=>{$("refresh").disabled=true;const run=scope;try{if(!device)await anilist.refresh();await loadState();await render();notice("AniList is up to date.");}catch(error){if(run===scope||error.status===401)notice(error.message);}finally{$("refresh").disabled=false;}};
 for(const b of document.querySelectorAll("nav button"))b.onclick=()=>{page=b.dataset.page;render();};
 const notified=new Set();
 setInterval(()=>{if(!state?.preferences.notifications||!("Notification"in window)||Notification.permission!=="granted")return;
   for(const e of state.library){const id=`${e.anilist_id}:${e.next_episode}`;if(e.airing_at*1000<=Date.now()&&e.airing_at*1000>Date.now()-300000&&!notified.has(id)){
     notified.add(id);new Notification(e.title,{body:`Episode ${e.next_episode} is scheduled to air now.`,icon:"/icon.png"});}}},60000);
 async function start(){
-  try{const code=new URLSearchParams(location.hash.slice(1)).get("pair");if(code){history.replaceState(null,"",location.pathname);await api("pair",{code});}
+  const run=scope;
+  const code=new URLSearchParams(location.hash.slice(1)).get("pair"),auth=new URLSearchParams(location.search).get("auth");
+  history.replaceState(null,"",location.pathname);
+  const message={denied:"Authorization declined.",invalid:"Invalid or expired login. Try again.",exchange:"AniList rejected the login. Check the registered callback.",unavailable:"Could not verify your AniList profile. Please retry."}[auth];
+  try{
+    notice("AniPresence · Loading your collection…");
+    try{device=await api("cloud/accounts");}catch(error){if(error.status!==401)throw error;device=null;}
+    if(device){
+      const p=device.accounts.find(p=>p.uid===device.active);
+      if(!p?.connected){showPairing();notice("Reconnect this AniList account or switch profiles.");return;}
+      if(code&&confirm(`Link the paired desktop to ${p.username} for shared positions and import preferences if this profile is new? Both AniList identities must match.`))
+        await api("link",{code,confirm:true});
+      if(cache.has(device.active)){display(cache.get(device.active));await render();notice("Refreshing AniList…");}
+    }else if(code)await api("pair",{code});
     await loadState();await render();
     if(!state.synced_at){try{await anilist.refresh();await loadState();await render();}catch(error){notice(error.message);}}
-  }catch(error){showPairing();notice(error.message);}
+    if(message)notice(message);
+  }catch(error){
+    if(run.signal.aborted&&error.status!==401)return;
+    if(!state)showPairing();
+    notice(message||(!device&&error.status===401&&!code?"":error.message));
+  }
   if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+}
+window.addEventListener("offline",()=>notice("Offline · reconnect to sync changes."));
+window.addEventListener("online",()=>notice("Online · sync AniList to refresh."));
+window.addEventListener("pageshow",event=>{if(event.persisted){reset();device=null;$("login").disabled=false;start();}});
+if(sessionStorage.getItem("ap-login")){
+  sessionStorage.removeItem("ap-login");
+  channel?.postMessage("changed");
 }
 start();

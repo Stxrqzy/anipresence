@@ -8,7 +8,7 @@ import { createAniList } from "../public/anilist.js";
 function database() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys=ON");
-  for (const file of ["0001_accounts.sql", "0002_sync_lease.sql", "0003_direct_clients.sql", "0004_continuity.sql"])
+  for (const file of ["0001_accounts.sql", "0002_sync_lease.sql", "0003_direct_clients.sql", "0004_continuity.sql","0005_oauth.sql"])
     db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
   return {
     prepare(sql) {
@@ -16,6 +16,7 @@ function database() {
       return {
         bind(...args) { values = args; return this; },
         async first() { return stmt.get(...values) || null; },
+        async all() { return {results:stmt.all(...values)}; },
         async run() { return stmt.run(...values); }
       };
     },
@@ -27,6 +28,176 @@ function database() {
     close() { db.close(); }
   };
 }
+
+function oauth(t) {
+  const origin="https://companion.example";
+  const env={COMPANION_ORIGIN:origin,DB:database(),TOKEN_KEY:"local-unit-test-credential-only-32chars",
+    ANILIST_CLIENT_ID:"123",ANILIST_CLIENT_SECRET:"only-for-unit-tests"};
+  t.after(()=>env.DB.close());
+  const cfg={cookies:{},profile:"",mutations:[],revoke:false,env};
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    const payload=JSON.parse(init.body);
+    if(url==="https://anilist.co/api/v2/oauth/token"){
+      if(cfg.exchangeError)return new Response("",{status:400});
+      assert.equal(payload.client_secret,env.ANILIST_CLIENT_SECRET);
+      assert.equal(payload.redirect_uri,origin+"/api/cloud/callback");
+      return Response.json({access_token:"only-unit-tests-"+payload.code,expires_in:3600});
+    }
+    assert.equal(url,"https://graphql.anilist.co");
+    if(cfg.revoke)return new Response("",{status:401});
+    const id=init.headers.Authorization.endsWith("alice")?1:2;
+    const user={id,name:id===1?"Alice":"Bob",avatar:{medium:"https://example.org/image.png"}};
+    const data={Viewer:user};
+    const row={status:"CURRENT",progress:id,score:80,updatedAt:12};
+    if(payload.query.includes("MediaListCollection")){
+      assert.equal(payload.variables.id,id);
+      data.MediaListCollection={lists:[{entries:[{...row,media:{id:7,title:{english:"Series"}}}]}]};
+    }
+    if(payload.query.includes("mediaListEntry")){
+      if(cfg.duringRead)await cfg.duringRead();
+      data.Media={episodes:12,mediaListEntry:row};
+    }
+    if(payload.query.includes("SaveMediaListEntry")){
+      cfg.mutations.push(id);
+      data.SaveMediaListEntry={userId:id,mediaId:7,...payload.variables,updatedAt:13};
+    }
+    return Response.json({data});
+  });
+  cfg.request=async(path,body,headers={})=>{
+    const res=await worker.fetch(new Request(origin+"/api/"+path,{method:body?"POST":"GET",
+      headers:{"Content-Type":"application/json",Origin:origin,"X-AP-Profile":cfg.profile,
+        Cookie:Object.entries(cfg.cookies).map(([k,v])=>k+"="+v).join("; "),...headers},
+      body:body?JSON.stringify(body):undefined}),env);
+    for(const line of res.headers.getSetCookie()){
+      assert.match(line,/HttpOnly/);assert.match(line,/Secure/);
+      const [key,value]=line.split(";")[0].split("=");cfg.cookies[key]=value;
+    }
+    assert.doesNotMatch(await res.clone().text(),/only-unit-tests-|only-for-unit-tests/);
+    return res;
+  };
+  cfg.begin=async()=>{
+    const {url}=await (await cfg.request("cloud/login",{})).json();
+    assert.equal(new URL(url).origin,"https://anilist.co");
+    return new URL(url).searchParams.get("state");
+  };
+  cfg.profiles=async()=>{
+    const result=await (await cfg.request("cloud/accounts")).json();
+    cfg.profile=`${result.active}:${result.revision}`;
+    return result;
+  };
+  cfg.login=async name=>{
+    const state=await cfg.begin();
+    const res=await cfg.request(`cloud/callback?state=${state}&code=${name}`);
+    assert.equal(res.headers.get("location"),"/");
+    return cfg.profiles();
+  };
+  return cfg;
+}
+
+test("OAuth rejects CSRF, mismatched browsers, invalid and replayed state, denial and untrusted redirects",async t=>{
+  const h=oauth(t);
+  assert.equal((await h.request("cloud/login",{},{Origin:"https://other.example"})).status,403);
+  const state=await h.begin();
+  const callback=`cloud/callback?state=${state}&code=alice`;
+  assert.match((await h.request(callback,null,{Cookie:""})).headers.get("location"),/invalid/);
+  assert.match((await h.request(`cloud/callback?state=${state}&error=denied`)).headers.get("location"),/denied/);
+  assert.match((await h.request(callback)).headers.get("location"),/invalid/);
+  assert.equal((await h.request("cloud/accounts")).status,401);
+  const expired=await h.begin();
+  await h.env.DB.prepare("UPDATE oauth_states SET expires=0").run();
+  assert.match((await h.request(`cloud/callback?state=${expired}&code=alice`)).headers.get("location"),/invalid/);
+  h.exchangeError=true;
+  const bad=await h.begin();
+  assert.match((await h.request(`cloud/callback?state=${bad}&code=bob`)).headers.get("location"),/exchange/);
+  assert.equal((await h.request("cloud/accounts")).status,401);
+  h.env.COMPANION_ORIGIN="https://other.example";
+  assert.equal((await h.request("cloud/login",{})).status,503);
+});
+
+test("OAuth rechecks profiles after remote reads, encrypts tokens and discards expired sessions",async t=>{
+  const h=oauth(t);
+  await h.login("alice");await h.login("bob");
+  const stored=await h.env.DB.prepare("SELECT token FROM web_profiles WHERE uid=2").first();
+  assert.doesNotMatch(stored.token,/only-unit-tests/);
+  const snapshot=await (await h.request("cloud/state")).json();
+  h.duringRead=()=>h.request("cloud/switch",{id:1});
+  assert.equal((await h.request("cloud/entry",{id:7,status:"CURRENT",progress:3,score:80,
+    was:snapshot.library[0],expected:12})).status,409);
+  assert.deepEqual(h.mutations,[]);
+  await h.profiles();
+  await h.env.DB.prepare("UPDATE web_profiles SET expires=0 WHERE uid=1").run();
+  assert.equal((await h.request("cloud/state")).status,401);
+  assert.equal((await h.request("cloud/switch",{id:2})).status,200);
+  await h.profiles();
+  assert.equal((await h.request("cloud/state")).status,200);
+  await h.env.DB.prepare("UPDATE web_devices SET expires=0").run();
+  assert.equal((await h.request("cloud/accounts")).status,401);
+});
+
+test("existing pairing requires independent ownership proof; removing OAuth cannot reopen that paired session",async t=>{
+  const h=oauth(t);
+  async function pair(token){
+    const desktop=await (await h.request("connect",{transport:"client-direct",token,account:"Alice",user_id:1})).json();
+    const pairing=await (await h.request("pairing",{},{Authorization:"Bearer "+desktop.token})).json();
+    assert.equal((await h.request("pair",{code:new URL(pairing.url).hash.slice(6)})).status,200);
+  }
+  await pair("only-unit-tests-bob");
+  await h.login("alice");
+  assert.equal((await h.request("cloud/link",{confirm:true})).status,403);
+  await pair("only-unit-tests-alice");
+  assert.equal((await h.request("cloud/link",{confirm:true})).status,200);
+  assert.equal((await h.request("cloud/remove",{id:1})).status,200);
+  assert.equal((await h.request("state")).status,401);
+  assert.equal((await h.request("cloud/accounts")).status,401);
+});
+
+test("standalone accounts rotate cookies, isolate writes and preferences, reject stale tabs and support logout",async t=>{
+  const h=oauth(t);
+  await h.login("alice");
+  const original=h.cookies["__Host-ap_device"];
+  assert.equal((await h.login("alice")).accounts.length,1);
+  assert.notEqual(h.cookies["__Host-ap_device"],original);
+  assert.equal((await h.request("credentials")).status,401);
+  assert.equal((await h.request("cloud/preferences",{preferences:{theme:"oled"},version:0})).status,200);
+  const previous=h.profile;
+  assert.equal((await h.login("bob")).accounts.length,2);
+  assert.equal((await h.request("cloud/switch",{id:404})).status,404);
+  const state=await (await h.request("cloud/state")).json();
+  assert.equal(state.uid,2);assert.deepEqual(state.preferences,{});
+  const patch={id:7,progress:4,status:"PAUSED",score:75,expected:12,was:state.library[0]};
+  assert.equal((await h.request("cloud/entry",patch,{"X-AP-Profile":previous})).status,409);
+  assert.equal((await h.request("cloud/entry",{...patch,expected:13})).status,409);
+  assert.equal((await h.request("cloud/entry",patch)).status,200);
+  assert.deepEqual(h.mutations,[2]);
+  await h.request("cloud/switch",{id:1});await h.profiles();
+  assert.equal((await (await h.request("cloud/state")).json()).preferences.theme,"oled");
+  await h.request("cloud/remove",{id:1});assert.equal((await h.profiles()).active,2);
+  await h.request("cloud/logout-all",{});
+  assert.equal((await h.request("cloud/accounts")).status,401);
+});
+
+test("revocation is per account; desktop links require consent and independent verified Viewer",async t=>{
+  const h=oauth(t);
+  const pair=async()=>{
+    const token=(await (await h.request("connect",{transport:"client-direct",token:"only-unit-tests-alice",account:"Alice",user_id:1})).json()).token;
+    return new URL((await (await h.request("pairing",{},{Authorization:"Bearer "+token})).json()).url).hash.slice(6);
+  };
+  const code=await pair();
+  await h.login("bob");
+  assert.equal((await h.request("cloud/link",{code,confirm:true})).status,403);
+  await h.login("alice");
+  assert.equal((await h.request("cloud/link",{code})).status,400);
+  assert.equal((await h.request("cloud/link",{code,confirm:true})).status,200);
+  assert.equal((await h.request("cloud/continuity")).status,200);
+  await h.request("cloud/unlink",{});
+  assert.equal((await h.request("cloud/continuity")).status,404);
+  h.revoke=true;
+  assert.equal((await h.request("cloud/state")).status,401);
+  h.revoke=false;
+  assert.equal((await h.request("cloud/state")).status,401);
+  await h.request("cloud/switch",{id:2});await h.profiles();
+  assert.equal((await h.request("cloud/state")).status,200);
+});
 
 function harness(t) {
   const env = { DB: database(), TOKEN_KEY: "test-only-secret-key-with-at-least-32-characters" };

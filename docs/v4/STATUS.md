@@ -1,4 +1,28 @@
-# 4.0 implementation and verification ledger
+# 4.x implementation and verification ledger
+
+## 4.1.0 · The Connected Experience Update
+
+Local validation on Windows, starting at `v4.0.2` (`30f43b3`). See
+[release notes](../RELEASE_4.1.0.md) and [host deployment](../../companion/README.md).
+
+| Area | Implementation and evidence |
+|---|---|
+| Taste DNA | `src/anime/taste.py`, `recommendation_engine.py`, `src/ui/ai_settings.py`, Discovery and Anime Universe reuse AniList metadata and Qt workers. Tests cover malformed and invented results, transport errors, local ranking, concurrent account caches, feedback, privacy transitions, DPAPI profile switches and portable backup exclusion. |
+| Tray | `src/ui/tray_panel.py` reads the spoiler-filtered desktop payload, cached art and sync state, and uses existing toggles, player commands and account popup. Isolated Qt tests exercised positioning, privacy, toggles, profile changes, Escape and timer shutdown. Physical multi-monitor and taskbar placement still warrant a live desktop check. |
+| Netflix | `browser-extension/netflix.js`, Bridge, CDP, native adapter and controller tests cover generic tab titles, localized player and accessible labels, Media Session, watch-specific JSON-LD, hidden controls, transitions, stale samples, manual correction, ambiguous seasons, RPC payloads and movies. [Live checklist](NETFLIX.md). |
+| Companion | `companion/src/oauth.js`, Worker routing, `0005_oauth.sql` and web assets use isolated web devices and profiles alongside the existing vaults. 17 Node tests passed with SQLite and simulated AniList. Wrangler applied 0001–0005 locally, built the production Worker and checked 11 static files. The bundled Worker returned 4.1.0 and `no-store` for local health. Chrome with simulated API responses passed the sign-in screen, account switching, library, details and settings at 320, 390 and 1440 px. |
+| Regression | 782 Python tests passed together outside the two isolated window files. Two additional recommendation/backup tests passed separately. All 72 isolated Qt cases passed across runs, including reruns after fixes. Critical Ruff checks across the repository, targeted Ruff on new modules/tests, isolated mypy on six desktop modules, Node syntax, Bridge command, SDK, picker and metadata tests and site registry freshness passed. |
+| Packaging | Clean `scripts/build.ps1` build. Both unsigned 2.1.0 Bridge packages contain 13 files each, with the reader loaded before content and no runtime settings. Inno integrity and extraction passed. `scripts/check_package.py` matched 314 files, checked 100 required frozen modules, compared critical code to source and found 17 extension icons. Six fresh/upgrade launches across three layouts exited 0. Disposable profiles created by 3.6.2, 4.0.0, 4.0.1 and 4.0.2 passed upgrade and restart. The 4.0.2 inventory kept 17 extensions and changed only the recognized Netflix descriptor. |
+
+Installer `AniPresence-Setup-4.1.0.exe` (unsigned), SHA-256
+`6e5a3231cc2e5ee131aabde471487ba8a0c321cc6cb7cfa4957b04ea77681cef`.
+The metadata URL is the intended main-repository asset URL. Verification
+used extraction and disposable app data, not an in-place installation.
+
+**Pending live acceptance:** authorized Netflix playback, a real Gemini key,
+and hosted AniList authorization, backend reachability and test-list writes.
+No production deployment, remote D1 operation or release publication was
+performed as part of these checks.
 
 ## 4.0.2 · Community Marketplace
 

@@ -1,0 +1,6 @@
+# Local/staging only. Copy to .dev.vars; do not commit credentials.
+# Production: set COMPANION_ORIGIN in wrangler.jsonc and the rest via secret put.
+COMPANION_ORIGIN="https://companion.example.org"
+ANILIST_CLIENT_ID=""
+ANILIST_CLIENT_SECRET=""
+TOKEN_KEY=""

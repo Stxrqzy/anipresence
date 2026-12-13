@@ -547,9 +547,57 @@ def test_anipm_browser_metadata_readers():
     root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         [node, str(root / "tests" / "extension_metadata.cjs")],
-        input=PAGE_INFO_JS, text=True, capture_output=True, cwd=root,
+        input=PAGE_INFO_JS, encoding="utf-8", capture_output=True, cwd=root, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_netflix_report_to_presence_and_ambiguous_season(tmp_path, app, monkeypatch):
+    from src.anime.anilist import Media
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(rpc_enabled=True, discord_application_id="12345678901234567")
+    searches, sent = [], []
+    def search(term, per_page):
+        searches.append(term)
+        return [Media(16498, title_english="Attack on Titan", episodes=25, cover_large="https://example.org/art")]
+    monkeypatch.setattr(ctrl.anilist, "search_media", search)
+    monkeypatch.setattr(ctrl, "_update_rpc", lambda *args: sent.append(args[-1]))
+    tab = dict(_payload(), tab="1", url="https://www.netflix.com/watch/100", title="Netflix")
+    corrections = []
+    ctrl.bridge.match_pending.connect(corrections.append)
+    ctrl._tick_extension([("1",tab)])
+    assert not searches and ctrl._current is None
+    assert corrections and corrections[0]["url"] == tab["url"]
+    assert "Missing player labels" in ctrl.detection_diagnostics()["rows"]["Netflix"]
+    tab["netflix"] = {"method":"player","title":"Attack on Titan","label":"S1:E2 A new day"}
+    ctrl.extension.report({"tabs":[tab,dict(tab,tab="2",sampleAgeMs=14000),
+        dict(tab,tab="3",focused=False,visibility="hidden",title="Other",netflix={})]})
+    assert len(ctrl.extension.live_tabs())==2
+    ctrl._tick_extension(ctrl.extension.live_tabs())
+    assert ctrl._current.media.id==16498 and ctrl._current.detection.episode==2
+    assert ctrl._current.detection.episode_title=="A new day"
+    assert sent and sent[0]["end"] and ctrl._ui_payload()["cover_url"].endswith("/art")
+    assert ctrl.recent.items()[0]["episode"]==2
+    assert not ctrl.sync_status()["pending"]
+    tab["netflix"]["label"]="S2:E1"
+    ctrl._tick_extension([("1",tab)])
+    assert ctrl._current is None and len(sent)==1
+    assert ctrl._diagnostic["stage"]=="ambiguous"
+    tab["netflix"]["title"]="Live action news"
+    ctrl._tick_extension([("1",tab)])
+    assert ctrl._current is None and len(sent)==1
+    movie = Media(42,title_english="Example Movie",format="MOVIE",episodes=1)
+    monkeypatch.setattr(ctrl.anilist, "search_media", lambda *a,**kw:[movie])
+    tab["netflix"]={"title":"Example Movie","method":"movie"}
+    ctrl._tick_extension([("1",tab)])
+    assert ctrl._current.media.id==42 and ctrl._current.detection.episode==1
+    tab.update(url="https://www.netflix.com/watch/103", netflix={})
+    ctrl.set_manual_override(tab["url"], "Example Movie", 1)
+    ctrl._tick_extension([("1",tab)])
+    assert ctrl._current.detection.corrected and ctrl._current.media.id == 42
+    tab["url"] = "https://www.netflix.com/watch/104"
+    ctrl._tick_extension([("1",tab)])
+    assert ctrl._current is None
 
 
 def test_controller_skips_navigation_page(tmp_path, app, monkeypatch):

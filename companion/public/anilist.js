@@ -23,9 +23,9 @@ export function rank(entries, library, prefs) {
     for (const g of e.genres || []) add(g, weight);
   }
   for (const g of prefs.favorite_genres || []) add(g, 4);
-  for (const e of Object.values(prefs.feedback || {})) for (const g of e.genres || []) add(g, e.vote === "like" ? 2 : -2);
+  for (const e of Object.values(prefs.feedback || {})) for (const g of e.genres || []) add(g, ["like","more"].includes(e.vote) ? 2 : -2);
   const saved = new Set(library.map(e => e.anilist_id));
-  return entries.filter(e => !saved.has(e.anilist_id) && prefs.feedback?.[e.anilist_id]?.vote !== "hide" &&
+  return entries.filter(e => !saved.has(e.anilist_id) && !["hide","watched","less","dismiss"].includes(prefs.feedback?.[e.anilist_id]?.vote) &&
     !e.genres.some(g => (prefs.avoid_genres || []).includes(g))).map(e => {
       const matches = e.genres.filter(g => (weights.get(g) || 0) > 0).sort((a, b) => weights.get(b) - weights.get(a)).slice(0, 2);
       return { ...e, affinity: e.genres.reduce((sum, g) => sum + Math.max(-5, Math.min(5, weights.get(g) || 0)), 0) / Math.sqrt(e.genres.length || 1) +
@@ -74,6 +74,12 @@ export function createAniList(api) {
   }
   return {
     forget() { credential = null; },
+    async search(search) {
+      const data = await query(`query($search:String!) {
+        Page(page:1,perPage:30) { media(type:ANIME,isAdult:false,search:$search,sort:SEARCH_MATCH) { ${FIELDS} } }
+      }`,{search:search.slice(0,120)});
+      return (data.Page?.media || []).map(mediaEntry);
+    },
     async refresh() {
       return locked(async (auth, lease) => {
         const entries = await library(auth);
