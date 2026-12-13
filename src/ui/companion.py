@@ -46,7 +46,7 @@ class CompanionPanel(QWidget):
         super().__init__();self.owner=window;self.sequence=0;self.busy=False
         self.current_account=self.account();self._library_revision=None
         body=QVBoxLayout(self);body.setContentsMargins(0,0,0,0);body.setSpacing(12)
-        description=QLabel("Cloud Companion 2.0 supports direct AniList sign-in on configured hosts. Pair this desktop only for shared playback positions or the existing paired-device sync. Never share a one-time link.")
+        description=QLabel("Connect the active AniList account, then choose Pair device. Open the private link in your browser. To add another account, switch profiles here and repeat in the same browser. Use the account menu on the website to switch.")
         description.setWordWrap(True);body.addWidget(description)
         self.url=QLineEdit(window.cfg.data.companion_url);self.url.setPlaceholderText("https://anipresence-companion.your-name.workers.dev")
         self.url.setAccessibleName("Cloudflare Worker URL");body.addWidget(self.url)
@@ -173,7 +173,7 @@ class CompanionPanel(QWidget):
             self.save_session(account,None);self.link.clear();self.message.setText("Desktop disconnected. Other paired devices remain connected.");return
         if operation=="pair":
             self.link.setText(result["url"]);self.expiry.start(600000)
-            self.message.setText("Open this one-time link on your phone. It expires in 10 minutes.");return
+            self.message.setText(f"Open this private link in your browser to pair {account}. It expires in 10 minutes and works once.");return
         if result.get("account","").casefold()!=account:
             self.message.setText("Companion account mismatch. Reconnect this desktop.");return
         preferences=result.get("preferences") or {}

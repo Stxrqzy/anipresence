@@ -28,7 +28,7 @@ export function graphql(query, variables, token, send = fetch) {
   return send("https://graphql.anilist.co", {
     method:"POST", redirect:"manual", signal:AbortSignal.timeout(20000),
     headers:{"Content-Type":"application/json", Accept:"application/json",
-      "User-Agent":"AniPresence/4.1.1 (Cloud Companion 2.0)",
+      "User-Agent":"AniPresence/4.1.2 (Cloud Companion 2.0)",
       ...(token ? {Authorization:`Bearer ${token}`} : {})},
     body:JSON.stringify({query,variables})
   });

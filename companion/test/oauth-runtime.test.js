@@ -65,8 +65,8 @@ for (const remote of [false,true]) test(`workerd OAuth, session and redirect han
     config:{
       name:"companion-test", compatibilityDate:"2026-11-01",
       manifest:{mainModule:"src/worker.js",modules:Object.fromEntries(
-        ["src/worker.js","src/oauth.js","backend/provider.mjs"].map(name=>[name,source(name)]))},
-      env:{DB:{type:"d1",id:"unit-test"},COMPANION_ORIGIN:text(origin),
+        ["src/worker.js","src/oauth.js","src/paired.js","backend/provider.mjs"].map(name=>[name,source(name)]))},
+      env:{DB:{type:"d1",id:"unit-test"},COMPANION_ORIGIN:text(origin),ENABLE_WEB_OAUTH:text("true"),
         TOKEN_KEY:text("test-only-encryption-key-for-workerd"),
         ANILIST_CLIENT_ID:text("123"),...(remote?
           {ANILIST_BACKEND_ORIGIN:text(host),ANILIST_BACKEND_KEY:text(key)}:

@@ -13,18 +13,31 @@
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="pairing" class="welcome" hidden>
       <img src="/icon.png" alt="" width="64" height="64">
-      <p class="eyebrow">ANIPRESENCE · CLOUD COMPANION 2.0</p><h1>Welcome back</h1>
-      <p>Manage your anime list, discover new shows and check your airing schedule on any device.</p>
-      <button class="primary" id="login">Continue with AniList</button>
-      <p class="muted">Your authorization is encrypted on the server. This device uses a secure session cookie.
-        Your desktop history, journals and bookmarks stay on your PC.</p>
-      <details><summary>Optional desktop connection</summary><p>Open the one-time link from desktop Settings → Cloud companion to pair instead, or link later from Settings.</p></details>
+      <p class="eyebrow">CLOUD COMPANION 2.0</p><h1>Pair this browser</h1>
+      <p>Bring your anime library, recommendations and airing schedule to this device.</p>
+      <div id="first-pair"></div>
+      <p class="muted">Pair each desktop account once, then switch here. Your journals, bookmarks and watch history stay on your PC.</p>
     </section>
     <section id="app" hidden>
       <div class="page-title"><div><p class="eyebrow" id="eyebrow">YOUR COLLECTION</p><h1 id="title">Library</h1></div><span class="muted" id="sync-time"></span></div>
       <div id="tools"></div><div id="content"></div>
     </section>
   </main>
+  <template id="pair-form">
+    <form class="pair-form" autocomplete="off">
+      <ol>
+        <li>Choose your account in AniPresence on Windows.</li>
+        <li>In <strong>Settings → Cloud companion</strong>, select <strong>Connect</strong> if needed, then <strong>Pair device</strong>.</li>
+        <li>Open the link in this browser or paste it below.</li>
+      </ol>
+      <label>One-time pairing link
+        <input type="password" placeholder="Paste your private link" autocomplete="off" spellcheck="false" required maxlength="2048">
+      </label>
+      <span class="muted">Expires in 10 minutes. Never share this link.</span>
+      <button class="primary" type="submit">Pair account</button>
+      <span class="form-error" role="status"></span>
+    </form>
+  </template>
   <dialog id="accounts" aria-label="Manage accounts"><button class="close" id="close-accounts">Close</button><h2>Accounts</h2><div id="profiles"></div></dialog>
   <nav id="nav" aria-label="Main navigation" hidden>
     <button data-page="library" aria-current="page">Library</button><button data-page="discover">Discover</button>

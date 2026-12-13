@@ -5,29 +5,25 @@ let state=null,page="library",generation=0,discovery=[],season=["WINTER","SPRING
 const genres=["Action","Adventure","Comedy","Drama","Fantasy","Horror","Mystery","Romance","Sci-Fi","Slice of Life","Sports","Supernatural","Thriller"];
 function notice(message){$("notice").textContent=message||"";const detail=$("detail-notice");if(detail&&$("details").open)detail.textContent=message||"";}
 let device=null, scope=new AbortController(), switching=false;
-const cache=new Map();
 const channel=typeof BroadcastChannel==="function"?new BroadcastChannel("ap-profile"):null;
-if(channel)channel.onmessage=()=>{reset();location.reload();};
+if(channel)channel.onmessage=()=>{if(!switching)start();};
 async function api(path,data){
   const session=scope;
   const headers=data===undefined?{}:{"Content-Type":"application/json"};
-  if(device)headers["X-AP-Profile"]=`${device.active}:${device.revision}`;
-  const prefix=device&&!path.startsWith("cloud/")?"cloud/":"";
-  const response=await fetch("/api/"+prefix+path,{credentials:"same-origin",method:data===undefined?"GET":"POST",
+  if(device)headers["X-AP-Profile"]=`${device.active||"none"}:${device.revision}`;
+  const response=await fetch("/api/"+path,{credentials:"same-origin",method:data===undefined?"GET":"POST",
     headers,signal:session.signal,body:data===undefined?undefined:JSON.stringify(data)});
   const result=await response.json();
   session.signal.throwIfAborted();
   if(!response.ok){
-    if(response.status===401 && path!=="cloud/accounts" && path!=="pair"){
-      if(device)cache.delete(device.active);
-      showPairing();
-    }
+    if(!switching && path!=="paired/accounts" && (response.status===401 ||
+       (response.status===409 && result.error?.includes("paired account changed"))))start();
     const error=new Error(result.error||"Request failed");error.status=response.status;throw error;
   }
   return result;
 }
 function button(caption,action,cls){const b=node("button",caption,cls);b.addEventListener("click",async()=>{
-  const run=scope;b.disabled=true;try{await action();}catch(error){if(run===scope||error.status===401)notice(error.message);}finally{b.disabled=false;}});return b;}
+  const run=scope;b.disabled=true;try{await action();}catch(error){if(run===scope)notice(error.message);}finally{b.disabled=false;}});return b;}
 function image(entry){const img=node("img");img.src=/^https:\/\//.test(entry.cover||"")?entry.cover:"/icon.png";img.alt="";img.loading="lazy";img.addEventListener("error",()=>{img.src="/icon.png";},{once:true});return img;}
 const anilist=createAniList(api);
 function reset(){
@@ -38,54 +34,85 @@ function reset(){
   for(const id of ["app","nav","refresh","pairing","account"])$(id).hidden=true;
   document.body.classList.remove("light","oled","signed");notice("");
 }
-function showPairing(){reset();$("pairing").hidden=false;if(device){$("account").hidden=false;$("account").textContent="Accounts";}}
+function showPairing(){$("pairing").hidden=false;if(device?.active){$("account").hidden=false;$("account").textContent="Accounts";}}
+const initial=name=>node("span",name.slice(0,1).toUpperCase(),"initial");
 function display(snapshot){
   state=snapshot;
-  if(device)cache.set(device.active,snapshot);
   document.body.classList.add("signed");
   $("pairing").hidden=true;$("app").hidden=false;$("nav").hidden=false;$("refresh").hidden=false;
-  $("account").hidden=false;$("account").replaceChildren(image({cover:state.avatar}),node("span",state.account+" ▾"));
+  $("account").hidden=false;$("account").replaceChildren(initial(state.account),node("span",state.account+" ▾"));
   applyTheme();$("sync-time").textContent=state.synced_at?`Synced ${new Date(state.synced_at*1000).toLocaleString()}`:"Sync AniList for the latest changes";
 }
-async function loadState(){const snapshot=await api("state");if(device&&snapshot.uid!==device.active)throw new Error("Account changed. Reload this tab.");display(snapshot);}
-function applyTheme(){document.body.classList.toggle("oled",state?.preferences.theme==="oled");document.body.classList.toggle("light",state?.preferences.theme==="light"||(state?.preferences.theme==="system"&&matchMedia("(prefers-color-scheme: light)").matches));}
-async function login(){
-  $("accounts").close();$("login").disabled=true;notice("Opening AniList…");
-  try{const result=await api("cloud/login",{});sessionStorage.setItem("ap-login","pending");location.assign(result.url);}
-  catch(error){notice(error.message);$("login").disabled=false;}
+async function loadState(){
+  const snapshot=await api("state"),profile=device?.accounts.find(p=>p.id===device.active);
+  if(!profile || snapshot.user_id!==profile.user_id || snapshot.account!==profile.username)throw new Error("Account changed. Reload this tab.");
+  display(snapshot);
 }
-$("login").onclick=login;
+function applyTheme(){document.body.classList.toggle("oled",state?.preferences.theme==="oled");document.body.classList.toggle("light",state?.preferences.theme==="light"||(state?.preferences.theme==="system"&&matchMedia("(prefers-color-scheme: light)").matches));}
+function pairingCode(text){
+  const value=text.trim();
+  if(/^[a-f0-9]{64}$/.test(value))return value;
+  let url;
+  try{url=new URL(value);}catch{}
+  if(url?.origin!==location.origin || url.pathname!=="/" || !/^#pair=[a-f0-9]{64}$/.test(url.hash))
+    throw new Error("Paste a pairing link from this Companion's desktop settings.");
+  return url.hash.slice(6);
+}
+function pairForm(){
+  const form=$("pair-form").content.firstElementChild.cloneNode(true),input=form.querySelector("input");
+  form.onsubmit=event=>{
+    event.preventDefault();
+    try{const code=pairingCode(input.value);input.value="";change("add",code);}
+    catch(error){form.querySelector(".form-error").textContent=error.message;}
+  };
+  return form;
+}
+$("first-pair").append(pairForm());
+async function addAccount(code){
+  const candidate=await api("paired/claim",{code});
+  const viewer=await anilist.verify(candidate);
+  await api("paired/add",{ticket:candidate.ticket,user_id:viewer.id});
+}
 async function change(action,id){
   if(switching)return;
   switching=true;
-  reset();notice("AniPresence · Switching profile…");
+  reset();notice(action==="add"?"Verifying your AniList account…":"Updating paired accounts…");
+  let message="";
   try{
-    await api(action,{id});
-    if(action==="remove")cache.delete(id);
-    if(action==="logout-all")cache.clear();
+    const mutate=async()=>{
+      if(action==="add"){
+        device=await api("paired/accounts");
+        await addAccount(id);
+      }else await api(action==="revoke"?"revoke":"paired/"+action,{id});
+    };
+    if(navigator.locks)await navigator.locks.request("ap-pairing",mutate);else await mutate();
     channel?.postMessage("changed");
-    device=null;
-    if(action==="logout-all"){showPairing();return;}
-    await start();
-  }catch(error){showPairing();notice(error.message);}
+    if(action==="add")message="Account paired. Use the account menu to switch or add another.";
+  }catch(error){message=error.message;}
   finally{switching=false;}
+  await start(message);
 }
 function accounts(manage=false){
   const box=$("profiles");box.replaceChildren();
-  for(const p of device?.accounts||[]){
-    const selected=p.uid===device.active;
-    const b=button("",()=>selected?$("accounts").close():change("switch",p.uid));
-    b.append(image({cover:p.avatar}),node("span",p.username+" · "+(p.connected?"Connected":"Reconnect")+(selected?" ✓":"")));
+  $("accounts").querySelector("h2").textContent=manage?"Manage accounts":"Accounts";
+  for(const p of device.accounts){
+    const selected=p.id===device.active;
+    const b=button("",()=>selected?$("accounts").close():change("switch",p.id));
+    const label=node("span",p.username,"profile-name");
+    label.append(node("span",selected?"✓ Active account":"Switch account","muted"));
+    b.append(initial(p.username),label);
     b.setAttribute("aria-current",String(selected));box.append(b);
-    if(manage)box.append(button("Remove "+p.username+" from this device",()=>change("remove",p.uid)));
+    if(manage)box.append(button("Remove "+p.username,()=>change("remove",p.id),"remove"));
   }
-  box.append(button(device?"Add account":"Continue with AniList",login,"primary"),
-    node("span","For another account, switch users on anilist.co first. Authorizing the same account renews its session.","muted"));
-  if(device){
-    if(!manage)box.append(button("Manage accounts",()=>accounts(true)));
-    box.append(button("Sign out of this account",()=>change("remove",device.active)),
-      button("Sign out of all accounts",()=>change("logout-all")));
-  }else box.append(button("Sign out of paired device",async()=>{await api("logout",{});showPairing();}));
+  box.append(button("Pair another account",()=>{
+    $("accounts").querySelector("h2").textContent="Pair another account";
+    box.replaceChildren(pairForm(),node("span","Your other accounts stay paired. Pairing the same account renews it.","muted"),
+      button("Back to accounts",()=>accounts()));
+    box.querySelector("input").focus();
+  },"primary"));
+  box.append(button(manage?"Done":"Manage accounts",()=>accounts(!manage)));
+  if(manage)box.append(node("span","Removing an account only signs it out of this browser.","muted"),
+    button("Sign out of all accounts",()=>{if(confirm("Sign out of all paired accounts in this browser?"))return change("logout-all");},"remove"));
   if(!$("accounts").open)$("accounts").showModal();
 }
 $("account").onclick=()=>accounts();
@@ -135,8 +162,9 @@ function renderDiscovery(){renderGrid(discovery);if(hasNext)$("content").append(
   if(token!==generation)return;discoverPage++;discovery.push(...result.entries);hasNext=result.hasNextPage;renderDiscovery();
 },"more"));}
 async function savePreferences(prefs){
+  const run=scope;
   try{const result=await api("preferences",{preferences:prefs,version:state.version});Object.assign(state,result);applyTheme();}
-  catch(error){if(error.status===409)await loadState();throw error;}
+  catch(error){if(error.status===409 && run===scope)await loadState();throw error;}
 }
 function openDetails(entry){
   const saved=state.library.find(e=>e.anilist_id===entry.anilist_id);entry={...entry,...saved};
@@ -153,7 +181,7 @@ function openDetails(entry){
   const provider=state.preferences.streaming_site||"Crunchyroll",watch=node("a",`Find on ${provider}`);
   watch.href=(providers[provider]||providers.Crunchyroll)+encodeURIComponent(entry.title);
   watch.target="_blank";watch.rel="noopener noreferrer";actions.prepend(watch);
-  if(device){
+  {
     const editor=node("div",undefined,"editor");
     const status=select([["CURRENT","Watching"],["PLANNING","Plan to watch"],["COMPLETED","Completed"],
       ["PAUSED","Paused"],["DROPPED","Dropped"],["REPEATING","Rewatching"]],saved?.status||"PLANNING",()=>{},"List status");
@@ -163,18 +191,12 @@ function openDetails(entry){
       const wrap=node("label",label);wrap.append(control);editor.append(wrap);
     }
     editor.append(button(saved?"Save to AniList":"Add to AniList",async()=>{
-      const result=await api("entry",{id:entry.anilist_id,progress:progress.valueAsNumber,status:status.value,
-        score:rating.valueAsNumber,expected:saved?.updated??null,was:saved&&{progress:saved.progress,status:saved.status,score:saved.score}});
+      const {result,warning}=await anilist.entry({id:entry.anilist_id,progress:progress.valueAsNumber,status:status.value,
+        score:rating.valueAsNumber,was:saved});
       if(saved)Object.assign(saved,result);else state.library.push({...entry,...result});
-      $("details").close();await render();notice("Saved to AniList.");
+      $("details").close();await render();notice(warning||"Saved to AniList.");
     },"primary"));host.append(editor);
-  }else if(saved){host.append(node("p","Episode progress","eyebrow"));const editor=node("div",undefined,"progress-editor"),input=node("input");
-    input.type="number";input.min="0";input.max=String(entry.episodes||10000);input.value=entry.progress;input.setAttribute("aria-label","Episodes watched");
-    editor.append(input,button("Save to AniList",async()=>{
-      const result=await anilist.progress({id:entry.anilist_id,progress:Number(input.value),expected:entry.progress});
-      Object.assign(saved,{progress:result.progress,status:result.status});$("details").close();render();notice(result.warning||"Progress saved to AniList.");
-    },"primary"));host.append(editor,node("p","AniList tracks a running total of watched episodes.","muted"));
-  }else host.append(node("p","Add this title through AniList or your desktop to track it here.","muted"));
+  }
   const feedback=node("div",undefined,"actions");
   for(const [label,vote]of [["More like this","like"],["Not interested","hide"]])feedback.append(button(label,async()=>{
     const prefs=structuredClone(state.preferences);prefs.feedback={...(prefs.feedback||{}),[entry.anilist_id]:{vote,genres:entry.genres}};
@@ -192,20 +214,28 @@ function renderSettings(){
   panel.append(node("label","Theme"),select([["system","System"],["dark","Dark"],["light","Light"],["oled","OLED"]],prefs.theme||"system",v=>prefs.theme=v,"Theme"));
   panel.append(node("label","Preferred streaming service"),select(["ani.pm","Crunchyroll","Netflix","HIDIVE"].map(s=>[s,s]),
     prefs.streaming_site||"Crunchyroll",v=>prefs.streaming_site=v,"Preferred streaming service"));
-  panel.append(button("Save preferences",async()=>{await savePreferences(prefs);notice(device?"Preferences saved for this account on this device.":"Preferences synced across paired devices.");},"primary"));
+  panel.append(button("Save preferences",async()=>{await savePreferences(prefs);notice("Preferences synced across paired devices.");},"primary"));
   panel.append(button("Reset feedback",async()=>{prefs.feedback={};await savePreferences(prefs);notice("Recommendation feedback reset.");}));
   const notifications=node("div",undefined,"panel");notifications.append(node("h2","Airing reminders"),node("p","Get reminders while this companion is open. Your browser must support notifications; background push is not enabled.","muted"));
   notifications.append(button("Enable reminders",async()=>{
     if(!("Notification"in window))throw new Error("Notifications are not supported in this browser.");
+    const run=scope;
     if(await Notification.requestPermission()!=="granted")throw new Error("Notification permission was not granted.");
+    run.signal.throwIfAborted();
     prefs.notifications=true;await savePreferences(prefs);notice("Reminders enabled while the companion is open.");
   }));
   notifications.append(button("Disable reminders",async()=>{prefs.notifications=false;await savePreferences(prefs);notice("Reminders disabled.");}));
   const devices=node("div",undefined,"panel");devices.append(node("h2","Your connection"),node("p",`Paired with ${state.account}. Credentials are encrypted on Cloudflare; this paired browser contacts AniList directly. Signing out removes this device's session.`,"muted"));
-  devices.append(button("Sign out",async()=>{await api("logout",{});showPairing();}));
+  const stats=node("p","","muted");
+  devices.append(stats,button("Manage accounts",()=>accounts(true)),button("Sign out of this account",()=>change("remove",device.active)));
+  anilist.viewer().then(viewer=>{
+    if(!stats.isConnected || viewer.id!==state?.user_id)return;
+    const data=viewer.statistics?.anime;
+    if(data)stats.textContent=`${data.count} anime · ${data.episodesWatched} episodes · ${data.minutesWatched} minutes on AniList · Mean score ${data.meanScore}`;
+  }).catch(error=>{if(stats.isConnected)stats.textContent=error.message;});
   devices.append(button("Disconnect all devices & delete cloud data",async()=>{
-    if(!confirm("Remove all paired sessions and cloud data? Your AniList library is kept."))return;
-    await api("revoke",{});showPairing();
+    if(!confirm(`Remove all paired sessions and cloud data for ${state.account}? Your AniList library is kept.`))return;
+    await change("revoke");
   }));
   const continuity=node("div",undefined,"panel"),summary=node("p","Load a timestamp shared by a paired desktop. Handoffs expire after seven days.","muted");
   let handoff=null;
@@ -225,65 +255,44 @@ function renderSettings(){
     summary.textContent=`${entry?.title||"AniList #"+id} · Episode ${unit} · ${Math.floor(timestamp/60)}:${String(Math.floor(timestamp%60)).padStart(2,"0")} `;
     if(entry)summary.append(button("Find episode",()=>openDetails(entry)));
   }),clear);
-  if(device){
-    const stats=state.stats||{};
-    devices.replaceChildren(node("h2",state.account),node("p",
-      `${stats.count??"—"} anime · ${stats.episodesWatched??"—"} episodes · ${stats.minutesWatched??"—"} minutes on AniList · Mean score ${stats.meanScore??"—"}`,"muted"),
-      button("Manage accounts",()=>accounts(true)),node("h3","Desktop connection"),
-      node("p",state.linked?"Linked · Only explicitly shared positions are available.":"Optional · Link for shared playback positions and import supported preferences if this profile is new. Journals and bookmarks remain local.","muted"));
-    devices.append(button(state.linked?"Unlink desktop":"Link existing paired browser",async()=>{
-      if(!state.linked&&!confirm("Link the same AniList account for shared positions and import preferences if you haven’t saved any here?"))return;
-      await api(state.linked?"unlink":"link",{confirm:true});await loadState();await render();
-    }));
-    $("content").append(devices,panel,notifications);
-    if(state.linked)$("content").append(continuity);
-  }else $("content").append(panel,notifications,continuity,devices);
+  $("content").append(devices,panel,notifications,continuity);
 }
 $("close-details").onclick=()=>$("details").close();
-$("refresh").onclick=async()=>{$("refresh").disabled=true;const run=scope;try{if(!device)await anilist.refresh();await loadState();await render();notice("AniList is up to date.");}catch(error){if(run===scope||error.status===401)notice(error.message);}finally{$("refresh").disabled=false;}};
+$("refresh").onclick=async()=>{$("refresh").disabled=true;const run=scope;try{await anilist.refresh();run.signal.throwIfAborted();await loadState();await render();notice("AniList is up to date.");}catch(error){if(run===scope)notice(error.message);}finally{$("refresh").disabled=false;}};
 for(const b of document.querySelectorAll("nav button"))b.onclick=()=>{page=b.dataset.page;render();};
 const notified=new Set();
 setInterval(()=>{if(!state?.preferences.notifications||!("Notification"in window)||Notification.permission!=="granted")return;
   for(const e of state.library){const id=`${e.anilist_id}:${e.next_episode}`;if(e.airing_at*1000<=Date.now()&&e.airing_at*1000>Date.now()-300000&&!notified.has(id)){
     notified.add(id);new Notification(e.title,{body:`Episode ${e.next_episode} is scheduled to air now.`,icon:"/icon.png"});}}},60000);
-async function start(){
+async function start(message=""){
+  reset();device=null;
   const run=scope;
-  const code=new URLSearchParams(location.hash.slice(1)).get("pair"),auth=new URLSearchParams(location.search).get("auth");
-  history.replaceState(null,"",location.pathname);
-  const message={
-    denied:"Authorization declined.",invalid:"Invalid or expired login. Try again.",
-    exchange:"AniList rejected the sign-in code. Start a new sign-in. If this repeats, ask the host to check the OAuth client and callback.",
-    token:"The Companion could not complete the code exchange with AniList. Please try again later.",
-    viewer:"The Companion could not reach or verify your AniList profile. No new session was saved.",
-    session:"The Companion could not save your session. Please start a new sign-in.",
-    limited:"AniList's request limit was reached. Wait a minute before signing in again.",
-    unavailable:"Could not verify your AniList profile. Please retry."
-  }[auth];
   try{
     notice("AniPresence · Loading your collection…");
-    try{device=await api("cloud/accounts");}catch(error){if(error.status!==401)throw error;device=null;}
-    if(device){
-      const p=device.accounts.find(p=>p.uid===device.active);
-      if(!p?.connected){showPairing();notice("Reconnect this AniList account or switch profiles.");return;}
-      if(code&&confirm(`Link the paired desktop to ${p.username} for shared positions and import preferences if this profile is new? Both AniList identities must match.`))
-        await api("link",{code,confirm:true});
-      if(cache.has(device.active)){display(cache.get(device.active));await render();notice("Refreshing AniList…");}
-    }else if(code)await api("pair",{code});
+    device=await api("paired/accounts");
+    if(!device.active){showPairing();notice(message);return;}
     await loadState();await render();
-    if(!state.synced_at){try{await anilist.refresh();await loadState();await render();}catch(error){notice(error.message);}}
+    if(!state.synced_at){await anilist.refresh();run.signal.throwIfAborted();await loadState();await render();}
     if(message)notice(message);
   }catch(error){
-    if(run.signal.aborted&&error.status!==401)return;
+    if(run.signal.aborted)return;
     if(!state)showPairing();
-    notice(message||(!device&&error.status===401&&!code?"":error.message));
+    notice(error.message);
   }
-  if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
 }
+function openLink(){
+  const code=new URLSearchParams(location.hash.slice(1)).get("pair");
+  history.replaceState(null,"",location.pathname);
+  if(code!==null)return change("add",code);
+  return start();
+}
+window.addEventListener("hashchange",openLink);
 window.addEventListener("offline",()=>notice("Offline · reconnect to sync changes."));
 window.addEventListener("online",()=>notice("Online · sync AniList to refresh."));
-window.addEventListener("pageshow",event=>{if(event.persisted){reset();device=null;$("login").disabled=false;start();}});
-if(sessionStorage.getItem("ap-login")){
-  sessionStorage.removeItem("ap-login");
-  channel?.postMessage("changed");
-}
-start();
+window.addEventListener("pageshow",event=>{if(event.persisted)start();});
+document.addEventListener("visibilitychange",async()=>{
+  if(document.hidden||switching||!device)return;
+  try{if((await api("paired/accounts")).revision!==device.revision)start();}catch{}
+});
+if("serviceWorker"in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
+openLink();

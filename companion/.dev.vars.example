@@ -1,9 +1,11 @@
 # Local/staging only. Copy to .dev.vars; do not commit credentials.
-# Production: set COMPANION_ORIGIN in wrangler.jsonc and the rest via secret put.
+# Production pairing: set COMPANION_ORIGIN in wrangler.jsonc and TOKEN_KEY via secret put.
 COMPANION_ORIGIN="https://companion.example.org"
+TOKEN_KEY=""
+# Only for testing legacy OAuth clients. Leave disabled for the paired site.
+ENABLE_WEB_OAUTH="false"
 ANILIST_CLIENT_ID=""
 ANILIST_CLIENT_SECRET=""
-TOKEN_KEY=""
 # Optional trusted Node backend. Configure both together or omit both.
 ANILIST_BACKEND_ORIGIN=""
 ANILIST_BACKEND_KEY=""

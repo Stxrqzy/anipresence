@@ -1,4 +1,5 @@
 import { cloud, configured } from "./oauth.js";
+import { paired } from "./paired.js";
 import { fields as FIELDS, graphql } from "../backend/provider.mjs";
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -91,15 +92,17 @@ async function session(env, accountId) {
   await env.DB.prepare("INSERT INTO sessions(hash,account_id,expires) VALUES(?,?,?)").bind(await digest(value), accountId, now() + 30 * DAY).run();
   return value;
 }
+const pairTools = {digest,random,decrypt,json,body,HttpError,session};
 async function authenticate(request, env) {
   const bearer = request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
   const cookie = request.headers.get("Cookie")?.match(/(?:^|;\s*)ap_session=([a-f0-9]{64})(?:;|$)/)?.[1];
-  const value = bearer || cookie;
-  if (!value) throw new HttpError(401, "Pair this device from AniPresence desktop.");
+  const managed = request.headers.has("X-AP-Profile") || /(?:^|;\s*)__Host-ap_pairs=/.test(request.headers.get("Cookie") || "");
+  const hash = bearer ? await digest(bearer) : managed ? await paired(request,env,pairTools) : cookie && await digest(cookie);
+  if (!hash) throw new HttpError(401, "Pair this device from AniPresence desktop.");
   const account = await env.DB.prepare(`SELECT a.* FROM accounts a JOIN sessions s ON a.id=s.account_id
-    WHERE s.hash=? AND s.expires>?`).bind(await digest(value), now()).first();
+    WHERE s.hash=? AND s.expires>?`).bind(hash, now()).first();
   if (!account) throw new HttpError(401, "Your session expired. Pair this device again.");
-  return { ...account, sessionHash: await digest(value) };
+  return { ...account, sessionHash: hash };
 }
 async function body(request, limit = 65536) {
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) throw new HttpError(415, "Expected JSON.");
@@ -154,10 +157,13 @@ async function route(request, env) {
   if (request.method !== "GET" && request.method !== "POST") throw new HttpError(405, "Method not allowed.");
   const origin = request.headers.get("Origin");
   if (origin && origin !== url.origin) throw new HttpError(403, "Cross-origin requests are not accepted.");
+  if (path.startsWith("/api/paired/")) return paired(request,env,pairTools);
+  if (env.ENABLE_WEB_OAUTH!=="true" && ["/api/cloud/login","/api/cloud/callback"].includes(path))
+    throw new HttpError(410,"Use Pair device in AniPresence desktop to sign in.");
   if (path.startsWith("/api/cloud/")) return cloud(request,env,
     {digest,encrypt,decrypt,random,json,body,HttpError,preferences,mediaEntry});
-  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.1.1", companion:"2.0", transport: "client-direct",
-    oauth: !!(configured(env) &&
+  if (path === "/api/health" && request.method === "GET") return json({ service: "AniPresence", version: "4.1.2", companion:"2.0", transport: "client-direct",
+    multi_pairing:true,oauth: !!(env.ENABLE_WEB_OAUTH==="true" && configured(env) &&
       url.protocol==="https:" && env.COMPANION_ORIGIN===url.origin) });
   if (path === "/api/connect" && request.method === "POST") {
     const input = await body(request), token = input.token;
@@ -248,6 +254,12 @@ async function route(request, env) {
     await env.DB.prepare("UPDATE accounts SET sync_lease='',sync_until=0 WHERE id=? AND sync_lease=?").bind(account.id, input.lease).run();
     return json({ released: true });
   }
+  if (path === "/api/sync/check" && request.method === "POST") {
+    const input = await body(request,256);
+    if (!input?.lease || input.lease!==account.sync_lease || account.sync_until<=now())
+      throw new HttpError(409,"Sync expired. Refresh before saving.");
+    return json({ok:true});
+  }
   if (path === "/api/library" && request.method === "POST") {
     const input = await body(request, 8 * 1024 * 1024);
     if (typeof input.lease !== "string" || !Array.isArray(input.library) || input.library.length > 10000)
@@ -260,7 +272,7 @@ async function route(request, env) {
     return json({ synced_at: now() });
   }
   if (path === "/api/state" && request.method === "GET") {
-    return json({ account: account.username, library: JSON.parse(account.library), preferences: JSON.parse(account.preferences),
+    return json({ account: account.username, user_id:account.anilist_id || account.id, library: JSON.parse(account.library), preferences: JSON.parse(account.preferences),
       version: account.version, synced_at: account.synced_at, transport: "client-direct" });
   }
   if (path === "/api/pairing" && request.method === "POST") {
@@ -361,7 +373,7 @@ function cleanEntry(entry) {
     result[key] = typeof entry[key] === "string" ? entry[key].slice(0, 500) : "";
   for (const key of ["cover", "banner_url", "trailer_url"])
     result[key] = typeof entry[key] === "string" && /^https:\/\//.test(entry[key]) ? entry[key].slice(0, 2000) : "";
-  for (const key of ["episodes", "progress", "score", "mean_score", "season_year", "airing_at", "next_episode"])
+  for (const key of ["episodes", "progress", "score", "updated", "mean_score", "season_year", "airing_at", "next_episode"])
     result[key] = Number.isFinite(entry[key]) && entry[key] >= 0 ? entry[key] : null;
   for (const key of ["genres", "studios"])
     result[key] = (Array.isArray(entry[key]) ? entry[key] : []).filter(v => typeof v === "string").slice(0, 30).map(v => v.slice(0, 100));

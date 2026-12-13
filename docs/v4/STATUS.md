@@ -1,5 +1,20 @@
 # 4.x implementation and verification ledger
 
+## 4.1.2 · Multi-account pairing
+
+- The hosted client uses desktop links and a menu of independent paired
+  sessions. No new schema, web OAuth client or separate Node host is required.
+- 24 Companion tests passed, covering legacy pairing, replacement credentials,
+  single-use claims, expiry, stale requests, device isolation and switching
+  between a remote read and a write. Chrome with local HTTPS Wrangler, D1 and
+  simulated AniList passed pairing via paste and link, two-tab switching,
+  reload, an edit, mismatched owner, duplicate, removal and sign-out at
+  320, 390 and 1440 px. A real user's account still requires live acceptance.
+- 59 focused Python tests and the isolated Qt companion account-change test
+  passed. Inno integrity and extraction, 314 files, 100 frozen modules,
+  17 icons, six launches and migration from 4.0.2 passed. Installer SHA-256:
+  `cfb36f4092a3e3e1abc5ce444b5275ee4df9a3599b539396d344aebb1cea955c`.
+
 ## 4.1.1 · Companion sign-in
 
 - Production D1 was backed up and the export restored in memory before

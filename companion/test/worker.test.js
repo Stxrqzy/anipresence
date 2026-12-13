@@ -31,7 +31,7 @@ function database() {
 
 function oauth(t) {
   const origin="https://companion.example";
-  const env={COMPANION_ORIGIN:origin,DB:database(),TOKEN_KEY:"local-unit-test-credential-only-32chars",
+  const env={COMPANION_ORIGIN:origin,ENABLE_WEB_OAUTH:"true",DB:database(),TOKEN_KEY:"local-unit-test-credential-only-32chars",
     ANILIST_CLIENT_ID:"123",ANILIST_CLIENT_SECRET:"only-for-unit-tests"};
   t.after(()=>env.DB.close());
   const cfg={cookies:{},profile:"",mutations:[],revoke:false,env};
@@ -269,6 +269,120 @@ test("pairing is one-time, expiring, cookie-only, and keeps account tokens encry
   assert.equal((await h.request("state", "f".repeat(64))).status, 401);
 });
 
+function pairedBrowser(h) {
+  const jar=new Map();
+  let guard;
+  async function request(path,data,headers={}) {
+    const res=await h.request(path,"",data,{Origin:"https://companion.example",
+      Cookie:[...jar].map(([k,v])=>k+"="+v).join("; "),...(guard?{"X-AP-Profile":guard}:{}),...headers});
+    for(const line of res.headers.getSetCookie()){
+      assert.match(line,/HttpOnly; Secure; SameSite=Strict; Path=\//);
+      const [key,value]=line.split(";")[0].split("=");
+      if(value)jar.set(key,value);else jar.delete(key);
+    }
+    assert.equal(res.headers.get("Cache-Control"),"no-store");
+    return res;
+  }
+  async function accounts(){
+    const result=await (await request("paired/accounts")).json();
+    guard=`${result.active||"none"}:${result.revision}`;
+    const text=JSON.stringify(result);
+    for(const value of jar.values())for(const secret of value.split("."))assert.ok(!text.includes(secret));
+    assert.doesNotMatch(text,/anilist-secret|credential_hash|sessionHash/);
+    return result;
+  }
+  async function link(token){
+    return new URL((await (await h.request("pairing",token,{})).json()).url).hash.slice(6);
+  }
+  async function pair(token){
+    await accounts();
+    const code=await link(token);
+    const claim=await request("paired/claim",{code});
+    assert.equal(claim.status,200);
+    const {ticket,user_id}=await claim.json();
+    assert.equal((await request("paired/add",{ticket,user_id})).status,200);
+    assert.equal(jar.has("__Host-ap_pending"),false);
+    return accounts();
+  }
+  return {jar,request,accounts,link,pair,guard:()=>guard};
+}
+
+test("paired browsers keep legacy accounts, isolate switches and reject stale tabs even after switching back",async t=>{
+  const h=harness(t),alpha=await h.connect(),beta=await h.connect("beta"),web=pairedBrowser(h);
+  const calls=h.calls.length;
+  assert.equal((await web.request("cloud/login",{})).status,410);
+  assert.equal((await web.request("pair",{code:await web.link(alpha)})).status,200);
+  const first=await web.accounts(),a=first.active;
+  assert.equal(first.accounts[0].username,"alpha");
+  assert.equal((await web.request("preferences",{preferences:{theme:"oled"},version:0})).status,200);
+  const both=await web.pair(beta),b=both.active;
+  assert.equal(web.jar.has("ap_session"),false);
+  assert.deepEqual(both.accounts.map(p=>p.username),["beta","alpha"]);
+  const stale={"X-AP-Profile":web.guard()};
+  assert.equal((await (await web.request("state")).json()).library[0].progress,1);
+  assert.equal((await web.request("paired/switch",{id:a})).status,200);
+  assert.equal((await web.request("credentials")).status,409);
+  assert.equal((await web.request("preferences",{preferences:{theme:"dark"},version:1})).status,409);
+  assert.equal((await web.accounts()).active,a);
+  const result=await (await web.request("state")).json();
+  assert.equal(result.preferences.theme,"oled");
+  assert.equal(result.library[0].progress,3);
+  assert.equal((await web.request("paired/switch",{id:b})).status,200);
+  await web.accounts();
+  assert.equal((await web.request("sync/begin",{},stale)).status,409);
+  assert.equal((await web.request("paired/remove",{id:a},stale)).status,409);
+  assert.equal((await web.pair(alpha)).accounts.length,2);
+  assert.equal((await web.request("paired/switch",{id:a})).status,404);
+  assert.equal((await web.request("paired/remove",{id:b})).status,200);
+  assert.equal((await web.accounts()).accounts.length,1);
+  assert.equal((await web.request("paired/logout-all",{})).status,200);
+  assert.equal(web.jar.size,0);
+  assert.equal((await web.accounts()).active,null);
+  assert.equal((await h.request("state",alpha)).status,200);
+  assert.equal((await h.request("state",beta)).status,200);
+  assert.equal(h.calls.length,calls);
+});
+
+test("pairing claims are one-use, browser bound, expiring and never select vaults by a supplied user ID",async t=>{
+  const h=harness(t),alpha=await h.connect(),beta=await h.connect("beta");
+  const web=pairedBrowser(h),other=pairedBrowser(h);
+  const original=await web.pair(alpha);
+  await other.accounts();
+  const code=await web.link(beta);
+  assert.equal((await web.request("paired/claim",{code},{Origin:"https://other.example"})).status,403);
+  const {ticket,user_id}=await (await web.request("paired/claim",{code})).json();
+  assert.equal((await other.request("paired/claim",{code})).status,401);
+  assert.equal((await other.request("paired/add",{ticket,user_id})).status,409);
+  assert.equal((await other.request("paired/switch",{id:original.active})).status,404);
+  assert.equal((await web.request("paired/add",{ticket,user_id:10})).status,403);
+  assert.equal((await web.accounts()).active,original.active);
+  const expired=await (await web.request("paired/claim",{code:await web.link(beta)})).json();
+  await h.env.DB.prepare("UPDATE pairings SET expires=0").run();
+  assert.equal((await web.request("paired/add",{ticket:expired.ticket,user_id})).status,401);
+  await web.pair(beta);
+  const oldCookie=web.jar.get("__Host-ap_pairs");
+  await h.env.DB.prepare("UPDATE sessions SET expires=0 WHERE account_id=20").run();
+  assert.equal((await web.request("state")).status,409);
+  assert.equal((await web.accounts()).active,original.active);
+  assert.equal((await web.request("paired/logout-all",{})).status,200);
+  web.jar.set("__Host-ap_pairs",oldCookie);
+  assert.equal((await web.accounts()).active,null);
+});
+
+test("pairing with a replacement desktop grant renews only this browser and keeps the new vault separate",async t=>{
+  const h=harness(t),web=pairedBrowser(h),second=pairedBrowser(h);
+  const connect=async token=>(await (await h.request("connect","",{transport:"client-direct",token,account:"alpha",user_id:10})).json()).token;
+  const old=await connect("alpha-credential-one"),fresh=await connect("alpha-credential-two");
+  await web.pair(old);await second.pair(old);
+  await web.request("preferences",{preferences:{theme:"light"},version:0});
+  assert.equal((await web.pair(fresh)).accounts.length,1);
+  assert.deepEqual((await (await web.request("state")).json()).preferences,{});
+  assert.equal((await (await second.request("state")).json()).preferences.theme,"light");
+  assert.equal((await web.request("revoke",{})).status,200);
+  assert.equal((await web.accounts()).active,null);
+  assert.equal((await second.request("credentials")).status,200);
+});
+
 test("handoff is encrypted, expiring, revisioned, account scoped and never changes AniList", async t => {
   const h = harness(t), alpha = await h.connect(), beta = await h.connect("beta");
   const calls = h.calls.length;
@@ -444,4 +558,31 @@ test("paired browser verifies Viewer, checks conflicts, and preserves confirmed 
   const mismatch = createAniList(async path => path === "credentials" ?
     { token: "beta-anilist-secret", user_id: 10, account: "alpha" } : api(path));
   await assert.rejects(mismatch.refresh(), /account mismatch/);
+});
+
+test("a paired list edit rechecks the active session after AniList reads and before sending a mutation",async t=>{
+  const h=harness(t),web=pairedBrowser(h);
+  const alice=await h.connect(),bob=await h.connect("beta");
+  const first=await web.pair(alice);
+  await web.pair(bob);
+  const client=createAniList(async(path,data)=>{
+    const response=await web.request(path,data);
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error);
+    return result;
+  });
+  const fetchBefore=globalThis.fetch;
+  let mutations=0;
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    const {query}=JSON.parse(init.body);
+    if(query.includes("mutation"))mutations++;
+    if(query.includes("mediaListEntry")){
+      assert.equal((await web.request("paired/switch",{id:first.active})).status,200);
+      return Response.json({data:{Viewer:{id:20},Media:{episodes:12,mediaListEntry:null}}});
+    }
+    return fetchBefore(url,init);
+  });
+  await assert.rejects(client.entry({id:1,progress:1,status:"CURRENT",score:80}),/paired account changed/);
+  assert.equal(mutations,0);
+  assert.equal((await web.accounts()).active,first.active);
 });

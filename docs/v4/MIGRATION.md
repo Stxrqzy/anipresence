@@ -12,8 +12,10 @@ worker and reader versions are both 2.1.0.
 New Gemini credentials start empty and generation is opt-in. Re-enter keys
 after moving a portable backup to another machine. A full profile copy
 contains private data; use a separate pre-upgrade copy to roll back.
-Cloud hosts must follow the [D1 and OAuth steps](../../companion/README.md).
-Existing pairings are not automatically attached to a signed-in web user.
+For 4.1.2, deploy the [Companion Worker and website](../../companion/README.md)
+together. Existing 4.1.x hosts need no database migration. The browser recognizes
+a valid legacy pairing and retains it when adding another profile. Users who
+only signed in through web OAuth must pair their desktop accounts instead.
 
 ## Releases and community trust in 4.0.2
 

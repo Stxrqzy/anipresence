@@ -1,11 +1,23 @@
 @import url("/base.css");
 .welcome{margin:6vh auto;padding:36px;text-align:center;max-width:480px;background:var(--panel);border:1px solid var(--line);border-radius:22px}
 .welcome h1{font-size:34px}.welcome .eyebrow{margin-top:16px}.welcome .primary{width:100%}
-.welcome summary{cursor:pointer;color:var(--muted);padding:12px}
+.pair-form{display:grid;text-align:left;gap:10px;min-width:0}
+.pair-form ol{font-size:14px;line-height:1.55;padding:0;list-style:none;counter-reset:step;display:grid;gap:12px}
+.pair-form li{position:relative;padding-left:34px}
+.pair-form li:before{counter-increment:step;content:counter(step);position:absolute;left:0;text-align:center;width:24px;line-height:24px;background:var(--raised);color:var(--accent);border-radius:50%;font-weight:700}
+.pair-form label{display:grid;gap:8px;font-size:14px;font-weight:600;min-width:0}
+.pair-form input{min-width:0;width:100%;background:var(--bg)}
+.pair-form .primary,#profiles .primary{background:var(--accent);color:white;justify-content:center;margin-top:6px}
+.form-error{color:#ff858f;font-size:14px}.form-error:empty{display:none}
+.profile-name{display:grid;gap:3px;overflow-wrap:anywhere;min-width:0}
+.initial{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:white;flex:none;font-weight:700}
+#profiles .remove{color:#ff858f;justify-content:center}
+#profiles .muted{font-weight:400;line-height:1.45}
+#account span:last-child{overflow:hidden;text-overflow:ellipsis}
 #account,#profiles button{display:flex;align-items:center;gap:10px;text-align:left}
 #account{max-width:205px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #accounts{width:min(390px,96vw);margin:75px max(3vw,calc((100vw - 1320px)/2)) auto auto;padding:20px}
-#accounts h2{margin:5px auto 18px}#profiles{display:grid;clear:both;gap:10px}
+#accounts h2{margin:5px auto 18px}#profiles{display:grid;grid-template-columns:minmax(0,1fr);clear:both;gap:10px}
 #account img,#profiles img{width:30px;height:30px;border-radius:50%;object-fit:cover}
 #profiles button[aria-current=true]{border-color:var(--accent)}
 #profiles button{background:var(--raised);font-size:14px}
@@ -22,11 +34,14 @@ body.oled{--bg:#000;--panel:#0a0a0e}
   body.signed nav button{text-align:left}
   body.signed main{padding-left:242px}
   .account{flex-direction:column-reverse;align-items:stretch}
+  body.signed .brand img{width:100%}body.signed .brand span{display:none}
   #accounts{margin:auto auto 22px 218px}
 }
 @media(max-width:600px){
   #account{display:flex;max-width:135px}#account span{overflow:hidden;text-overflow:ellipsis}
   .brand{min-width:0;overflow:hidden}.brand img{flex-shrink:0}
+  body.signed .brand{display:none}body.signed .account{width:100%;max-width:none;justify-content:space-between}
+  body.signed #account{max-width:calc(100% - 108px)}
   #accounts{width:100%;max-width:100%;margin:auto 0 0;border-radius:22px 22px 0 0;padding-bottom:max(24px,env(safe-area-inset-bottom))}
   .welcome{padding:24px 18px;margin-top:2vh}.detail-hero h2{overflow-wrap:anywhere;font-size:19px}
   .editor{grid-template-columns:1fr}.account{max-width:80%}header{gap:8px}

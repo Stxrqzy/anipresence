@@ -1,5 +1,9 @@
 # AniPresence · AniList backend
 
+**Legacy OAuth deployments only.** The 4.1.2 website uses desktop pairing
+and needs no additional backend. These instructions are for older OAuth
+clients with the matching Worker API explicitly enabled (`ENABLE_WEB_OAUTH=true`).
+
 Use this optional service when the Companion Worker cannot reach AniList.
 Run it on an HTTPS host you control that is permitted to use AniList's API.
 The website, OAuth callback, browser sessions, encrypted profiles, desktop

@@ -23,10 +23,11 @@ window. Right-click opens the native menu.
   and troubleshooting](GEMINI.md). A Gemini key is optional.
 - Reload **Bridge 2.1.0** and refresh open tabs. If Netflix says “Video
   found · title not recognized”, see [Netflix detection](NETFLIX.md).
-- On a configured [Cloud Companion 2.0](../../companion/README.md), use
-  **Continue with AniList**. Choose a title to edit status, progress or score.
-  **Sync AniList** refreshes the library. Use the account button to add,
-  switch or remove accounts. Desktop pairing is optional for direct sign-in.
+- In **Settings → Cloud companion**, choose **Connect**, then **Pair device**.
+  Open the private link in your browser. Switch desktop profiles and repeat in
+  that browser for each account. In [Cloud Companion](../../companion/README.md)
+  select your name to switch, pair another account or manage sessions. Use
+  **Sync AniList** to refresh and select an anime to edit status, progress or score.
 - Review [what stays local and what is shared](PRIVACY.md).
 
 ## Upgrade from 3.x

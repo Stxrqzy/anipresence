@@ -35,45 +35,66 @@ export function rank(entries, library, prefs) {
 }
 
 export function createAniList(api) {
-  let credential = null;
+  let credential = null, scope = new AbortController();
   async function query(document, variables = {}, token = "") {
+    const run=scope;
     const response = await fetch("https://graphql.anilist.co", { method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ query: document, variables }), signal: AbortSignal.timeout(25000) });
+      body: JSON.stringify({ query: document, variables }), redirect:"error",credentials:"omit",
+      signal: AbortSignal.any([run.signal,AbortSignal.timeout(25000)]) });
+    run.signal.throwIfAborted();
     if (response.status === 429) throw new Error("AniList rate limit reached. Try again shortly.");
-    if ([401, 403].includes(response.status)) {
+    const body = await response.json().catch(()=>null);
+    run.signal.throwIfAborted();
+    if ([401, 403].includes(response.status) || body?.errors?.some(e=>/invalid token|unauthenticated/i.test(e.message))) {
       credential = null;
       throw new Error("AniList could not authorize this device. Reconnect AniList on desktop, then pair again.");
     }
     if (!response.ok) throw new Error("AniList is unavailable. Please retry shortly.");
-    const body = await response.json();
-    if (body.errors?.length || !body.data) throw new Error("AniList rejected the request. Reconnect your AniList account if it has expired.");
+    if (!body?.data || body.errors?.length) throw new Error("AniList rejected the request. Reconnect your AniList account if it has expired.");
     return body.data;
+  }
+  async function verify(candidate) {
+    const { Viewer } = await query(`query { Viewer { id name avatar { medium }
+      statistics { anime { count episodesWatched minutesWatched meanScore } } } }`, {}, candidate.token);
+    if (!Number.isSafeInteger(Viewer?.id) || Viewer.id !== candidate.user_id || Viewer.name.toLowerCase() !== candidate.account.toLowerCase())
+      throw new Error("Companion account mismatch. Reconnect and pair this device again.");
+    return Viewer;
   }
   async function authorize() {
     if (credential) return credential;
-    const candidate = await api("credentials");
-    const { Viewer } = await query("query { Viewer { id name } }", {}, candidate.token);
-    if (Viewer?.id !== candidate.user_id || Viewer.name.toLowerCase() !== candidate.account.toLowerCase())
-      throw new Error("Companion account mismatch. Reconnect and pair this device again.");
-    credential = candidate;
+    const run=scope,candidate=await api("credentials");
+    run.signal.throwIfAborted();
+    const viewer=await verify(candidate);
+    run.signal.throwIfAborted();
+    credential = {...candidate,viewer};
     return credential;
   }
   async function library(auth) {
     const data = await query(`query ($id:Int) { MediaListCollection(userId:$id,type:ANIME) {
-      lists { entries { status progress score(format:POINT_100) media { ${FIELDS} } } } } }`, { id: auth.user_id }, auth.token);
+      lists { entries { status progress score(format:POINT_100) updatedAt media { ${FIELDS} } } } } }`, { id: auth.user_id }, auth.token);
+    if (!data.MediaListCollection?.lists) throw new Error("AniList library unavailable.");
     const entries = new Map();
     for (const list of data.MediaListCollection?.lists || []) for (const entry of list.entries || [])
-      if (entry.media) entries.set(entry.media.id, { ...mediaEntry(entry.media), status: entry.status, progress: entry.progress, score: entry.score });
+      if (entry.media) entries.set(entry.media.id, { ...mediaEntry(entry.media), status: entry.status, progress: entry.progress, score: entry.score, updated:entry.updatedAt });
     return [...entries.values()];
   }
   async function locked(work) {
-    const auth = await authorize(), { lease } = await api("sync/begin", {});
-    try { return await work(auth, lease); }
-    finally { await api("sync/release", { lease }).catch(() => {}); }
+    const run=scope,auth = await authorize();
+    run.signal.throwIfAborted();
+    const { lease } = await api("sync/begin", {});
+    try {
+      run.signal.throwIfAborted();
+      return await work(auth, lease,run.signal);
+    } finally {
+      if (!run.signal.aborted) await api("sync/release", { lease }).catch(() => {});
+      run.signal.throwIfAborted();
+    }
   }
   return {
-    forget() { credential = null; },
+    forget() { scope.abort();scope=new AbortController();credential = null; },
+    verify,
+    async viewer() { return (await authorize()).viewer; },
     async search(search) {
       const data = await query(`query($search:String!) {
         Page(page:1,perPage:30) { media(type:ANIME,isAdult:false,search:$search,sort:SEARCH_MATCH) { ${FIELDS} } }
@@ -81,10 +102,44 @@ export function createAniList(api) {
       return (data.Page?.media || []).map(mediaEntry);
     },
     async refresh() {
-      return locked(async (auth, lease) => {
+      return locked(async (auth, lease, signal) => {
         const entries = await library(auth);
+        signal.throwIfAborted();
         await api("library", { lease, library: entries });
         return entries;
+      });
+    },
+    async entry(input) {
+      if (!Number.isSafeInteger(input.id) || input.id<=0 || !Number.isInteger(input.progress) || input.progress<0 ||
+          input.progress>10000 || !Number.isInteger(input.score) || input.score<0 || input.score>100)
+        throw new Error("Check the episode count and rating.");
+      return locked(async (auth,lease,signal)=>{
+        const remote=await query(`query($id:Int!){Viewer{id} Media(id:$id,type:ANIME){
+          episodes mediaListEntry { status progress score(format:POINT_100) updatedAt }}}`,{id:input.id},auth.token);
+        if (remote.Viewer?.id!==auth.user_id) throw new Error("Account changed. Pair this account again.");
+        if (!remote.Media || (remote.Media.episodes && input.progress>remote.Media.episodes))
+          throw new Error("Check the episode count.");
+        const old=remote.Media.mediaListEntry,was=input.was;
+        if (!!old!==!!was || (old && (old.progress!==was.progress || old.status!==was.status ||
+            old.score!==was.score || (was.updated!=null && old.updatedAt!==was.updated))))
+          throw new Error("This entry changed on AniList. Sync before editing.");
+        const vars={id:input.id,progress:input.progress,status:input.status};
+        if (old?.score!==input.score) vars.score=input.score;
+        signal.throwIfAborted();
+        await api("sync/check",{lease});
+        signal.throwIfAborted();
+        const {SaveMediaListEntry:saved}=await query(`mutation($id:Int!,$progress:Int!,$status:MediaListStatus!,$score:Int){
+          SaveMediaListEntry(mediaId:$id,progress:$progress,status:$status,scoreRaw:$score){
+            userId mediaId progress status score(format:POINT_100) updatedAt }}`,vars,auth.token);
+        if (saved?.userId!==auth.user_id || saved.mediaId!==input.id || saved.progress!==input.progress || saved.status!==input.status)
+          throw new Error("Update not confirmed. Sync before retrying.");
+        let warning="";
+        try {
+          const entries=await library(auth);
+          signal.throwIfAborted();
+          await api("library",{lease,library:entries});
+        } catch {warning="Saved to AniList. Sync again to refresh the paired library.";}
+        return {result:{status:saved.status,score:saved.score,progress:saved.progress,updated:saved.updatedAt},warning};
       });
     },
     async progress(input) {
