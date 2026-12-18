@@ -14,9 +14,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .community import resources
+from .community import LINKS, open_resource, resources
 from .extension_catalogue import LEGACY, domains, kind, status, summary
-from .marketplace import button, label, stamp
+from .extension_health import guidance, health_state, stamp, timeline
+from .marketplace import button, label
 
 
 class ExtensionDetails(QScrollArea):
@@ -44,11 +45,11 @@ class ExtensionDetails(QScrollArea):
         name.setWordWrap(True)
         title.addWidget(name, 1)
         self.layout_box.addLayout(title)
-        state = status(row)
-        self.notice = self.paragraph(row["health"] if row["health"].startswith(state) else state+"   ·   "+row["health"])
+        self.notice = self.paragraph("")
         if identity in LEGACY:
             self.paragraph(summary(row))
         self.paragraph(package["description"])
+        self.paragraph("Extension ID: "+identity)
         if row.get("publisher") and row["publisher"] != package["author"]:
             self.paragraph("Publisher: "+row["publisher"])
         self.versions = QComboBox()
@@ -63,12 +64,13 @@ class ExtensionDetails(QScrollArea):
         self.layout_box.addLayout(controls)
         actions = []
         if (not row.get("unavailable") and not row.get("development") and not installed.get("pending")
-                and (not installed or row["update_available"] or self.versions.count() > 1)):
-            actions.append(("Install" if not installed else "Update" if row["update_available"] else "Install version", "install"))
+                and package["version"] != row["installed_version"]):
+            actions.append(("Restore" if not installed else "Update" if row["update_available"] else "Install version", "install"))
         if installed:
             actions.extend([("Disable", "disable") if installed.get("enabled") else ("Enable", "enable"),
                             ("Uninstall", "uninstall")])
-            if not row.get("unavailable") and not row.get("development") and not row.get("source"):
+            if (not row.get("unavailable") and not row.get("development") and not installed.get("pending")
+                    and package["version"] == row["installed_version"]):
                 actions.append(("Reinstall", "reinstall"))
             if installed.get("previous") and not installed.get("pending"):
                 actions.append(("Rollback", "rollback"))
@@ -76,6 +78,8 @@ class ExtensionDetails(QScrollArea):
                 actions.append(("Cancel queued update", "cancel-update"))
         for i, (title_text, command) in enumerate(actions):
             controls.addWidget(button(title_text, lambda checked=False, c=command: self.perform(c), i == 0), i//2, i%2)
+        if row.get("update_target") and not installed.get("pending"):
+            self.layout_box.addWidget(button("Review update to "+row["update_target"], lambda: page.review_update(row)))
         if row.get("development"):
             self.layout_box.addWidget(button("Open Developer Studio", lambda: page.open_studio(row.get("folder"))))
             if row.get("folder"):
@@ -85,40 +89,58 @@ class ExtensionDetails(QScrollArea):
         elif row.get("source") or row.get("official"):
             controls.addWidget(button("Check for Updates", lambda: page.check_registries(row)), len(actions)//2, len(actions)%2)
         self.diagnostics = self.section("Diagnostics")
-        failure = row.get("last_error")
-        self.paragraph(f"Last attempt: {stamp(row.get('attempted'))}\nLast extraction: {stamp(row.get('matched'))}\n"
-                       + ("Last error: "+stamp(failure[0])+" · "+failure[1] if failure else "No recorded adapter errors.")
-                       + "\nSession only. A match does not verify playback or AniList synchronization.")
-        runtime = page.owner.controller.integrations
-        conflict = runtime.last_conflict if runtime.account == page.account and not page.owner.controller.privacy.active() else None
-        if conflict and identity in conflict["candidates"]:
-            self.paragraph("Latest overlap: "+", ".join(conflict["candidates"])+"\nSelected: "+conflict["winner"])
-        if installed.get("enabled"):
-            self.layout_box.addWidget(button("Test Detection", lambda: page.test_detection(row)), 0, Qt.AlignmentFlag.AlignLeft)
-        self.layout_box.addWidget(resources(self, "Report an issue or request support"), 0, Qt.AlignmentFlag.AlignLeft)
+        self.diagnostic_text = self.paragraph("")
+        self.test = button("Test Detection", lambda: page.test_detection(row))
+        self.test.setToolTip("Use open Bridge video reports. Does not change playback, tracking or presence.")
+        self.copy = button("Copy Diagnostics", lambda: page.copy_diagnostics(row))
+        self.copy.setEnabled(not page.private())
+        diagnostic_controls = QGridLayout()
+        diagnostic_controls.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        diagnostic_controls.addWidget(self.test, 0, 0)
+        diagnostic_controls.addWidget(self.copy, 0, 1)
+        report = "Report a broken community extension" if row.get("source") else "Report an app or bundled adapter issue"
+        diagnostic_controls.addWidget(button("Report Issue", lambda: open_resource(self, LINKS[report])), 1, 0)
+        diagnostic_controls.addWidget(resources(self, "Get Help"), 1, 1)
+        self.restart = button("Restart Extension", lambda: page.restart_extension(identity))
+        self.restart.setEnabled(bool(installed.get("enabled")) and not page.private())
+        self.export = button("Export Diagnostics…", lambda: page.export_diagnostics(row))
+        self.export.setEnabled(not page.private())
+        diagnostic_controls.addWidget(self.restart, 2, 0)
+        diagnostic_controls.addWidget(self.export, 2, 1)
+        self.layout_box.addLayout(diagnostic_controls)
+        self.refresh_diagnostics()
         self.section("Compatibility & permissions")
+        runtime = page.owner.controller.integrations
         self.paragraph(f"Domains / host families: {', '.join(domains(package))}\n"
                        f"AniPresence {package['min_app']} – {package['max_app']}  ·  Bridge ≥ {package['min_extension']}\n"
+                       f"Desktop: {runtime.app_version}  ·  Bundled Bridge: {runtime.extension_version}\n"
                        f"Installed: {row['installed_version']}  ·  {stamp(installed.get('installed_at'))}\n"
                        f"License: {package['license']}  ·  Evidence: {row['reviewed']}")
+        if row.get("source"):
+            self.paragraph("Registry: "+row["source"])
+        if installed.get("previous"):
+            self.paragraph("Rollback version: "+installed["previous"]["version"])
+        if installed.get("pending"):
+            self.paragraph("Queued version: "+installed["pending"]["package"]["version"])
         if row.get("development"):
             self.paragraph(row.get("validation", "Imported snapshot")+"  ·  Last import: "+stamp(row.get("validated_at")))
         if package["kind"] == "anime-sdk":
             permissions = package["rules"]["manifest"]["permissions"]
             self.paragraph("Declarative rules · "+", ".join(permissions["capabilities"])+
                            "\nEmbedded player domains: "+(", ".join(permissions.get("embedded_domains", [])) or "None"))
+        elif package["kind"] == "anime-title":
+            self.paragraph("Reads the page title and URL on the exact HTTPS hosts listed above.")
         else:
             self.paragraph("Reads matching tab URL, title and playback state. Site metadata where exposed. "
                            "No player control permission is granted by this adapter.")
-        self.paragraph("SHA-256: "+row.get("package_sha256", row["digest"]))
+        self.paragraph(("Package SHA-256: " if row.get("package_sha256") else "Descriptor SHA-256: ")
+                       +(row.get("package_sha256") or row["digest"]))
         if row.get("changelog"):
             self.section("Changelog")
             self.paragraph(row["changelog"])
         if installed:
             self.settings = self.section("Configuration")
             self.layout_box.addWidget(button("Reset settings and disable", lambda: self.perform("reset")))
-            if identity == "official-custom-sites":
-                self.layout_box.addWidget(button("Edit custom sites", self.edit_custom_sites))
             self.paragraph("Priority override · lower values run first")
             self.priority = QSpinBox()
             self.priority.setAccessibleName("Extension priority")
@@ -129,6 +151,8 @@ class ExtensionDetails(QScrollArea):
             priority.addWidget(button("Apply", lambda: self.configure("priority", self.priority.value())))
             priority.addWidget(button("Restore default", lambda: self.configure("priority", None)))
             self.layout_box.addLayout(priority)
+            if row.get("preferred"):
+                self.paragraph("Preferred for: "+", ".join(row["preferred"]))
             self.host = QLineEdit()
             self.host.setPlaceholderText("Exact host, e.g. www.example.com")
             self.host.setAccessibleName("Preferred extension host")
@@ -146,13 +170,25 @@ class ExtensionDetails(QScrollArea):
                                                  lambda: self.configure("settings", editor.toPlainText())))
         self.layout_box.addStretch()
 
-    def edit_custom_sites(self):
-        owner = self.page.owner
-        owner._navigate(owner._settings_tab_index)
-        owner.settings_search.clear()
-        owner._custom_sites_section.expand()
-        owner._settings_page.ensureWidgetVisible(owner.custom_host_edit)
-        owner.custom_host_edit.setFocus()
+    def refresh_diagnostics(self):
+        row = self.row
+        self.test.setEnabled(bool(self.page.can_test(row)))
+        state = status(row)
+        detail = health_state(row) if row["health"].startswith("Enabled") else row["health"]
+        self.notice.setText(detail if detail.startswith(state) else state+"   ·   "+detail)
+        if not row["is_installed"]:
+            text = "Restore this extension to start detection."
+        elif row.get("private"):
+            text = "Session diagnostics are hidden in private modes."
+        else:
+            from ..core.spoilers import level_for
+            text = f"{health_state(row)} · {guidance(row)}\n{timeline(row)}\nCurrent session only."
+            owner = self.page.owner
+            if level_for(owner.cfg.data, self.page.account) == "off":
+                sample = owner.controller.integrations.extracted(self.page.account, row["package"]["id"])
+                if sample:
+                    text += "\nLast extraction: " + sample
+        self.diagnostic_text.setText(text)
 
     def section(self, title):
         heading = label(title, "sectionName")

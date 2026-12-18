@@ -1,3 +1,4 @@
+import json
 from datetime import date, timedelta
 from src.ui.cinema_stats import period_data
 from src.config import ConfigManager
@@ -26,15 +27,17 @@ def test_v3_periods_use_dated_records_and_keep_zero_days():
 def test_layout_preferences_migrate_and_persist(tmp_path):
     path=tmp_path/"config.json"
     assert ConfigManager(path).data.ui_layout=="cinema"
-    path.write_text('{"ui_layout":"classic"}')
-    assert ConfigManager(path).data.ui_layout=="classic"
-    path.write_text('{"ui_layout":"modern"}')
-    cfg=ConfigManager(path)
-    assert cfg.data.ui_layout=="modern"
-    cfg.set(ui_layout="cinema")
-    assert ConfigManager(path).data.ui_layout=="cinema"
-    path.write_text('{}')
-    assert ConfigManager(path).data.ui_layout=="modern"
+    for legacy in ({}, {"ui_layout": "classic"}, {"ui_layout": "modern"},
+                   {"ui_layout": None}, {"ui_layout": "unknown"}):
+        raw = dict(legacy, compact=True, theme="light", future_key=17, navigation_version=3, current_tab=3)
+        path.write_text(json.dumps(raw))
+        cfg = ConfigManager(path)
+        assert cfg.data.ui_layout == "cinema"
+        assert json.loads(path.read_text()) == dict(raw, ui_layout="cinema")
+        cfg.set(ui_layout="classic", sidebar_hidden=True)
+        assert cfg.data.ui_layout == "cinema"
+        assert json.loads(path.read_text())["ui_layout"] == "cinema"
+        assert cfg.data.compact and cfg.data.current_tab == 3
 
 
 def test_all_time_retains_undated_progress_without_inventing_chart_dates():

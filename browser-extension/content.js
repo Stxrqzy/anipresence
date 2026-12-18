@@ -9,7 +9,7 @@
   const REPORT_INTERVAL = 3000;
   const MAX_URL = 2000;
   // Captured in this script, so old tabs are detectable after an extension update.
-  const READER_VERSION = "2.1.0";
+  const READER_VERSION = "2.2.0";
   let extensionPlans = [];
   let extensionPlansAt = 0;
 

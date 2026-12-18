@@ -158,7 +158,7 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             self.end_headers()
             return
         if path == "/ping":
-            self._authorize_and_reply(empty=True)
+            self._authorize_and_reply()
             return
         if path == "/now.json":
             self._serve_now_json()
@@ -200,28 +200,46 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
         self.end_headers()
         self.wfile.write(body)
 
+    def _discard_body(self, length):
+        # Windows can reset a connection closed with unread POST data, losing
+        # the response. Never parse rejected input or wait indefinitely for it.
+        deadline = time.monotonic() + 0.25
+        try:
+            while 0 < length <= 1_000_000:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(min(length, 65536))
+                if not chunk:
+                    break
+                length -= len(chunk)
+        except OSError:
+            pass  # The response has already been sent; the client may have left.
+
+    def _empty_response(self, status):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self._cors_headers()
+        self.end_headers()
+
     def do_POST(self):  # noqa: N802 (BaseHTTPRequestHandler naming)
-        if self.path.rstrip("/") == "/ping":
-            self._authorize_and_reply(empty=True)
-            return
-        route = self.path.rstrip("/")
-        if route not in ("/report", "/command", "/developer"):
-            self.send_response(404)
-            self.end_headers()
-            return
-
-        # optional CORS pre-flight is handled above; a plain POST with the
-        # content-type header is what the extension actually sends.
-        if not secrets.compare_digest(self.headers.get("X-AniPresence-Token", ""), self.bridge.token):
-            self.bridge.note_rejected(self.client_address[0])
-            self.send_response(403)
-            self.end_headers()
-            return
-
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
+        route = self.path.rstrip("/")
+        if route == "/ping":
+            self._authorize_and_reply()
+            self._discard_body(length)
+            return
+        if route not in ("/report", "/command", "/developer"):
+            self._empty_response(404)
+            self._discard_body(length)
+            return
+        if not self._authorized():
+            self._discard_body(length)
+            return
         if length <= 0 or length > 1_000_000:
             self.send_response(400)
             self.end_headers()
@@ -263,11 +281,16 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _authorize_and_reply(self, empty=True):
-        if not secrets.compare_digest(self.headers.get("X-AniPresence-Token", ""), self.bridge.token):
-            self.bridge.note_rejected(self.client_address[0])
-            self.send_response(403)
-            self.end_headers()
+    def _authorized(self):
+        token = self.headers.get("X-AniPresence-Token", "")
+        if token.isascii() and secrets.compare_digest(token, self.bridge.token):
+            return True
+        self.bridge.note_rejected(self.client_address[0])
+        self._empty_response(403)
+        return False
+
+    def _authorize_and_reply(self):
+        if not self._authorized():
             return
         self.bridge.note_activity()
         body = json.dumps({"ok": True}).encode("utf-8")

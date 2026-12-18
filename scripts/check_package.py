@@ -1,6 +1,6 @@
 """Check an extracted installer/bundle and launch it with disposable app data.
 
-Requires the existing PyInstaller build dependency. On Windows, verifies V1/V2/V3
+Requires the existing PyInstaller build dependency. On Windows, verifies migrated
 startup and orderly shutdown. Does not run the installer or alter installation
 registration. Pass an empty --output folder for the verification artifacts.
 """
@@ -66,13 +66,19 @@ def verify_files(folder):
         "anipresence_sdk.validation", "anipresence_sdk.testing", "anipresence_sdk.submission",
         "jsonschema", "jsonschema_specifications", "cryptography", "regex", "bs4",
     }
+    ecosystem = {"src.ui.assistant", "src.anime.assistant", "src.anime.assistant_history",
+                 "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
+                 "src.ui.creative", "src.core.creative", "src.ui.extension_health",
+                 "src.ui.extension_builder", "anipresence_sdk.builder", "src.core.migrations.custom_sites"}
+    expected.update(ecosystem)
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
     removed = {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence",
                "src.anime.reading", "src.browser.readers", "src.core.reading", "src.core.reading_session",
                "src.core.reading_tracker", "src.ui.reading"}
     assert not removed & set(archive.toc), "Removed feature in package"
+    assert not {"numpy", "h2"} & set(archive.toc), "Unused optional modules in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
-    for module in ("src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
+    for module in (*ecosystem, "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
                    "src.ui.ai_settings", "src.ui.tray_panel", "src.anime.recommendation_engine",
                    "src.ui.browse", "src.anime.taste", "src.anime.browse", "src.anime.anilist",
                    "src.anime.tmdb_arcs", "src.anime.tmdb", "src.anime.music", "src.anime.skip",
@@ -148,7 +154,7 @@ def launch(folder, output, layout, tab, *, upgrade=False):
     }), encoding="utf-8")
     startup = run_application(folder, profile, __version__)
     settings = json.loads(config.read_text(encoding="utf-8"))
-    assert settings["ui_layout"] == layout and "reading_measurement_enabled" not in settings
+    assert settings["ui_layout"] == "cinema" and "reading_measurement_enabled" not in settings
     assert settings["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     assert settings["navigation_version"] == 3 and settings["current_tab"] == (0 if upgrade and tab == 7 else tab)
     with closing(sqlite3.connect(data / "private.sqlite3")) as db:
@@ -295,13 +301,15 @@ def check_extensions_profile(previous, folder, output):
     upgrade = run_application(folder, profile, __version__)
     with closing(sqlite3.connect(database)) as db:
         after = inventory(db)
-        assert set(after) == set(packages()) | {"retrocrush-episodes"}
+        from src.core.migrations.custom_sites import site_package
+        assert set(after) == set(packages()) | {"retrocrush-episodes", site_package(custom[0])["id"]}
         for identity, package in packages().items():
             source = disabled if identity == "official-hulu" else before[identity][1]
             assert after[identity][1] == dict(source, package=package)
         assert after["retrocrush-episodes"] == before["retrocrush-episodes"]
     settings = json.loads(config.read_text(encoding="utf-8"))
-    assert settings["custom_sites"] == custom
+    assert not settings["custom_sites"]
+    assert json.loads((data/"legacy/custom-sites-v1.json").read_bytes()) == custom
     assert settings["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     assert settings["auto_check_updates"] is False
     config.write_text(json.dumps(dict(settings, current_tab=7)), encoding="utf-8")
@@ -313,16 +321,18 @@ def check_extensions_profile(previous, folder, output):
 
 
 def check_release_feed_profile(previous, folder, output, version="4.0.1"):
-    """Upgrade an otherwise unchanged profile; only the pinned Netflix package changes."""
+    """Compare account records across upgrade and a restart, including custom-site recovery."""
     profile = output / ("from-"+version)
     data = profile / "AniPresence"
     data.mkdir(parents=True)
     config = data / "config.json"
+    sites = [{"name": "My site", "host": "anime.example.org"}, {"name": "Invalid", "host": "not a host"}]
     config.write_text(json.dumps({
         "onboarding_complete": True, "start_windows": False, "chrome_auto_launch": False,
         "detection_enabled": False, "extension_enabled": False, "rpc_enabled": False,
         "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
-        "ui_layout": "cinema", "navigation_version": 3, "current_tab": 7,
+        "ui_layout": "modern" if version == "4.1.3" else "cinema", "navigation_version": 3, "current_tab": 7,
+        "custom_sites": sites if version == "4.1.3" else [],
     }), encoding="utf-8")
     old = run_application(previous, profile, version)
     before = json.loads(config.read_bytes())
@@ -331,7 +341,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
     from src.credentials import unseal, system_protector
     secrets = unseal(before["protected_credentials"], system_protector())
     assert secrets["extension_token"]
-    assert "gemini_keys" not in secrets
+    assert secrets.pop("gemini_keys", {}) == {}
 
     def inventory():
         with closing(sqlite3.connect(data / "private.sqlite3")) as db:
@@ -342,10 +352,10 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
     assert len(records) == 17
     from src.browser.official import packages
     def expected(identity, rev, raw):
-        if identity == "official-netflix":
+        if identity == "official-netflix" and version != "4.1.3":
             return identity, rev+1, dict(json.loads(raw), package=packages()[identity])
         return identity, rev, json.loads(raw)
-    target = [expected(*row) for row in records]
+    target = [expected(*row) for row in records if row[0] != "official-custom-sites"]
     times = [old]
     for _ in range(2):
         times.append(run_application(folder, profile, __version__))
@@ -357,8 +367,14 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         upgraded_secrets = unseal(after["protected_credentials"], system_protector())
         assert upgraded_secrets.pop("gemini_keys", {}) == {}
         assert upgraded_secrets == secrets
-        assert [(key, rev, json.loads(raw)) for key, rev, raw in inventory()] == target
-    return {"previous": version, "feed_migrated": version == "4.0.1", "extensions_preserved": len(records),
+        assert after["ui_layout"] == "cinema"
+        rows = inventory()
+        assert [(key, rev, json.loads(raw)) for key, rev, raw in rows if not key.startswith("local-site-")] == target
+        if version == "4.1.3":
+            assert not after["custom_sites"] and json.loads((data/"legacy/custom-sites-v1.json").read_bytes()) == sites
+            local = [json.loads(raw) for key, _, raw in rows if key.startswith("local-site-")]
+            assert len(local) == 1 and local[0]["enabled"] and local[0]["package"]["hosts"] == ["anime.example.org"]
+    return {"previous": version, "feed_migrated": version == "4.0.1", "extensions_preserved": len(target),
             "visible_startup_seconds": times}
 
 
@@ -370,6 +386,7 @@ def main():
     parser.add_argument("--v400-directory", type=Path, help="Extracted 4.0.0 application for native descriptor migration")
     parser.add_argument("--v401-directory", type=Path, help="Extracted 4.0.1 application for update feed migration")
     parser.add_argument("--v402-directory", type=Path, help="Extracted 4.0.2 application for Netflix migration")
+    parser.add_argument("--v413-directory", type=Path, help="Extracted 4.1.3 application for Ecosystem migration")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -380,7 +397,7 @@ def main():
         report["matched_files"] = compare_installer(folder, args.compare_bundle.resolve())
     if sys.platform == "win32":
         report["launches"] = [launch(folder, output, layout, tab, upgrade=upgrade) for upgrade in (False, True)
-                              for layout, tab in (("cinema", 7), ("modern", 3), ("classic", 7))]
+                              for layout, tab in (("cinema", 7), ("modern", 3), ("classic", 8))]
         if args.previous_directory:
             report["previous_profile"] = check_previous_profile(args.previous_directory.resolve(), folder, output)
         if args.v400_directory:
@@ -389,6 +406,8 @@ def main():
             report["feed_upgrade"] = check_release_feed_profile(args.v401_directory.resolve(), folder, output)
         if args.v402_directory:
             report["connected_upgrade"] = check_release_feed_profile(args.v402_directory.resolve(), folder, output, "4.0.2")
+        if args.v413_directory:
+            report["ecosystem_upgrade"] = check_release_feed_profile(args.v413_directory.resolve(), folder, output, "4.1.3")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

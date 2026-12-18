@@ -31,7 +31,7 @@ def make_window(tmp_path, monkeypatch):
 
     def create(**settings):
         cfg = ConfigManager(tmp_path / f"config-{len(windows)}.json")
-        cfg.set(auto_check_updates=False, chrome_auto_launch=False, onboarding_complete=True, ui_layout="modern")
+        cfg.set(auto_check_updates=False, chrome_auto_launch=False, onboarding_complete=True)
         cfg.set(**settings)
         bridge = UiBridge()
         window = MainWindow(cfg, bridge, Controller(cfg, bridge))
@@ -157,22 +157,22 @@ def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     window._open_extensions()
     market = window._extensions
     wait(market.task)
-    assert [market.tabs.tabText(i) for i in range(4)] == ["Discover", "Installed", "Updates", "Developer"]
-    assert market.list.model().rowCount() == 17
+    assert [market.tabs.tabText(i) for i in range(market.tabs.count())] == ["Installed", "Updates", "Health", "Developer"]
+    assert market.list.model().rowCount() == 16
     market.search.setText("Crunchyroll"); assert market.list.model().rowCount() == 1
-    market.run("install"); wait(market.task)
-    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 17
-    market.run("disable"); wait(market.task)
+    market.run("reinstall"); wait(market.task)
     assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 16
+    market.run("disable"); wait(market.task)
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Alice").active()) == 15
     window.controller.switch_anilist_account("Bob"); app.processEvents()
     assert not window.controller.privacy.active()
     assert market.closed and window._extensions.account == "Bob" and not window._extensions.search.text()
     wait(window._extensions.task)
-    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()) == 17
+    assert len(IntegrationManager(tmp_path / "private.sqlite3", "Bob").installed()) == 16
     privacy.deleteLater()
 
 
-def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path, monkeypatch):
+def test_arc_navigation_and_spoilers(make_window, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
     from test_arcs import fixture_data, client_for
     from src.anime.tmdb_arcs import TMDBArcProvider
@@ -191,30 +191,30 @@ def test_v36_arc_navigation_spoilers_and_layouts(make_window, tmp_path, monkeypa
             loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
             task.completed.disconnect(loop.quit)
         assert not task.running
-    for page in (window._details_v2, window._details_v3):
-        page.open(entry); wait(page.task)
-        nav = page.arc_navigator; nav.mode.setCurrentIndex(1)
-        root = nav.tree.topLevelItem(0); arc = root.child(0)
-        assert root.isExpanded() and arc.isExpanded()
-        assert arc.text(0) == "Arc 1" and root.child(1).text(0) == "Arc 2"
-        assert "Episode 1/1" not in arc.child(0).text(0)
-        assert nav.art.isHidden() and not nav.art.toolTip()
-        assert nav.description.isHidden()
-        assert [card[0] for card in page.cards] == [1, 3, 4]
-        assert len(page.cards) <= 12
-        nav.tree.setCurrentItem(root.child(1)); app.processEvents()
-        assert [card[0] for card in page.cards] == [2, 5, 6]
-        page.spoiler_reveal.setChecked(True)
-        assert nav.tree.topLevelItem(0).child(1).text(0) == "Second Arc"
-        assert not nav.art.isHidden() and "Episode still" in nav.art.toolTip()
-        assert not nav.description.isHidden()
-        nav.previous.click()
-        assert nav.selected_id == document["arcs"][0]["id"]
-        nav.mode.setCurrentIndex(0)
-        assert page._arc_numbers is None
-        page.open({"anilist_id": 999, "title": "No arc mapping", "episodes": 12}); wait(page.task)
-        assert nav.isHidden() and len(page.cards) == 12
-        assert not nav.document
+    page = window._details
+    page.open(entry); wait(page.task)
+    nav = page.arc_navigator; nav.mode.setCurrentIndex(1)
+    root = nav.tree.topLevelItem(0); arc = root.child(0)
+    assert root.isExpanded() and arc.isExpanded()
+    assert arc.text(0) == "Arc 1" and root.child(1).text(0) == "Arc 2"
+    assert "Episode 1/1" not in arc.child(0).text(0)
+    assert nav.art.isHidden() and not nav.art.toolTip()
+    assert nav.description.isHidden()
+    assert [card[0] for card in page.cards] == [1, 3, 4]
+    assert len(page.cards) <= 12
+    nav.tree.setCurrentItem(root.child(1)); app.processEvents()
+    assert [card[0] for card in page.cards] == [2, 5, 6]
+    page.spoiler_reveal.setChecked(True)
+    assert nav.tree.topLevelItem(0).child(1).text(0) == "Second Arc"
+    assert not nav.art.isHidden() and "Episode still" in nav.art.toolTip()
+    assert not nav.description.isHidden()
+    nav.previous.click()
+    assert nav.selected_id == document["arcs"][0]["id"]
+    nav.mode.setCurrentIndex(0)
+    assert page._arc_numbers is None
+    page.open({"anilist_id": 999, "title": "No arc mapping", "episodes": 12}); wait(page.task)
+    assert nav.isHidden() and len(page.cards) == 12
+    assert not nav.document
     assert not window.cfg.data.episode_views == {}
 
 
@@ -247,26 +247,26 @@ def test_details_cached_tag_objects_load_episodes_and_arcs(make_window, monkeypa
             QTimer.singleShot(4000, loop.quit); loop.exec()
             task.completed.disconnect(loop.quit)
         assert not task.running
-    for page in (window._details_v3, window._details_v2):
-        for entry in entries:
-            page.open(entry)
-            assert page.cards  # Cached rendering must not prevent either worker starting.
-            wait(page.task)
-            assert page.arc_navigator.document is None
-            assert 0 < len(page.cards) <= 12
-            assert page.arc_navigator.isHidden()
-            assert page.notice.text() != "Loading anime details…"
-            if entry["media_id"] == 21:
-                assert page.episode_count == 1180
-                assert 1163 in [card[0] for card in page.cards]
-                assert page._arc_numbers is None
-                assert page.notice.text() == "Offline test" and not page.retry.isHidden()
-            else:
-                assert page.synopsis.text() == "Loaded synopsis."
-        # Re-rendering must keep the selected ongoing episode without arc coverage.
-        page.render()
-        assert 1163 in [card[0] for card in page.cards]
-    assert requested == [11061, 21, 11061, 21]
+    page = window._details
+    for entry in entries:
+        page.open(entry)
+        assert page.cards  # Cached rendering must not prevent either worker starting.
+        wait(page.task)
+        assert page.arc_navigator.document is None
+        assert 0 < len(page.cards) <= 12
+        assert page.arc_navigator.isHidden()
+        assert page.notice.text() != "Loading anime details…"
+        if entry["media_id"] == 21:
+            assert page.episode_count == 1180
+            assert 1163 in [card[0] for card in page.cards]
+            assert page._arc_numbers is None
+            assert page.notice.text() == "Offline test" and not page.retry.isHidden()
+        else:
+            assert page.synopsis.text() == "Loaded synopsis."
+    # Re-rendering must keep the selected ongoing episode without arc coverage.
+    page.render()
+    assert 1163 in [card[0] for card in page.cards]
+    assert requested == [11061, 21]
 
 
 def test_cinema_episode_cards_stay_compact_with_loaded_metadata(make_window, monkeypatch, tmp_path):
@@ -279,7 +279,7 @@ def test_cinema_episode_cards_stay_compact_with_loaded_metadata(make_window, mon
                     episode_description="Episode description text " * 30)
     monkeypatch.setattr(window._artwork, "enrich", enrich)
     window._open_anime(entry)
-    page = window._details_v3
+    page = window._details
     if page.task.running:
         loop = QEventLoop(); page.task.completed.connect(loop.quit)
         QTimer.singleShot(4000, loop.quit); loop.exec()
@@ -497,8 +497,7 @@ def test_reference_popups_dashboard_controls_and_airing_cards(make_window, tmp_p
         panel.grab().save(str(tmp_path/f"airing-{theme}.png"))
         window._show_library_calendar(False);app.processEvents()
         assert not panel.clock.isActive()
-    for details in (window._details_v2,window._details_v3):
-        assert not any("evidence" in button.text().lower() for button in details.findChildren(QPushButton))
+    assert not any("evidence" in button.text().lower() for button in window._details.findChildren(QPushButton))
 
 
 def test_account_switch_animation_loading_and_reduced_motion(make_window, tmp_path):
@@ -697,12 +696,10 @@ def test_reading_navigation_and_controller_removed_preserving_legacy_records(mak
     assert not hasattr(window, "_reading")
     assert not hasattr(window.controller, "reading_tracker")
     assert not hasattr(window.controller, "reading_state")
-    for layout in ("classic", "modern", "cinema"):
-        window.cfg.set(ui_layout=layout); window._apply_stylesheet()
-        page = window.stack.currentWidget()
-        window._open_anime(entry)
-        assert window.stack.currentWidget() is page
-        assert window.tabbar.count() == 8
+    page = window.stack.currentWidget()
+    window._open_anime(entry)
+    assert window.stack.currentWidget() is page
+    assert window.tabbar.count() == len(window._page_names)
     window.controller.switch_anilist_account("Bob")
     window._populate_anilist_accounts()
     assert store.get("reading", "anilist:MANGA:12") == old
@@ -719,7 +716,7 @@ def test_removed_guides_migrate_dashboard_and_do_not_surface(make_window, tmp_pa
     app, window = make_window(ui_layout="cinema", current_tab=8, sidebar_order=[8,5,6,7,0],
                               dashboard_layouts={account_key(""): profile}, smooth_animations=False)
     window.show(); app.processEvents()
-    assert window.tabbar.count() == 8 and "Guides" not in window._page_names
+    assert window.tabbar.count() == len(window._page_names) and "Guides" not in window._page_names
     assert "guides" not in SECTIONS and "guides" not in SCOPES
     assert layout_for(window.cfg, "")["order"][0] == "hero"
     store = PrivateStore(tmp_path / "private.sqlite3", "")
@@ -784,8 +781,8 @@ def test_expansion_narrow_layouts_and_spoiler_boundaries(make_window, tmp_path, 
             QTimer.singleShot(3000, loop.quit); loop.exec(); task.completed.disconnect(loop.quit)
         assert not task.running
     window.resize(600, 900); window.show(); app.processEvents()
-    for mode in range(3):
-        window.layout_combo.setCurrentIndex(mode)
+    for width in (600, 780, 1200):
+        window.resize(width, 900)
         window._navigate(window._library_tab_index); app.processEvents()
         assert window.stack.currentWidget().width() <= window.stack.width()
         window._navigate(window._settings_tab_index); window.settings_search.setText("performance")
@@ -946,10 +943,9 @@ def test_airing_dashboard_switches_accounts_rejects_stale_fetch_and_survives_lay
                                "fetched_at": now, "generation": generation})
     assert panel.list.count() == 0
     window._on_library_loaded({"username": "Alice", "sections": {"Watching": [entry]}, "fetched_at": now})
-    for index in range(3):
-        window.layout_combo.setCurrentIndex(index)
+    for width in (600, 780, 1200):
         window.tabbar.setCurrentIndex(window._library_tab_index)
-        window._show_next_airing(); window.show(); window.resize(600, 850)
+        window._show_next_airing(); window.show(); window.resize(width, 850)
         for _ in range(3): app.processEvents()
         assert panel.isVisible()
         assert window._library_page.widget().width() <= window._library_page.viewport().width()
@@ -1168,13 +1164,18 @@ def test_detail_navigation_stale_results_pagination_and_watch(make_window, monke
     assert window.stack.currentWidget() is not page
 
 
-def test_v3_live_switching_keeps_details_playback_and_all_versions(make_window):
+def test_one_cinema_stack_keeps_details_and_playback(make_window):
     app,window=make_window(ui_layout="cinema",smooth_animations=False)
     window.show();app.processEvents()
-    assert window.layout_combo.count()==3
-    assert not hasattr(window,"modern_ui_check")
+    assert window.stack.count() == window.tabbar.count() + 1
+    assert window.stack.widget(window.tabbar.count()) is window._details
+    assert window._extensions_tab_index == 7 and window.stack.widget(7) is window._extensions_host
+    assert window._assistant_tab_index == 8 and window.stack.widget(8) is window._assistant_host
+    assert window._nav_buttons[8].isVisible() and window._nav_buttons[8].accessibleName() == "AI Assistant"
     assert window._sidebar.isVisible()
-    assert window._cinema_nav.isHidden()
+    for retired in ("layout_combo", "_details_v2", "_history_classic", "_history_modern", "_cinema_nav",
+                    "_library_tabs", "_stats_classic", "_custom_sites_section", "custom_sites_view"):
+        assert not hasattr(window, retired)
     assert window.stack.currentWidget() is window._cinema_overview
     window._on_detection({"title":"Playing","episode":7,"url":"https://ani.pm/test"})
     window._open_anime({"title":"Example","anilist_id":42,"episodes":25})
@@ -1183,9 +1184,9 @@ def test_v3_live_switching_keeps_details_playback_and_all_versions(make_window):
     assert page.cards[0][0]==25 and len(page.cards)==1
     page.search_episode.setText("999");page.jump_episode()
     assert len(page.cards)==1
-    for index,mode in ((0,"classic"),(1,"modern"),(2,"cinema")):
-        window.layout_combo.setCurrentIndex(index);app.processEvents()
-        assert window.cfg.data.ui_layout==mode
+    for mode in ("classic", "modern", "cinema"):
+        window.cfg.set(ui_layout=mode); window._apply_stylesheet(); app.processEvents()
+        assert window.cfg.data.ui_layout == "cinema"
         assert window.stack.currentWidget() is window._details
         assert window._details.entry["anilist_id"]==42
         assert window._current_payload["title"]=="Playing"
@@ -1201,6 +1202,21 @@ def test_v3_live_switching_keeps_details_playback_and_all_versions(make_window):
     assert window.stack.currentWidget() is window._cinema_history
     window.show_placeholder()
     assert not window._cinema_overview.payload
+
+
+@pytest.mark.parametrize("tab", [2, 4])
+def test_restored_cinema_page_loads_before_first_show(make_window, monkeypatch, tab):
+    from src.core.watchlog import WatchLog
+    rows = [{"title": "Restored show", "episode": 2, "last_watched": 1}]
+    monkeypatch.setattr(WatchLog, "history", lambda *args, **kwargs: rows)
+    app, window = make_window(current_tab=tab, smooth_animations=False)
+    window.show(); app.processEvents()
+    assert window.stack.currentIndex() == tab and window._nav_buttons[tab].isChecked()
+    if tab == 2:
+        assert [card.entry for card in window._cinema_history.cards] == rows
+    else:
+        assert len(window._cinema_stats.chart.series) == 30
+        assert not window._cinema_history.cards
 
 
 def test_v3_history_filters_groups_and_removal(make_window):
@@ -1240,7 +1256,7 @@ def test_v3_sidebar_all_time_and_responsive_episode_details(make_window,monkeypa
         window.resize(width,850)
         for _ in range(3):app.processEvents()
         assert page.widget().width()<=page.viewport().width()
-        assert window._sidebar.isVisible() and window._cinema_nav.isHidden()
+        assert window._sidebar.isVisible()
     window._navigate(window._stats_tab_index)
     window._cinema_stats.select(None)
     for _ in range(3):app.processEvents()
@@ -1278,13 +1294,12 @@ def test_v3_header_hidden_sidebar_search_and_watched_art(make_window):
     assert not window._details.cards[4][1].watched
 
 
-def test_v3_defers_hidden_legacy_lists_and_library_grid(make_window):
+def test_v3_defers_hidden_history_and_library_grid(make_window):
     app,window=make_window(ui_layout="cinema",smooth_animations=False)
     window.show();app.processEvents()
     rows=[{"title":f"Example {i}","anilist_id":i+1,"episodes":12,"progress":2,"status":"CURRENT"} for i in range(500)]
-    old=window.recent_list.count()
     window._on_recent([dict(e,episode=2) for e in rows])
-    assert window.recent_list.count()==old
+    assert not window._cinema_history.cards
     window._on_library_loaded({"username":"","sections":{"Watching":rows}})
     assert len(window._library_modern.entries)==500
     assert window._library_modern.grid.count()==0
@@ -1373,12 +1388,12 @@ def test_browse_scroll_pagination_keeps_retry_only(make_window,monkeypatch):
     assert submitted[-1][1]==2 and panel.retry.isHidden()
 
 
-def test_v2_v3_sidebar_geometry_and_margins_match(make_window):
-    app,window=make_window(ui_layout="modern",smooth_animations=False)
+def test_cinema_sidebar_geometry_and_margins_survive_navigation(make_window):
+    app,window=make_window(smooth_animations=False)
     window.resize(1200,900);window.show();app.processEvents()
     before=(window._sidebar.geometry(),window._brand.geometry(),
             window._body_layout.contentsMargins(),window._nav_buttons[0].geometry())
-    window.layout_combo.setCurrentIndex(2);app.processEvents()
+    window._navigate(window._settings_tab_index);app.processEvents()
     after=(window._sidebar.geometry(),window._brand.geometry(),
            window._body_layout.contentsMargins(),window._nav_buttons[0].geometry())
     assert before==after
@@ -1496,7 +1511,7 @@ def test_oled_custom_font_theme_art_and_settings_cleanup(make_window, monkeypatc
     assert window._updates_section.toggle.isChecked()
 
 
-def test_library_filters_sorting_account_reset_and_layout_switch(make_window):
+def test_library_filters_sorting_account_reset_and_calendar(make_window):
     from PySide6.QtCore import Qt
     app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice", smooth_animations=False)
     rows = [{"title": "Zeta", "anilist_id": 1, "episodes": 24, "mean_score": 90, "created_at": 10,
@@ -1504,6 +1519,7 @@ def test_library_filters_sorting_account_reset_and_layout_switch(make_window):
             {"title": "Romaji", "title_english": "Alpha", "aliases": ["Romaji"], "anilist_id": 2,
              "episodes": 12, "mean_score": 80, "created_at": 20, "genres": ["Drama"], "season_year": 2025}]
     window._on_library_loaded({"username": "Alice", "sections": {"Watching": rows, "Planning": [rows[0]]}})
+    window.show(); window._navigate(window._library_tab_index); app.processEvents()
     panel = window._library_modern
     assert len(panel.entries) == 2
     assert panel.buttons["All"].text() == "All  2"
@@ -1524,11 +1540,10 @@ def test_library_filters_sorting_account_reset_and_layout_switch(make_window):
     assert all(b.height() == 44 for b in panel.buttons.values())
     assert panel.grid.visualItemRect(panel.grid.item(1)).x() > 0
     assert panel.grid.visualItemRect(panel.grid.item(1)).right() < panel.grid.viewport().width()
-    window.layout_combo.setCurrentIndex(0)
-    assert panel.isHidden()
-    assert window._library_section_lists["Watching"].count() == 2
-    window.layout_combo.setCurrentIndex(1)
-    assert not panel.isHidden()
+    window._show_library_calendar(True)
+    assert panel.isHidden() and window._calendar_page.isVisible()
+    window._library_back.click()
+    assert panel.isVisible() and panel.grid.count() == 2
     window.anilist_combo.setCurrentIndex(window.anilist_combo.findData("Bob"))
     assert not panel.entries
     window._on_library_loaded({"username": "Alice", "sections": {"Watching": rows}})
@@ -1592,7 +1607,7 @@ def test_artwork_notifications_and_cached_navigation_do_not_rebuild_lists(make_w
     window._on_recent([{"title":"Example","episode":1}])
     window._on_library_loaded({"username":"","sections":{"Watching":[{"title":"Example","anilist_id":1}]}})
     window.show();app.processEvents()
-    monkeypatch.setattr(window._history_modern,"refresh",lambda:pytest.fail("history rebuilt"))
+    monkeypatch.setattr(window._cinema_history,"refresh",lambda:pytest.fail("history rebuilt"))
     monkeypatch.setattr(window,"_refresh_stats",lambda:pytest.fail("stats rebuilt for artwork"))
     monkeypatch.setattr(window,"_on_refresh_library",lambda:pytest.fail("cached library refetched"))
     window._refresh_artwork_views()
@@ -1601,66 +1616,25 @@ def test_artwork_notifications_and_cached_navigation_do_not_rebuild_lists(make_w
         app.processEvents()
 
 
-def test_history_loads_old_rows_in_batches_and_searches_all_entries(make_window):
-    app,window=make_window();panel=window._history_modern
-    panel.set_entries([{"title":"Example","episode":n,"last_watched":1000000} for n in range(1,1301)])
-    assert panel.count.text()=="1300 entries"
-    assert panel.list.count()<300
-    while panel._shown<len(panel.filtered):panel._append_history()
-    assert panel._shown==1300
-    panel.set_entries([{"title":f"Anime {n}","episode":1} for n in range(1300)])
-    panel.search.setText("Anime 1299")
-    assert panel.count.text()=="1 entries"
-
-
-def test_history_scroll_signals_cannot_insert_during_reset_or_insert(make_window):
-    app, window = make_window()
-    panel = window._history_modern
-    panel.set_entries([{"title": f"Anime {n}", "episode": 1} for n in range(800)])
-    model = panel.list.model()
-    nested = []
-    def during_model_change(*_):
-        shown = panel._shown
-        # Exercise our slot directly: emitting a forged, out-of-range scrollbar
-        # signal also calls Qt's private scrolling slots with inconsistent state.
-        panel._maybe_append(1000000)
-        nested.append(panel._shown != shown)
-    model.modelAboutToBeReset.connect(during_model_change)
-    model.rowsAboutToBeRemoved.connect(during_model_change)
-    model.rowsAboutToBeInserted.connect(during_model_change)
-    panel.search.setText("Anime")
-    assert panel._shown == 250
-    panel._append_history()
-    assert panel._shown == 500
-    model.modelAboutToBeReset.disconnect(during_model_change)
-    model.rowsAboutToBeRemoved.disconnect(during_model_change)
-    model.rowsAboutToBeInserted.disconnect(during_model_change)
-    assert nested and not any(nested)
-    assert not panel._refreshing and not panel._appending
-    assert panel.list.updatesEnabled()
-    assert not panel._append_timer.isActive()
-
-
-def test_history_scroll_pagination_waits_for_layout_and_cancels_when_hidden(make_window):
+def test_history_cards_page_explicitly_and_search_all_entries(make_window, monkeypatch):
     app, window = make_window(smooth_animations=False)
-    panel = window._history_modern
-    window._on_recent([{"title": f"Anime {n}", "episode": 1} for n in range(800)])
+    entries = [{"title": f"Anime {i}", "episode": i, "last_watched": i} for i in range(1, 1301)]
+    monkeypatch.setattr(window.controller.watchlog, "history", lambda *args, **kwargs: entries)
+    panel = window._cinema_history
     window.show(); window._navigate(window._history_tab_index); app.processEvents()
-    bar = panel.list.verticalScrollBar()
-    assert bar.maximum() > 0
-    shown = panel._shown
-    bar.setValue(bar.maximum())
-    assert panel._shown == shown
-    assert panel._append_timer.isActive()
-    app.processEvents()
-    assert panel._shown == shown + 250
-    bar.setValue(bar.maximum())
-    assert panel._append_timer.isActive()
+    assert len(panel.cards) == 48 and panel.more.isVisible()
+    assert panel.cards[0].entry["episode"] == 1300
+    panel.more.click()
+    assert len(panel.cards) == 96 and len({card.entry["episode"] for card in panel.cards}) == 96
+    panel.search.setText("Anime 357")
+    assert [c.entry["episode"] for c in panel.cards] == [357] and panel.more.isHidden()
+    panel.search.clear()
+    panel.order.setCurrentIndex(1)
+    assert len(panel.cards) == 48 and panel.cards[0].entry["episode"] == 1
     window._navigate(window._settings_tab_index)
-    assert not panel._append_timer.isActive()
-    shown = panel._shown
+    window._on_recent(entries)
     app.processEvents()
-    assert panel._shown == shown
+    assert len(panel.cards) == 48
 
 
 def test_image_cache_decodes_once_and_retains_high_resolution(make_window,tmp_path):
@@ -1708,30 +1682,27 @@ def test_startup_update_is_immediate_and_surfaces_available_release(make_window,
     assert not window._update_banner.isHidden()
 
 
-def test_feed_history_updates_both_layouts_and_preserves_episode_selection(make_window):
-    from PySide6.QtCore import Qt
+def test_feed_history_updates_cinema_and_preserves_episode_selection(make_window):
     from test_history import snapshot
     app, window = make_window(smooth_animations=False)
     ctrl = window.controller
     ctrl.switch_anilist_account("Alice")
     ctrl.watchlog.set_activity(snapshot())
     ctrl.recent.add({"title": "naruto", "episode": 2, "url": "https://watch/2"})
+    window.show(); window._navigate(window._history_tab_index); app.processEvents()
     window._on_activity_stats({"account": "Alice", "loading": False})
-    panel = window._history_modern
-    assert len(panel.entries) == 3
-    assert window.recent_list.count() == 3
-    assert {e["title"] for e in panel.entries} == {"NARUTO"}
-    for i in range(panel.list.count()):
-        entry = panel.list.item(i).data(Qt.UserRole + 1)
-        if entry and entry["episode"] == 3:
-            panel.list.setCurrentRow(i)
+    panel = window._cinema_history
+    assert len(panel.cards) == 3
+    assert {c.entry["title"] for c in panel.cards} == {"NARUTO"}
+    selected = next(c for c in panel.cards if c.entry["episode"] == 3)
+    selected.setFocus()
     window._on_activity_stats({"account": "Alice", "loading": False})
-    assert panel.list.currentItem().data(Qt.UserRole + 1)["episode"] == 3
+    assert selected in panel.cards and selected.hasFocus()
     ctrl.switch_anilist_account("Bob")
     window._populate_anilist_accounts()
-    assert len(panel.entries) == 0  # neither Alice's local playback nor her feed
+    assert not panel.cards
     window._on_activity_stats({"account": "Alice", "loading": False})
-    assert len(panel.entries) == 0
+    assert not panel.cards
 
 
 def test_sidebar_avatar_switch_rejects_stale_metadata_and_image(make_window, monkeypatch, tmp_path):
@@ -1780,8 +1751,9 @@ def test_continue_cards_use_local_progress_and_keep_activation_current(make_wind
     ctrl.watchlog.add("Example", 2, "Browser", "https://watch/2", "", 300, media_id=42)
     ctrl.recent.add({"title": "Example", "anilist_id": 42, "episode": 2,
                      "episode_title": "The beginning", "url": "https://watch/2", "current_time": 300, "duration": 1200})
+    window.show(); app.processEvents()
     window._refresh_continue()
-    panel = window._continue_frame
+    panel = window._cinema_overview
     assert len(panel.cards) == 1
     card = panel.cards[0]
     assert card.entry["current_time"] == 300
@@ -1798,29 +1770,27 @@ def test_continue_cards_use_local_progress_and_keep_activation_current(make_wind
     window._details.go_back()
     ctrl.recent.add({"title": "Example", "anilist_id": 42, "episode": 3, "url": "https://watch/3"})
     window._refresh_continue()
-    assert panel.cards[0] is card
+    card = panel.cards[0]
+    assert card.entry["episode"] == 3
     QTest.keyClick(card, Qt.Key_Space)
     window._details.watch.click()
     assert opened[-1] == "https://watch/3"
     # Progress from episode 2 must not carry over to episode 3.
     assert not card.entry.get("duration")
-    panel.view_all.emit()
+    window._navigate(window._history_tab_index)
     assert window.stack.currentIndex() == window._history_tab_index
 
 
-def test_history_renders_episode_names_and_numeric_runs(make_window):
-    from PySide6.QtCore import Qt
-    from src.ui.anime_list import DETAIL_ROLE
+def test_history_renders_episode_names_and_numeric_runs(make_window, monkeypatch):
     app, window = make_window()
-    window._on_recent([{"title": "Example", "episode": 10, "last_watched": 30, "episode_title": "Ten"},
-                       {"title": "Example", "episode": 2, "last_watched": 20, "episode_title": "Two"}])
-    panel = window._history_modern
-    entries = [panel.list.item(i) for i in range(panel.list.count()) if panel.list.item(i).data(Qt.UserRole+1)]
-    assert [e.data(Qt.UserRole+1)["episode"] for e in entries] == [10, 2]
-    assert "Ten" in entries[0].data(DETAIL_ROLE)
-    assert "Ten" in window.recent_list.item(0).data(DETAIL_ROLE)
+    rows = [{"title": "Example", "episode": 10, "last_watched": 30, "episode_title": "Ten"},
+            {"title": "Example", "episode": 2, "last_watched": 20, "episode_title": "Two"}]
+    monkeypatch.setattr(window.controller.watchlog, "history", lambda *args, **kwargs: rows)
+    panel = window._cinema_history
+    panel.refresh()
+    assert [c.entry["episode"] for c in panel.cards] == [10, 2]
     panel.search.setText("Two")
-    assert "1 entries" in panel.count.text()
+    assert [c.entry["episode"] for c in panel.cards] == [2]
 
 
 def test_automatic_updates_respect_opt_out_busy_and_downloaded_state(make_window, monkeypatch):
@@ -1853,7 +1823,8 @@ def test_transitions_cancel_cleanly_and_progress_finishes_on_disable(make_window
     window._tab_anim.setCurrentTime(window._tab_anim.duration())
     assert window._tab_overlay is None
     assert window.stack.currentWidget().graphicsEffect() is None
-    window.tabbar.setCurrentIndex(0)
+    section = next(s for s in window._settings_sections if s.isAncestorOf(window.progress))
+    section.expand()
     window._tab_anim_stop()
     app.processEvents()
     payload = {"title": "Example", "url": "https://example.com/episode-1", "duration": 1000, "current_time": 100}
@@ -1868,7 +1839,7 @@ def test_transitions_cancel_cleanly_and_progress_finishes_on_disable(make_window
     window.animations_check.setChecked(True)
     window.tabbar.setCurrentIndex(0)
     assert window._tab_overlay is not None
-    window.layout_combo.setCurrentIndex(0)
+    window._apply_stylesheet()
     assert window._tab_overlay is None
     window._on_detection(dict(payload, current_time=150))
     window.show_placeholder()
@@ -1876,7 +1847,7 @@ def test_transitions_cancel_cleanly_and_progress_finishes_on_disable(make_window
     assert window._progress_animation.state() == QAbstractAnimation.Stopped
 
 
-def test_glass_applies_on_first_open_and_persists_across_layouts(make_window):
+def test_glass_applies_on_first_open_and_persists_across_navigation(make_window):
     app, window = make_window()
     assert "QFrame#sidebar" in app.styleSheet()
     assert "border-top-color" in app.styleSheet()
@@ -1884,26 +1855,29 @@ def test_glass_applies_on_first_open_and_persists_across_layouts(make_window):
     window.glass_check.setChecked(False)
     assert not window.centralWidget().glass
     assert "border-top-color" not in app.styleSheet()
-    window.layout_combo.setCurrentIndex(0)
+    window._navigate(window._settings_tab_index)
     window.glass_check.setChecked(True)
     assert window.centralWidget().glass
     assert "border-top-color" in app.styleSheet()
     saved = ConfigManager(window.cfg.path).data
-    assert saved.glass_effects and saved.ui_layout == "classic"
+    assert saved.glass_effects and saved.ui_layout == "cinema"
 
 
 def test_anime_selection_has_no_focus_box_and_keeps_keyboard_activation(make_window, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
-    app, window = make_window(smooth_animations=False, streaming_site="Custom", streaming_search_url="https://example.com/search?q={query}")
-    window._on_recent([{"title": "First", "url": "https://example.com/1"},
-                       {"title": "Second", "url": "https://example.com/2"}])
+    window_args = dict(smooth_animations=False, streaming_site="Custom", streaming_search_url="https://example.com/search?q={query}")
+    app, window = make_window(**window_args)
     window.show()
-    window.tabbar.setCurrentIndex(window._history_tab_index)
+    window._navigate(window._library_tab_index)
+    window._show_library_calendar(True)
+    window._on_calendar_loaded({"username": "", "entries": [
+        {"title": "First", "url": "https://example.com/1"},
+        {"title": "Second", "url": "https://example.com/2"}]})
     app.processEvents()
-    view = window.recent_list
-    view.setCurrentRow(0)
+    view = window._calendar_list
+    view.setCurrentRow(1)  # row 0 is the non-interactive day heading
     view.setFocus()
     option = QStyleOptionViewItem()
     option.state |= QStyle.State_HasFocus | QStyle.State_Selected
@@ -1921,23 +1895,23 @@ def test_anime_selection_has_no_focus_box_and_keeps_keyboard_activation(make_win
     assert not view.grab().isNull()  # Exercise the custom delegate's paint path.
 
 
-def test_stats_search_covers_all_titles_and_refresh_keeps_selection(make_window, monkeypatch):
-    app, window = make_window()
-    entries = [{"title": f"Anime {i:02}", "seconds": (25-i) * 3600,
-                "url": f"https://example.com/{i}"} for i in range(25)]
-    log = window.controller.watchlog
-    log.import_titles(entries)
-    log.set_anilist_sections({"Completed": entries})
-    window._refresh_stats()
-    assert window._stats_list.count() == 25
-    window._stats_list.setCurrentRow(20)
-    window.stats_search.setText("anime 20")
-    assert sum(not window._stats_list.item(i).isHidden() for i in range(25)) == 1
-    assert sum(not window._section_lists["Completed"].item(i).isHidden() for i in range(25)) == 1
-    window._refresh_stats()
-    assert window._stats_list.currentRow() == 20
-    assert not window._stats_list.item(20).isHidden()
-    assert window._stats_list.item(0).isHidden()
+def test_stats_refresh_and_sync_are_bound_to_visible_account(make_window, monkeypatch):
+    app, window = make_window(anilist_username="Alice", smooth_animations=False)
+    calls = []
+    monkeypatch.setattr(window.controller, "sync_anilist", lambda: calls.append("sync"))
+    monkeypatch.setattr(window.controller, "refresh_activity_stats", lambda force=False: calls.append(force))
+    window.show(); window._navigate(window._stats_tab_index)
+    window._cinema_stats.sync.click()
+    assert calls == [False, "sync", True]
+    window._on_activity_stats({"account": "Alice", "loading": True})
+    assert not window._cinema_stats.sync.isEnabled() and not window._history_refresh.isEnabled()
+    window._on_activity_stats({"account": "Bob", "loading": False})
+    assert not window._cinema_stats.sync.isEnabled()
+    window._on_activity_stats({"account": "Alice", "loading": False})
+    assert window._cinema_stats.sync.isEnabled() and window._history_refresh.isEnabled()
+    window._navigate(window._settings_tab_index)
+    window._poll_activity()
+    assert calls == [False, "sync", True]
 
 
 def test_stats_responsive_margins_and_readable_chart(make_window):
@@ -1947,33 +1921,25 @@ def test_stats_responsive_margins_and_readable_chart(make_window):
     window.resize(600, 700)
     app.processEvents()
     assert window._sidebar.x() > 0
-    assert window._stats_grid_columns == 2
-    assert window._stats_summary_grid.getItemPosition(2)[:2] == (1, 0)
-    assert window._stats_page.widget().width() <= window._stats_page.viewport().width()
-    if window._chart_view is not None:
-        from PySide6.QtCore import Qt
-        window._update_stats_chart([("2026-11-09", 1800), ("2026-11-10", 0)])
-        assert window._chart_view.values == [("09", .5), ("10", 0)]
-        assert "2026-11-09: 0.50 hours" in window._chart_view.accessibleDescription()
-        assert "Nov 09" in window._chart_caption.text()
+    panel = window._cinema_stats
+    assert panel.metrics.getItemPosition(2)[:2] == (1, 0)
+    assert panel.widget().width() <= panel.viewport().width()
+    assert len(panel.chart.series) == 30
+    assert not panel.chart.grab().isNull()
 
 
-def test_v3_history_filters_and_completion_use_recorded_timing(make_window):
+def test_v3_completion_uses_only_recorded_timing(make_window, monkeypatch):
     import time
-    from PySide6.QtCore import Qt
-    _,window=make_window()
-    panel=window._history_modern
-    panel.set_entries([
-        {"title":"Finished", "episode":1, "duration":100, "current_time":95, "last_watched":time.time()},
-        {"title":"Legacy", "episode":2, "last_watched":time.time()},
-        {"title":"Old", "episode":3, "last_watched":time.time()-86400*100},
-    ])
-    panel.status.setCurrentText("Completed")
-    entries=[panel.list.item(i).data(Qt.UserRole+1) for i in range(panel.list.count())]
-    assert [e["title"] for e in entries if e]==["Finished"]
-    panel.status.setCurrentIndex(0); panel.period.setCurrentText("Last 7 days")
-    panel.search.setText("Legacy")
-    assert panel.count.text()=="1 entries"
+    _, window = make_window()
+    rows = [{"title": "Finished", "episode": 1, "duration": 100, "current_time": 95, "last_watched": time.time()},
+            {"title": "Legacy", "episode": 2, "last_watched": time.time()},
+            {"title": "Old", "episode": 3, "duration": 100, "current_time": 20, "last_watched": time.time()-86400*100}]
+    monkeypatch.setattr(window.controller.watchlog, "history", lambda *args, **kwargs: rows)
+    panel = window._cinema_stats
+    panel.select(30)
+    assert panel.values["finished"].text() == "1" and panel.values["completion"].text() == "95%"
+    panel.select(None)
+    assert panel.values["completion"].text() == "57%"
 
 
 def test_v3_activity_persists_filters_exports_and_clears(make_window,tmp_path):
@@ -2001,9 +1967,9 @@ def test_v3_analytics_range_does_not_distribute_imports_into_local_days(make_win
     log=window.controller.watchlog
     log.add("Example", 1, "site", "", "", 3600)
     log.import_titles([{"title":"Example", "seconds":360000}])
-    panel=window._analytics
-    panel.refresh()
-    assert panel.metrics["time"].text()=="100h"
-    panel.period.setCurrentText("Last 7 days")
-    assert panel.metrics["time"].text()=="1h"
-    assert sum(value for _,value in panel.line.values) == 1
+    panel = window._cinema_stats
+    panel.select(None)
+    assert panel.values["time"].text() == "100h"
+    panel.select(30)
+    assert panel.values["time"].text() == "1h"
+    assert sum(value for _, value, _ in panel.chart.series) == 1

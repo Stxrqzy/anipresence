@@ -1,0 +1,73 @@
+name: Marketplace
+on:
+  schedule:
+    - cron: '19 10 * * *'
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy this reviewed build even if the feed sequence is unchanged
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency: marketplace-production
+jobs:
+  catalogue:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: marketplace
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Stxrqzy/anipresence-extensions
+          ref: registry-published
+          fetch-depth: 0
+          path: registry
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python -m pip install -r requirements.txt
+      - run: npm ci
+        working-directory: marketplace
+      - name: Generate from pinned, signed sources
+        id: feeds
+        run: |
+          $extra = @()
+          if (Test-Path registry/site/creative-stable.json) { $extra += '--creative' }
+          python marketplace/catalogue.py --registry registry @extra
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $built = (Get-Content marketplace/public/catalogue.json -Raw | ConvertFrom-Json).registry
+          $live = (Invoke-RestMethod https://anipresence-marketplace.tnahexy.workers.dev/catalogue.json).registry
+          foreach ($file in @('stable','creative-stable')) {
+            $current = if ($file -eq 'stable') { $built } else { $built.creative }
+            $previous = if ($file -eq 'stable') { $live } else { $live.creative }
+            if (!$current -and !$previous) { continue }
+            $published = (Get-Content "registry/site/$file.json" -Raw | ConvertFrom-Json).payload
+            if (!$current -or $current.sequence -lt $previous.sequence -or $current.sequence -ne $published.sequence) {
+              throw "Refusing stale or unavailable $file feed"
+            }
+            if ($current.sequence -gt $previous.sequence) { 'changed=true' >> $env:GITHUB_OUTPUT }
+            "$file sequence $($current.sequence), expires $([DateTimeOffset]::FromUnixTimeSeconds($current.expires))" >> $env:GITHUB_STEP_SUMMARY
+          }
+      - run: npm test
+        working-directory: marketplace
+      - run: npm run build
+        working-directory: marketplace
+      - name: Publish and compare assets
+        if: inputs.deploy || (vars.MARKETPLACE_AUTODEPLOY == 'true' && steps.feeds.outputs.changed == 'true')
+        working-directory: marketplace
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          npm run deploy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python verify.py

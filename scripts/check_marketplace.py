@@ -30,7 +30,8 @@ def check(database):
     assert root["url"] == STABLE
     assert root["download_domains"] == ["stxrqzy.github.io"]
     bundled = {item["id"] for item in manager.active()}
-    assert len(bundled) == 17
+    from src.browser.official import packages
+    assert bundled == set(packages()) | {"retrocrush-episodes"}
     first = manager.refresh_registry(source)
     manager = IntegrationManager(database, "smoke")
     second = manager.refresh_registry(source)

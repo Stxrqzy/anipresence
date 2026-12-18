@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 280" fill="none">
+  <defs>
+    <radialGradient id="light">
+      <stop stop-color="#804cea" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#4e2c9b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="planet" cx=".68" cy=".8" r=".86">
+      <stop offset=".48" stop-color="#09090b"/>
+      <stop offset=".8" stop-color="#110e1c"/>
+      <stop offset=".92" stop-color="#28174b"/>
+      <stop offset=".976" stop-color="#6c3cc8"/>
+      <stop offset=".994" stop-color="#b78aff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <linearGradient id="ring" x2="1" y2="0">
+      <stop stop-color="#7240ea" stop-opacity="0"/>
+      <stop offset=".22" stop-color="#6841d5"/>
+      <stop offset=".53" stop-color="#f0e2ff"/>
+      <stop offset=".71" stop-color="#9753fb"/>
+      <stop offset="1" stop-color="#7240ea" stop-opacity="0"/>
+    </linearGradient>
+    <path id="star" d="M0-8Q.3-.4 6 0 .3.4 0 8-.3.4-6 0-.3-.4 0-8Z" fill="#ebd8ff"/>
+    <g id="dust" fill="#bea8fe">
+      <circle cx="45" cy="65" r=".7"/><circle cx="162" cy="111" r=".6"/>
+      <circle cx="130" cy="60" r=".9"/><circle cx="88" cy="70" r="1.2"/>
+      <circle cx="10" cy="112" r=".8"/><circle cx="100" cy="90" r=".6"/>
+      <circle cx="50" cy="15" r="1"/><circle cx="153" cy="74" r=".8"/>
+      <circle cx="116" cy="45" r=".6"/><circle cx="68" cy="128" r=".9"/>
+    </g>
+  </defs>
+  <ellipse cx="430" cy="136" rx="360" ry="137" fill="url(#light)"/>
+  <g opacity=".6">
+    <use href="#dust" x="165"/><use href="#dust" x="504" y="21"/>
+    <use href="#dust" x="266" y="121"/><use href="#dust" x="475" y="145"/>
+    <use href="#dust" x="601" y="91"/><use href="#dust" x="310" y="-50"/>
+  </g>
+  <g transform="translate(440 142) rotate(-17)">
+    <g stroke="url(#ring)">
+      <ellipse rx="330" ry="57" opacity=".27"/>
+      <ellipse rx="264" ry="45" opacity=".59"/>
+      <ellipse rx="236" ry="35" opacity=".6"/>
+    </g>
+    <circle r="99" fill="url(#planet)" transform="rotate(24)"/>
+    <g stroke="url(#ring)">
+      <path d="M-330 0a330 57 0 0 0 660 0" opacity=".6"/>
+      <path d="M-264 0a264 45 0 0 0 528 0" stroke-width="2"/>
+      <path d="M-258 0a258 42 0 0 0 516 0" opacity=".35" stroke-width="4"/>
+      <path d="M-236 0a236 35 0 0 0 472 0"/>
+      <path d="M-235 0a235 33 0 0 0 470 0" opacity=".45"/>
+    </g>
+  </g>
+  <use href="#star" x="324" y="109"/><use href="#star" x="579" y="48"/>
+  <use href="#star" x="201" y="156"/><use href="#star" x="591" y="143"/>
+  <use href="#star" transform="translate(375 206) scale(1.5)"/>
+</svg>

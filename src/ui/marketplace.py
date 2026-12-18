@@ -1,12 +1,12 @@
-"""Native, account-bound Extensions workspace. Registry access is always asynchronous."""
+"""Account-bound extension management. Discovery lives in the external Marketplace."""
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -29,26 +29,26 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.integrations import IntegrationManager, version
-from .community import open_resource, resources
+from .community import MARKETPLACE, open_resource, resources
 from .extension_catalogue import (
-    LEGACY,
+    DEVELOPER,
+    HEALTH,
+    INSTALLED,
+    TABS,
+    UPDATES,
     CatalogueTable,
-    FeaturedCard,
     artwork,
     domains,
     kind,
     palette,
     status,
 )
+from .extension_health import bridge_health, diagnostic_report, health_state, observe, stamp
 from .modern import navigation_icon
 from .tasks import LatestTask
 
 
-def stamp(value):
-    try:
-        return datetime.fromtimestamp(value).strftime("%d %b %Y, %H:%M") if value else "Never"
-    except (ValueError, TypeError, OverflowError, OSError):
-        return "Unknown"
+TAB_ICONS = (9, 12, 10, 11)
 
 
 def label(text="", style=""):
@@ -79,15 +79,16 @@ class ExtensionsPage(QWidget):
         self.closed = False
         self.checking_desktop = False
         self.retry_action = self.refresh
-        self.privacy_epoch = owner.controller.privacy.epoch
+        self.privacy_epoch = self.privacy_token()
+        self.pending_identity = None
+        self.identity_sequence = 0
         self.rows = []
-        self.states = [("", 0, 0, 0, None) for _ in range(4)]
-        self.outer_offsets = [0] * 4
-        self.tab = 0
+        self.states = [("", 0, 0, 0, None) for _ in TABS]
+        self.outer_offsets = [0] * len(TABS)
+        self.tab = INSTALLED
         self.children_dialogs = []
         self.details = None
         self.loaded_once = False
-        self.community_state = "unchecked"
         self.logs = []
         self.validation = {}
         self.task = LatestTask(self)
@@ -105,15 +106,16 @@ class ExtensionsPage(QWidget):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         titles.addWidget(label("Extensions", "pageName"))
-        self.subtitle = label("Official adapters and community extensions.", "muted")
+        self.subtitle = label("Manage detection for this profile.", "muted")
         self.subtitle.setWordWrap(True)
         titles.addWidget(self.subtitle)
         header.addLayout(titles, 1)
         self.help_button = resources(self, "Community")
         header.addWidget(self.help_button)
-        self.create_button = button("Create Extension", self.create_extension, True)
-        self.create_button.setAccessibleName("Create Extension")
-        header.addWidget(self.create_button)
+        self.marketplace_button = button("Open Marketplace", self.open_marketplace, True)
+        self.marketplace_button.setAccessibleName("Open Marketplace in your browser")
+        self.marketplace_button.setToolTip(MARKETPLACE)
+        header.addWidget(self.marketplace_button)
         self.body.addLayout(header)
         self.tabs = QTabBar()
         self.tabs.setExpanding(False)
@@ -121,7 +123,7 @@ class ExtensionsPage(QWidget):
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
         self.tabs.setAccessibleName("Extension views")
-        for title in ("Discover", "Installed", "Updates", "Developer"):
+        for title in TABS:
             self.tabs.addTab(title)
         self.body.addWidget(self.tabs)
         self.feedback = QWidget()
@@ -155,17 +157,29 @@ class ExtensionsPage(QWidget):
         self.pane = pane = QVBoxLayout(content)
         pane.setContentsMargins(0, 0, 0, 0)
         pane.setSpacing(12)
-        self.featured = QWidget()
-        feature = QVBoxLayout(self.featured)
-        feature.setContentsMargins(0, 0, 0, 0)
-        feature.addWidget(label("Featured", "sectionName"))
-        cards = QHBoxLayout()
-        cards.setSpacing(12)
-        feature.addLayout(cards)
-        self.cards = [FeaturedCard(self) for _ in range(3)]
-        for card in self.cards:
-            cards.addWidget(card, 1)
-        pane.addWidget(self.featured)
+        self.manage_bar = QWidget()
+        self.manage_grid = QGridLayout(self.manage_bar)
+        self.manage_grid.setContentsMargins(0, 0, 0, 0)
+        self.install_local = button("Install Local", lambda: self.owner.marketplace.import_file())
+        self.install_local.setToolTip("Review and install a signed extension file. Use Developer for local projects.")
+        self.restore_button = button("Restore Bundled", self.restore_bundled)
+        self.restore_button.setToolTip("Choose an uninstalled bundled extension to restore.")
+        pane.addWidget(self.manage_bar)
+        self.health_bar = QFrame()
+        self.health_bar.setObjectName("panel")
+        self.health_grid = QGridLayout(self.health_bar)
+        self.health_grid.setContentsMargins(14, 10, 14, 10)
+        self.health_summary = label("", "sectionName")
+        self.bridge_status = label("", "muted")
+        self.bridge_status.setWordWrap(True)
+        self.health_summary.setWordWrap(True)
+        self.check_health = button("Run Health Check", self.refresh, True)
+        self.check_health.setToolTip("Verify local packages and refresh session diagnostics without contacting websites.")
+        self.copy_health = button("Copy Diagnostics", self.copy_diagnostics)
+        self.copy_health.setToolTip("Copy versions, statuses and session timestamps. No page content or settings.")
+        self.bridge_folder = button("Bridge Folder", owner._open_extension_folder)
+        self.resume = button("Resume Detection", lambda: self.owner.detection_check.setChecked(True))
+        pane.addWidget(self.health_bar)
         self.update_bar = QFrame()
         self.update_bar.setObjectName("panel")
         self.update_grid = QGridLayout(self.update_bar)
@@ -186,9 +200,10 @@ class ExtensionsPage(QWidget):
         self.developer_bar = QWidget()
         self.dev_grid = QGridLayout(self.developer_bar)
         self.dev_grid.setContentsMargins(0, 0, 0, 0)
-        self.studio = button("Open Developer Studio", self.open_studio)
-        self.import_button = button("Import", self.import_project)
-        self.docs = button("Offline SDK Guide", self.documentation)
+        self.studio = button("Open Developer Studio", self.open_studio, True)
+        self.create_button = button("Create Extension", self.create_extension)
+        self.import_button = button("Import Project", self.import_project)
+        self.import_button.setToolTip("Import a folder or .apext as a disabled local development snapshot.")
         self.log_button = button("Logs", self.show_logs)
         pane.addWidget(self.developer_bar)
         self.count = label("", "sectionName")
@@ -209,8 +224,9 @@ class ExtensionsPage(QWidget):
         self.search.setAccessibleName("Search extensions, authors and domains")
         self.filter = QComboBox()
         self.filter.setAccessibleName("Filter extensions")
-        self.filter.addItems(["All Extensions", "Official", "Community", "Development", "Enabled",
-                              "Disabled", "Not installed", "Outdated", "Incompatible", "Malfunctioning", "Blocked"])
+        self.categories = ["All Extensions", "Official", "Community", "Development", "Local", "Enabled",
+                           "Disabled", "Outdated", "Queued", "Incompatible", "Malfunctioning", "Blocked"]
+        self.filter.addItems(self.categories)
         self.sort = QComboBox()
         self.sort.setAccessibleName("Sort extensions")
         self.sort.addItems(["Name", "Recently installed", "Status", "Publisher"])
@@ -233,8 +249,6 @@ class ExtensionsPage(QWidget):
             empty.addWidget(widget)
         self.empty_action = button("Create Extension", self.create_extension, True)
         empty.addWidget(self.empty_action, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.community_action = button("Refresh Marketplace", self.check_registries, True)
-        empty.addWidget(self.community_action, 0, Qt.AlignmentFlag.AlignHCenter)
         empty.addStretch()
         self.results.addWidget(self.empty)
         pane.addWidget(self.results, 1)
@@ -250,6 +264,12 @@ class ExtensionsPage(QWidget):
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(callback)
         self.layout_mode = None
+        self.health_timer = QTimer(self)
+        self.health_timer.setInterval(2000)
+        self.health_timer.timeout.connect(self.refresh_health)
+        owner.privacy_check.toggled.connect(self.privacy_changed)
+        owner.detection_check.toggled.connect(self.refresh_health)
+        owner.marketplace.finished.connect(self.refresh)
         self.apply_theme()
         self.arrange()
         self.refresh()
@@ -258,13 +278,22 @@ class ExtensionsPage(QWidget):
     def current_account(self):
         return not self.closed and self.generation == self.owner.controller._account_generation
 
-    def privacy_changed(self):
-        epoch = self.owner.controller.privacy.epoch
+    def privacy_token(self):
+        return self.owner.controller.privacy.epoch, self.owner.cfg.data.privacy_mode
+
+    def private(self):
+        return self.owner.controller.privacy.active() or self.owner.cfg.data.privacy_mode
+
+    def privacy_changed(self, *_):
+        epoch = self.privacy_token()
         if epoch == self.privacy_epoch or not self.current_account():
             return
         self.privacy_epoch = epoch
+        self.pending_identity = None
         self.back()
+        self.message("")
         self.logs.clear()
+        self.validation.clear()
         self.rows.clear()
         self.loaded_once = False
         self.populate()
@@ -274,12 +303,12 @@ class ExtensionsPage(QWidget):
         self.ink = palette(self.owner)
         c = {key: color.name() for key, color in self.ink.items()}
         self.symbol.setPixmap(navigation_icon(9, c["highlight"]).pixmap(38, 38))
-        self.create_button.setIcon(navigation_icon(8, "#ffffff"))
-        self.create_button.setIconSize(QSize(18, 18))
+        self.install_local.setIcon(navigation_icon(8, c["highlight"]))
+        self.restore_button.setIcon(navigation_icon(2, c["muted"]))
         self.search.setPlaceholderText("Search extensions…")
         self.reload_button.setIcon(navigation_icon(12, c["muted"]))
         self.reload_button.setText("")
-        for i, icon in enumerate((1, 9, 12, 11)):
+        for i, icon in enumerate(TAB_ICONS):
             self.tabs.setTabIcon(i, navigation_icon(icon, c["muted"]))
         self.search_icon.setPixmap(navigation_icon(1, c["muted"]).pixmap(17, 17))
         self.setStyleSheet(f"""
@@ -301,17 +330,20 @@ class ExtensionsPage(QWidget):
                 min-height:{36 if self.owner.cfg.data.tv_mode or self.owner.cfg.data.touch_mode == 'always' else 30}px;
                 padding:3px 12px; border-radius:9px; }}
             QWidget#extensionsPage QComboBox {{ padding-right:28px; }}
-            QWidget#extensionsPage QPushButton#featuredCard {{ min-height:126px; max-height:126px; padding:0; }}
+            QWidget#extensionsPage QPushButton#extensionAction {{
+                background:{c['surface']}; color:{c['text']}; border:1px solid {c['edge']}; }}
+            QWidget#extensionsPage QPushButton#extensionAction:hover {{ border-color:{c['highlight']}; }}
+            QWidget#extensionsPage QPushButton#primaryAction {{
+                background:{c['accent']}; color:white; border:1px solid {c['accent']}; font-weight:600; }}
+            QWidget#extensionsPage QPushButton#primaryAction:hover {{ border-color:{c['highlight']}; }}
             QWidget#extensionsPage QPushButton:disabled {{ color:{c['muted']}; background:{c['surface']};
                 border:1px solid {c['edge']}; }}
             QWidget#extensionsPage QPushButton:focus, QWidget#extensionsPage QTableView:focus,
             QWidget#extensionsPage QTabBar:focus, QWidget#extensionsPage QLineEdit:focus,
             QWidget#extensionsPage QComboBox:focus {{ border:1px solid {c['highlight']}; }}
         """)
-        self.empty_icon.setPixmap(navigation_icon((1, 9, 10, 11)[self.tab], c["highlight"]).pixmap(46, 46))
+        self.empty_icon.setPixmap(navigation_icon(TAB_ICONS[self.tab], c["highlight"]).pixmap(46, 46))
         self.list.viewport().update()
-        for card in self.cards:
-            card.update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -328,17 +360,27 @@ class ExtensionsPage(QWidget):
             self.body.setSpacing(6 if short else 12)
             self.symbol.setVisible(not tiny)
             self.help_button.setText("Help" if narrow else "Community")
-            self.create_button.setText("Create" if narrow else "Create Extension")
-            self.subtitle.setVisible(not (short and tiny))
-            for grid in (self.bar, self.dev_grid, self.update_grid):
+            self.marketplace_button.setText("Marketplace" if narrow else "Open Marketplace")
+            self.subtitle.setVisible(not (short or narrow))
+            self.studio.setText("Open Studio" if tiny else "Open Developer Studio")
+            for grid in (self.bar, self.dev_grid, self.update_grid, self.manage_grid, self.health_grid):
                 while grid.count():
                     grid.takeAt(0)
+            self.manage_grid.addWidget(self.install_local, 0, 0)
+            self.manage_grid.addWidget(self.restore_button, 0, 1)
+            self.manage_grid.setColumnStretch(2, 1)
+            self.health_grid.addWidget(self.health_summary, 0, 0, 1, 2)
+            self.health_grid.addWidget(self.bridge_status, 1, 0, 1, 2)
+            for i, widget in enumerate((self.check_health, self.copy_health, self.bridge_folder, self.resume)):
+                self.health_grid.addWidget(widget, 2+i//2 if self.width() < 815 else i//2,
+                                           i%2 if self.width() < 815 else 2+i%2)
+            self.health_grid.setColumnStretch(0, 1)
             self.bar.addWidget(self.search, 0, 0, 1, 3 if narrow else 1)
             for i, widget in enumerate((self.filter, self.sort, self.reload_button)):
                 self.bar.addWidget(widget, int(narrow), i if narrow else i+1)
             self.bar.setColumnStretch(0, 1)
-            for i, widget in enumerate((self.studio, self.import_button, self.docs, self.log_button)):
-                self.dev_grid.addWidget(widget, i//2 if narrow else 0, i%2 if narrow else i)
+            for i, widget in enumerate((self.studio, self.create_button, self.import_button, self.log_button)):
+                self.dev_grid.addWidget(widget, i//2 if self.width() < 815 else 0, i%2 if self.width() < 815 else i)
             if self.width() < 815:
                 self.update_grid.addWidget(self.channel_label, 0, 0)
                 self.update_grid.addWidget(self.channel, 0, 1)
@@ -353,12 +395,6 @@ class ExtensionsPage(QWidget):
                 self.update_grid.addWidget(self.checked, 1, 0, 1, 2)
                 self.update_grid.addWidget(self.check_updates, 1, 2)
                 self.update_grid.addWidget(self.update_all_button, 1, 3)
-        self.arrange_cards()
-
-    def arrange_cards(self):
-        self.featured.setVisible(self.tab == 0 and self.height() >= 535 and bool(self.cards[0].row))
-        for i, card in enumerate(self.cards):
-            card.setVisible(bool(card.row) and i < max(1, self.width()//265))
 
     def focus_search(self):
         self.back()
@@ -376,12 +412,21 @@ class ExtensionsPage(QWidget):
         query, category, sort, offset, identity = self.states[tab]
         with QSignalBlocker(self.search), QSignalBlocker(self.filter), QSignalBlocker(self.sort):
             self.search.setText(query)
+            self.filter.clear()
+            self.filter.addItems(self.categories)
+            if tab == HEALTH:
+                self.filter.addItems(["Healthy", "Waiting", "No match", "Conflict"])
             self.filter.setCurrentIndex(category)
             self.sort.setCurrentIndex(sort)
-        self.empty_icon.setPixmap(navigation_icon((1, 9, 10, 11)[tab], self.ink["highlight"].name()).pixmap(46, 46))
+        self.empty_icon.setPixmap(navigation_icon(TAB_ICONS[tab], self.ink["highlight"].name()).pixmap(46, 46))
         if not self.task.running:
             self.feedback.hide()
         self.populate(offset, identity)
+        if tab == HEALTH:
+            self.refresh_health()
+            self.health_timer.start()
+        else:
+            self.health_timer.stop()
         self.browse.verticalScrollBar().setValue(self.outer_offsets[tab])
 
     def filter_changed(self, *_):
@@ -390,7 +435,7 @@ class ExtensionsPage(QWidget):
     def refresh_view(self):
         if self.task.running or self.save_timer.isActive():
             return
-        if self.tab in (0, 2):
+        if self.tab == UPDATES:
             self.check_registries()
         else:
             self.refresh()
@@ -398,9 +443,103 @@ class ExtensionsPage(QWidget):
     def selected(self):
         return self.list.currentIndex().data(Qt.ItemDataRole.UserRole)
 
+    def installed_rows(self):
+        return [row.get("current", row) for row in self.rows if row["is_installed"]]
+
+    def refresh_health(self, *_):
+        if not self.current_account():
+            return
+        if self.privacy_token() != self.privacy_epoch:
+            self.privacy_changed()
+            return
+        if self.tab != HEALTH or not self.isVisible():
+            return
+        snapshot = self.owner.controller.integrations.session_health(self.account)
+        changed = False
+        for row in self.installed_rows():
+            before = (row.get("attempted"), row.get("conflict"), row.get("error"), row.get("private"))
+            observe(row, snapshot)
+            changed |= before != (row["attempted"], row["conflict"], row["error"], row["private"])
+        if changed:
+            self.populate()
+        else:
+            self.update_health_summary()
+        if hasattr(self.details, "refresh_diagnostics"):
+            # QModelIndex.userData crosses Qt's QVariant boundary by value.
+            observe(self.details.row, snapshot)
+            self.details.refresh_diagnostics()
+
+    def update_health_summary(self):
+        private = self.private()
+        enabled = self.owner.cfg.data.detection_enabled
+        self.resume.setVisible(not enabled)
+        self.resume.setEnabled(not private)
+        self.copy_health.setEnabled(not private and self.loaded_once)
+        if private:
+            self.health_summary.setText("Session diagnostics paused")
+            self.bridge_status.setText("Exit Incognito and privacy mode to inspect activity or test detection.")
+            return
+        states = [health_state(row) for row in self.installed_rows()]
+        issues = sum(state in ("Incompatible", "Blocked", "Malfunctioning", "Conflict") for state in states)
+        self.health_summary.setText(("Detection paused" if not enabled else f"{states.count('Healthy')} healthy")
+                                    +f"  ·  {issues} need attention  ·  {states.count('Disabled')} disabled")
+        self.bridge_status.setText(bridge_health(self.owner.controller.extension.diagnostics()))
+
+    def copy_diagnostics(self, row=None):
+        if self.private() or not self.current_account() or self.privacy_token() != self.privacy_epoch:
+            return
+        ctrl = self.owner.controller
+        rows = [row] if isinstance(row, dict) else self.installed_rows()
+        report = diagnostic_report(rows, bridge_health(ctrl.extension.diagnostics()), ctrl.integrations.app_version)
+        QApplication.clipboard().setText(report)
+        self.message("Copied extension diagnostics without page content or account details.")
+
+    def export_diagnostics(self, row):
+        from anipresence_sdk.packages import atomic_write
+        if self.private() or not self.current_account() or self.privacy_token() != self.privacy_epoch:
+            return
+        epoch = self.privacy_epoch
+        path, _ = QFileDialog.getSaveFileName(self, "Export diagnostics", "extension-health.txt", "Text (*.txt)")
+        if not path or self.private() or not self.current_account() or self.privacy_token() != epoch:
+            return
+        ctrl = self.owner.controller
+        report = diagnostic_report([row], bridge_health(ctrl.extension.diagnostics()), ctrl.integrations.app_version)
+        try:
+            atomic_write(Path(path), report.encode("utf-8"))
+            self.message("Saved diagnostics without page content or account details.")
+        except OSError:
+            self.message("Could not save the report. Choose a writable location.")
+
+    def restart_extension(self, identity):
+        ctrl = self.owner.controller
+        try:
+            with ctrl._history_lock:
+                if self.private() or not self.current_account() or self.privacy_token() != self.privacy_epoch:
+                    return
+                ctrl.integrations.restart(self.account, identity)
+            self.refresh_health()
+            self.message("Extension will reload on the next detection tick.")
+        except ValueError as exc:
+            self.message(str(exc))
+
+    def open_marketplace(self):
+        open_resource(self, MARKETPLACE)
+
+    def restore_bundled(self):
+        menu = QMenu(self)
+        for row in sorted(self.rows, key=lambda item: item["package"]["name"].casefold()):
+            if row.get("official") and not row["is_installed"]:
+                menu.addAction(row["package"]["name"], lambda checked=False, item=row: self.open_details(item))
+        if menu.isEmpty():
+            self.message("All bundled extensions are installed. Use Installed to re-enable a disabled extension.")
+            menu.deleteLater()
+            return
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(self.restore_button.mapToGlobal(self.restore_button.rect().bottomLeft()))
+
     def populate(self, offset=None, identity=None):
         tab = self.tab
-        tip = "Refresh signed Marketplace" if tab in (0, 2) else "Refresh local catalogue and diagnostics"
+        tip = "Check for extension updates" if tab == UPDATES else "Refresh local extensions and diagnostics"
         self.reload_button.setAccessibleName(tip)
         self.reload_button.setToolTip(tip)
         scroll = self.list.verticalScrollBar()
@@ -408,32 +547,33 @@ class ExtensionsPage(QWidget):
             offset = scroll.value()
             selected = self.selected()
             identity = selected["package"]["id"] if selected else None
-        self.update_bar.setVisible(tab == 2)
-        self.developer_bar.setVisible(tab == 3)
+        self.manage_bar.setVisible(tab == INSTALLED)
+        self.update_bar.setVisible(tab == UPDATES)
+        self.health_bar.setVisible(tab == HEALTH)
+        self.developer_bar.setVisible(tab == DEVELOPER)
+        if tab == HEALTH:
+            self.update_health_summary()
         query, category = self.search.text().strip().casefold(), self.filter.currentText()
         available, rows = [], []
-        for row in self.rows:
+        for row in self.installed_rows() if tab in (INSTALLED, HEALTH) else self.rows:
             package, installed = row["package"], row["installed"]
-            if tab == 1 and not row["is_installed"]:
+            if tab == UPDATES and not (row["update_available"] or (installed or {}).get("pending")):
                 continue
-            if tab == 2 and not (row["update_available"] or (installed or {}).get("pending")):
-                continue
-            if tab == 3 and not row.get("development"):
+            if tab == DEVELOPER and not row.get("development"):
                 continue
             available.append(row)
             if query not in " ".join([package["name"], package["id"], package["author"], package["description"],
                                        row.get("publisher", ""), *domains(package)]).casefold():
                 continue
-            allowed = ["All Extensions", kind(row), status(row)]
+            allowed = ["All Extensions", kind(row), status(row), health_state(row)]
             if row["is_installed"]:
                 allowed.append("Enabled" if installed.get("enabled") else "Disabled")
-            else:
-                allowed.append("Not installed")
             if category in allowed:
                 rows.append(row)
         key = (lambda row: row["package"]["name"].casefold(),
                lambda row: -(row["installed"] or {}).get("installed_at", 0),
-               status, lambda row: row.get("publisher", row["package"]["author"]).casefold())[self.sort.currentIndex()]
+               health_state if tab == HEALTH else status,
+               lambda row: row.get("publisher", row["package"]["author"]).casefold())[self.sort.currentIndex()]
         rows.sort(key=key)
         self.list.catalogue.replace(rows, tab)
         self.list.arrange()
@@ -441,33 +581,24 @@ class ExtensionsPage(QWidget):
             index = next((i for i, row in enumerate(rows) if row["package"]["id"] == identity), 0)
             self.list.selectRow(index)
         total = len(available)
-        community = tab == 0 and category == "Community"
-        self.count.setText(("Community Marketplace" if community else "All Extensions", f"Installed Extensions ({total})",
-                            f"Available Updates ({total})", f"Local Projects ({total})")[tab])
-        self.count.setVisible(tab < 2 or total > 0)
-        self.tools.setVisible(tab < 2 or total > 0)
+        count = str(total) if len(rows) == total else f"{len(rows)} of {total}"
+        self.count.setText(("Installed Extensions", "Available Updates", "Health Center", "Local Projects")[tab]+f" ({count})")
+        self.count.setVisible(tab == INSTALLED or total > 0)
+        self.tools.setVisible(tab == INSTALLED or total > 0)
         self.results.setCurrentWidget(self.list if rows else self.empty)
-        self.empty_action.setVisible(tab == 3 and not total and self.loaded_once)
-        community_empty = community and self.loaded_once and not any(kind(r) == "Community" for r in available)
-        self.community_action.setVisible(community_empty and self.community_state != "unconfigured")
+        self.empty_action.setVisible(tab == DEVELOPER and not total and self.loaded_once)
         if not rows:
             if not self.loaded_once:
                 title, text = ("Loading extensions…", "") if self.task.running else ("Catalogue unavailable", "Refresh to try again.")
-            elif community_empty:
-                title, text = {
-                    "unchecked": ("Community Marketplace", "Refresh to load the signed catalogue. Bundled adapters are under Official."),
-                    "unconfigured": ("No registry for this channel", "Choose stable in Updates to browse community extensions."),
-                    "expired": ("Catalogue expired", "Refresh to check for a signed renewal. Bundled adapters still work offline."),
-                    "empty": ("No community extensions yet", "The signed catalogue is empty. Use Community to request a site or submit an extension."),
-                    "available": ("No additional extensions", "No new community entries are available for this profile."),
-                }[self.community_state]
+            elif tab == INSTALLED and category == "Community" and not any(kind(r) == "Community" for r in available):
+                title, text = "No community extensions installed", "Open Marketplace to browse extensions in your browser."
             elif total:
                 title, text = "No matching extensions", "Try another search or change the filter."
             else:
                 title, text = (
-                    ("No extensions available", "Refresh the local catalogue or check your registry connection."),
-                    ("No installed extensions", "Explore the Discover tab to install an extension."),
-                    ("No updates available", "No newer compatible versions in the current catalogue."),
+                    ("No installed extensions", "Restore a bundled extension, install a local file or open Marketplace."),
+                    ("No updates available", "Check for updates to refresh the signed catalogue."),
+                    ("No installed extensions", "Install an extension to see its health here."),
                     ("No local extensions yet", "Create your first extension or import an existing project."),
                 )[tab]
             self.empty_title.setText(title)
@@ -475,13 +606,6 @@ class ExtensionsPage(QWidget):
         self.update_all_button.setEnabled(not self.save_timer.isActive() and any(
             r.get("source") and not r.get("unavailable") and r["update_available"]
             and not (r["installed"] or {}).get("pending") for r in self.rows))
-        featured = [r for r in rows if r["package"]["id"] not in LEGACY and not r.get("unavailable")
-                    and not r.get("development") and not r.get("remote_only")]
-        featured.sort(key=lambda r: (not r["update_available"], r["is_installed"], -r.get("matched", 0),
-                                     r.get("rank", 999)))
-        for i, card in enumerate(self.cards):
-            card.bind(featured[i] if tab == 0 and i < len(featured) else None)
-        self.arrange_cards()
         self.pane.activate()
         self.list.doItemsLayout()
         scroll.setValue(offset)
@@ -493,17 +617,9 @@ class ExtensionsPage(QWidget):
 
     def catalogue_rows(self, manager=None):
         manager = manager or self.manager()
-        rows = manager.available()
-        priorities = manager.preferences()["priorities"]
-        from ..browser.official import packages
-        order = {identity: index for index, identity in enumerate(packages())}
-        runtime = self.owner.controller.integrations
-        visible = (runtime.account == self.account and not self.owner.controller.privacy.active()
-                   and not self.owner.cfg.data.privacy_mode)
-        health = dict(runtime.health) if visible else {}
-        failures = dict(runtime.errors) if visible else {}
-        attempts = dict(runtime.attempts) if visible else {}
-        errors = dict(runtime.last_errors) if visible else {}
+        rows = [row for row in manager.available() if row["is_installed"] or row.get("official") or row.get("development")]
+        prefs = manager.preferences()
+        snapshot = self.owner.controller.integrations.session_health(self.account)
         with manager.store.connect() as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='development_artwork'").fetchone():
                 for row in rows:
@@ -517,15 +633,12 @@ class ExtensionsPage(QWidget):
             versions.setdefault(key, {})[target] = record
         for row in rows:
             identity = row["package"]["id"]
-            row.update(rank=order.get(identity, 999), priority=priorities.get(identity),
-                       matched=health.get(identity, 0), attempted=attempts.get(identity), last_error=errors.get(identity))
+            observe(row, snapshot)
+            row["priority"] = prefs["priorities"].get(identity)
+            row["preferred"] = sorted(host for host, selected in prefs["preferred"].items() if selected == identity)
             if row.get("development"):
                 row["validation"] = self.validation.get(identity, f"{row['fixtures']} fixtures passed at import"
                                                        if row.get("fixtures") is not None else "Imported snapshot")
-            if row.get("desktop_update"):
-                row["changelog"] = "1.0.1 · Session diagnostics and revised detection rules. Included since AniPresence 4.0.1."
-            elif row.get("official"):
-                row["changelog"] = row["package"]["version"]+" · "+row["package"]["description"]
             candidates = versions.get(identity, {})
             row["versions"] = [row["package"]["version"]]
             if len(candidates) > 1:
@@ -538,15 +651,12 @@ class ExtensionsPage(QWidget):
                         continue
                     row["versions"].append(target)
                 row["versions"].sort(key=version, reverse=True)
-            if identity in failures and row["health"].startswith("Enabled"):
-                row["health"] = "Needs attention · "+failures[identity]
-            elif identity in health and row["health"].startswith("Enabled"):
-                row["health"] = "Enabled · matched "+datetime.fromtimestamp(health[identity]).strftime("%H:%M")
             if (row.get("installed") or {}).get("pending"):
                 row["health"] += " · update queued"
             current = candidates.get(row["installed_version"])
             if current and row["installed_version"] != row["package"]["version"]:
-                row["current"] = dict(row, **current, versions=[row["installed_version"]], update_available=False)
+                row["current"] = dict(row, **current, update_available=False,
+                                      update_target=row["package"]["version"] if row["update_available"] else None)
         if manager.remote:
             existing = {row["package"]["id"]: row for row in rows}
             for source, definition in manager.remote.sources.items():
@@ -556,36 +666,27 @@ class ExtensionsPage(QWidget):
                     listing = manager.remote.listing(source)
                 except ValueError:
                     continue
+                if listing["expired"]:
+                    continue
                 for record in listing["packages"]:
                     identity = record["id"]
                     previous = existing.get(identity)
-                    if listing["expired"] and previous:
+                    if not previous or not previous["is_installed"] or previous.get("source") != source:
                         continue
                     # A verified but incompatible release must not replace the
                     # compatible details row and trigger another automatic fetch.
                     if (identity, record["version"]) in manager.catalogue:
                         continue
-                    if previous and (previous.get("source") != source or
-                                     version(previous["package"]["version"]) >= version(record["version"])):
+                    if version(previous["package"]["version"]) >= version(record["version"]):
                         continue
-                    raw = {"package": {"id": identity, "name": identity, "version": record["version"],
-                            "description": "Download verified package metadata to inspect capabilities and compatibility.",
-                            "author": record["publisher"], "hosts": [], "kind": "anime-sdk"},
-                           "installed": previous["installed"] if previous else None,
-                           "installed_version": previous["installed_version"] if previous else "No",
-                           "is_installed": bool(previous and previous["is_installed"]),
-                           "update_available": bool(previous and previous["is_installed"]),
-                           "health": "Expired catalogue · display only" if listing["expired"] else "Signed metadata · fetch details",
-                           "reviewed": "Signed registry · "+record["publisher"], "source": source,
-                           "digest": record["sha256"], "package_sha256": record["sha256"],
-                           "remote_only": True, "unavailable": listing["expired"], "versions": [record["version"]]}
-                    if previous:
-                        raw["current"] = previous.get("current", previous)
-                        raw["icon"] = previous.get("icon")
-                        if previous["is_installed"]:
-                            raw["package"]["name"] = previous["package"]["name"]
-                            raw["health"] = previous["health"]
-                        rows.remove(previous)
+                    current = previous.get("current", previous)
+                    current["update_target"] = record["version"]
+                    raw = dict(current, current=current, remote_only=True, update_available=True,
+                               package=dict(current["package"], version=record["version"]),
+                               versions=[record["version"]], publisher=record["publisher"],
+                               changelog="Review verified package details before updating.",
+                               digest=record["sha256"], package_sha256=record["sha256"])
+                    rows.remove(previous)
                     rows.append(raw); existing[identity] = raw
         return rows
 
@@ -612,7 +713,9 @@ class ExtensionsPage(QWidget):
     def refresh(self, *_):
         if self.task.running or not self.current_account():
             return
-        self.submit(self.snapshot, "Loading extensions…", quiet=self.loaded_once)
+        health = self.tab == HEALTH
+        self.submit(self.snapshot, "Checking extensions…" if health else "Loading extensions…",
+                    quiet=self.loaded_once and not health)
 
     def schedule_save(self, *_):
         self.check_updates.setEnabled(False)
@@ -644,27 +747,27 @@ class ExtensionsPage(QWidget):
         if self.task.running or not self.current_account():
             return
         self.sequence += 1
-        self.task_epoch = self.owner.controller.privacy.epoch
+        self.task_epoch = self.privacy_token()
         self.retry_action = retry or self.refresh
         self.cancel.clear()
         self.cancellable = cancellable
-        self.update_bar.setEnabled(False)
-        self.developer_bar.setEnabled(False)
-        self.create_button.setEnabled(False)
-        self.reload_button.setEnabled(False)
-        self.community_action.setEnabled(False)
+        self.set_busy(True)
         self.task.submit(self.sequence, work)
         if not quiet:
             self.message(title)
 
+    def set_busy(self, busy):
+        for widget in (self.update_bar, self.developer_bar, self.manage_bar, self.reload_button, self.health_bar):
+            widget.setEnabled(not busy)
+
     def loaded(self, sequence, result):
         if sequence != self.sequence or not self.current_account():
             return
-        for widget in (self.update_bar, self.developer_bar, self.create_button, self.reload_button, self.community_action):
-            widget.setEnabled(True)
+        self.set_busy(False)
         self.check_updates.setEnabled(not self.save_timer.isActive())
         self.message("")
-        if self.task_epoch != self.owner.controller.privacy.epoch:
+        if self.task_epoch != self.privacy_token():
+            self.pending_identity = None
             self.refresh()
             return
         if result.get("review"):
@@ -674,6 +777,13 @@ class ExtensionsPage(QWidget):
                 review["id"]+"\n\n"+text+"\n\nPackage SHA-256:\n"+review["digest"]+"\n\nAllow these additions?")
             if answer == QMessageBox.Yes and self.current_account():
                 self.run("install", review["row"], review["target"], review["digest"])
+            elif self.pending_identity:
+                self.open_identity(self.pending_identity)
+            return
+        if self.pending_identity and sequence < self.identity_sequence:
+            # A load started before installer completion may already hold an
+            # older version, even if the requested ID is present in its rows.
+            self.refresh()
             return
         if "error" in result:
             if self.cancel.is_set():
@@ -681,19 +791,18 @@ class ExtensionsPage(QWidget):
                 return
             self.retry.setText("Refresh" if self.retry_action == self.refresh else "Retry")
             self.message(result["error"] or "Operation failed. Refresh to check local state.", True)
-            self.logs.append(stamp(time.time())+" · "+self.notice.text())
-            self.logs = self.logs[-100:]
+            self.log_message(self.notice.text())
             self.populate()
             return
         if "preferences" in result and not self.save_timer.isActive():
-            self.community_state = result["community"]
             prefs = result["preferences"]
             with QSignalBlocker(self.channel), QSignalBlocker(self.defer), QSignalBlocker(self.automatic):
                 self.channel.setCurrentText(prefs["channel"])
                 self.defer.setChecked(prefs["defer_playback"])
                 self.automatic.setChecked(prefs["automatic"])
-            self.checked.setText("Last checked: "+stamp(result.get("checked"))+
-                                 ("" if result.get("configured") else "  ·  Local catalogue only"))
+            note = {"expired": "  ·  Catalogue expired", "unconfigured": "  ·  Local only",
+                    "unchecked": "  ·  Not yet refreshed"}.get(result["community"], "")
+            self.checked.setText("Last checked: "+stamp(result.get("checked"))+note)
         if "rows" in result:
             self.loaded_once = True
             self.rows = result["rows"]
@@ -708,17 +817,42 @@ class ExtensionsPage(QWidget):
             self.open_details(row)
         if result.get("message"):
             self.message(result["message"])
-            self.logs.append(stamp(time.time())+" · "+result["message"])
-            self.logs = self.logs[-100:]
+            self.log_message(result["message"])
         if result.get("changed"):
             self.owner.controller.integrations.checked = 0
         if result.get("project"):
-            self.tabs.setCurrentIndex(3)
+            self.tabs.setCurrentIndex(DEVELOPER)
+        if self.pending_identity:
+            identity, self.pending_identity = self.pending_identity, None
+            self.show_installed(identity)
+
+    def log_message(self, text):
+        if not self.private():
+            self.logs.append(stamp(time.time())+" · "+text)
+            self.logs = self.logs[-100:]
 
     def open_identity(self, identity):
-        row = next((row for row in self.rows if row["package"]["id"] == identity), None)
-        if row:
-            self.open_details(row)
+        """Protocol handoff: select only a local installation, even while the page loads."""
+        if not self.current_account():
+            return
+        self.back()
+        self.tabs.setCurrentIndex(INSTALLED)
+        self.pending_identity = identity
+        self.identity_sequence = self.sequence + 1
+        self.refresh()
+
+    def show_installed(self, identity):
+        row = next((row for row in self.installed_rows() if row["package"]["id"] == identity), None)
+        if not row:
+            self.message("This extension is not installed in this profile.")
+            return
+        if row not in self.list.catalogue.rows:
+            with QSignalBlocker(self.search), QSignalBlocker(self.filter):
+                self.search.clear()
+                self.filter.setCurrentIndex(0)
+        self.populate(0, identity)
+        self.list.scrollTo(self.list.currentIndex())
+        self.open_details(row)
 
     def review_version(self, row, target):
         """Show the exact selected package's scope, artwork and digest before installing."""
@@ -736,8 +870,6 @@ class ExtensionsPage(QWidget):
         row = row if isinstance(row, dict) else self.selected()
         if self.task.running or not self.current_account():
             return
-        if row and row.get("current") and self.tab == 1:
-            row = row["current"]
         if row and row.get("remote_only"):
             if row.get("unavailable"):
                 self.message("This signed catalogue has expired. Check for updates to refresh it.")
@@ -747,6 +879,7 @@ class ExtensionsPage(QWidget):
                 manager = self.manager()
                 record = manager.download(source, identity, target, self.cancel)
                 details = dict(row, **record, remote_only=False)
+                details.pop("update_target", None)
                 try:
                     manager.trusted(record["package"])
                     details["health"] = "Signed package · compatible"
@@ -762,6 +895,8 @@ class ExtensionsPage(QWidget):
             self.stack.addWidget(self.details)
             self.stack.setCurrentWidget(self.details)
             self.details.back_button.setFocus()
+            if self.tab == HEALTH:
+                self.details.focus_section("diagnostics")
 
     def back(self):
         if self.details is not None:
@@ -782,8 +917,12 @@ class ExtensionsPage(QWidget):
             command = "disable" if installed.get("enabled") else "enable"
             menu.addAction(command.title(), lambda: self.run(command, current))
             menu.addAction("Configure", lambda: self.section(current, "settings"))
-            menu.addAction("Test Detection", lambda: self.test_detection(current)).setEnabled(bool(installed.get("enabled")))
+            menu.addAction("Test Detection", lambda: self.test_detection(current)).setEnabled(self.can_test(current))
             menu.addAction("Diagnostics", lambda: self.section(current, "diagnostics"))
+            menu.addAction("Copy Diagnostics", lambda: self.copy_diagnostics(current)).setEnabled(not self.private())
+            if not installed.get("pending") and (current.get("official") or current.get("local") or current.get("source")):
+                menu.addAction("Reinstall", lambda: self.run("reinstall", current))
+            menu.addAction("Reset settings and disable", lambda: self.run("reset", current))
             if installed.get("previous") and not installed.get("pending"):
                 menu.addAction("Rollback", lambda: self.run("rollback", current))
             if installed.get("pending"):
@@ -794,9 +933,9 @@ class ExtensionsPage(QWidget):
                 menu.addAction("Validate and run fixtures", lambda: self.validate_project(current))
                 if current["is_installed"]:
                     menu.addAction("Reload project", lambda: self.validate_project(current, True))
-        else:
+        elif not current.get("local"):
             menu.addAction("Check for Updates", lambda: self.check_registries(row))
-            if row["update_available"]:
+            if row["update_available"] or row.get("update_target"):
                 menu.addAction("Review update", lambda: self.review_update(row))
         if current["is_installed"]:
             menu.addSeparator()
@@ -805,15 +944,23 @@ class ExtensionsPage(QWidget):
         menu.popup(position)
 
     def review_update(self, row):
-        self.tabs.setCurrentIndex(2)
-        self.open_details(row)
+        self.tabs.setCurrentIndex(UPDATES)
+        target = next((item for item in self.rows if item["package"]["id"] == row["package"]["id"]), None)
+        if target and target["update_available"]:
+            self.open_details(target)
 
     def section(self, row, name):
         self.open_details(row)
         if self.details:
             self.details.focus_section(name)
 
+    def can_test(self, row):
+        return (self.current_account() and not self.private() and self.owner.cfg.data.detection_enabled
+                and (row["installed"] or {}).get("enabled") and health_state(row) not in ("Blocked", "Incompatible"))
+
     def test_detection(self, row):
+        if not self.can_test(row):
+            return
         controller = self.owner.controller
         epoch = controller.privacy.epoch
         identity = row["package"]["id"]
@@ -843,11 +990,12 @@ class ExtensionsPage(QWidget):
             manager = self.manager()
             checkpoint(self.cancel)
             try:
-                if command == "install":
+                if command == "install" or command == "reinstall" and row.get("source"):
                     manager.install(identity, target, approved_digest=approved_digest, cancel=self.cancel,
+                                    expected_revision=row["revision"],
                                     defer=defer and self.owner.controller._current is not None)
                 else:
-                    manager.action(identity, command)
+                    manager.action(identity, command, expected_revision=row["revision"])
             except PermissionReview as exc:
                 return {"review": {"id": identity, "target": target, "digest": exc.digest, "changes": exc.changes, "row": row}}
             return {"rows": self.catalogue_rows(), "changed": True,
@@ -938,26 +1086,15 @@ class ExtensionsPage(QWidget):
             return {"rows": self.catalogue_rows(), "message": identity+" · "+message, "changed": reload}
         self.submit(work, "Validating and running fixtures…")
 
-    def documentation(self):
-        path = Path(__file__).resolve().parents[2]/"docs/sdk/1.0.0/README.md"
-        self.show_text("SDK Documentation", path.read_text(encoding="utf-8"), True)
-
     def show_logs(self):
-        self.show_text("Development logs", "\n".join(self.logs) or "No operations recorded in this session.")
-
-    def show_text(self, title, text, markdown=False):
         self.back()
         self.details = QWidget()
         layout = QVBoxLayout(self.details)
         layout.addWidget(button("‹  Back to Developer", self.back), 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(label(title, "sectionName"))
+        layout.addWidget(label("Development logs", "sectionName"))
         view = QTextBrowser()
         view.setOpenLinks(False)
-        if markdown:
-            view.setMarkdown(text)
-            view.anchorClicked.connect(lambda url: open_resource(self, url.toString()))
-        else:
-            view.setPlainText(text)
+        view.setPlainText("\n".join(self.logs) or "No operations recorded in this session.")
         layout.addWidget(view)
         self.stack.addWidget(self.details)
         self.stack.setCurrentWidget(self.details)
@@ -994,6 +1131,7 @@ class ExtensionsPage(QWidget):
             except (ValueError, OSError, sqlite3.Error, RuntimeError):
                 logging.getLogger(__name__).warning("Could not save pending extension preferences")
         self.closed = True
+        self.health_timer.stop()
         self.save_timer.stop()
         self.cancel.set()
         self.task.cancel_pending()

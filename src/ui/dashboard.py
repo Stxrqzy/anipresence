@@ -82,9 +82,13 @@ class DashboardEditor(ReferenceDialog):
         self.populate(self.profile["order"] if order is None else order,
                       self.profile["hidden"] if hidden is None else hidden)
         if self.workspace:
+            from .creative import installed_choices
             options = QVBoxLayout(); options.setSpacing(12); columns.addLayout(options,2)
             options.addWidget(QLabel("Layout preset"))
             self.presets = QComboBox(); self.presets.addItems(list(PRESETS)); self.presets.setAccessibleName("Dashboard preset")
+            self.presets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            for row in installed_choices(owner, "layout"):
+                self.presets.addItem("Installed · " + row["name"], row["id"])
             options.addWidget(self.presets)
             apply_preset = QPushButton("Apply preset to draft")
             apply_preset.clicked.connect(self.apply_preset); options.addWidget(apply_preset)
@@ -149,7 +153,19 @@ class DashboardEditor(ReferenceDialog):
             self.populate(self.sections, [])
 
     def apply_preset(self):
-        self.profile = preset(self.presets.currentText())
+        if self.account_generation != self.owner.controller._account_generation:
+            self.reject()
+            return
+        identity = self.presets.currentData()
+        if identity:
+            from .creative import installed_package
+            try:
+                self.profile = installed_package(self.owner, "layout", identity)["data"]
+            except ValueError as exc:
+                self.notice.setText(str(exc))
+                return
+        else:
+            self.profile = preset(self.presets.currentText())
         self.populate(self.profile["order"], self.profile["hidden"])
 
     def selection_changed(self, *_):

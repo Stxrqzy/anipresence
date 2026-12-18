@@ -10,7 +10,8 @@ TEMPLATES = ("minimal", "html5", "url", "spa", "advanced")
 ICON = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
 
 
-def template(name, identity="example-anime", host="anime.example.com"):
+def template(name, identity="example-anime", host="anime.example.com", *,
+             display_name=None, author=None, watch_path="/watch/", embedded_domain=None):
     if name not in TEMPLATES:
         raise ValidationError("Unknown template")
     domain(host)
@@ -31,6 +32,13 @@ def template(name, identity="example-anime", host="anime.example.com"):
     url = "https://"+host+"/watch/example-anime?ep=12.50"
     players = []
     if name == "html5":
+        if (not watch_path.startswith("/") or watch_path.startswith("//")
+                or any(c in watch_path for c in "?#\\") or any(c.isspace() for c in watch_path)):
+            raise ValidationError("Use only a watch path, such as /watch/ or /episodes/ (no query or fragment).")
+        rules["when"][0]["value"] = watch_path
+        url = "https://"+host+watch_path+"example-anime"
+        if embedded_domain:
+            manifest["permissions"]["embedded_domains"] = [domain(embedded_domain)]
         manifest["permissions"]["capabilities"] += ["document.read", "player.read"]
         rules.update(title=[{"source": "selector", "key": "h1"}, title],
                      episode=[{"source": "selector", "key": "[data-episode-number]",
@@ -66,6 +74,10 @@ def template(name, identity="example-anime", host="anime.example.com"):
         url += "&anilist=12345"
         players = [{"id": "embed", "frame_url": "https://player.example.com/embed/1",
                     "position": 45, "duration": 1440, "paused": False, "rate": 1.5}]
+    if display_name:
+        manifest["name"] = display_name
+    if author:
+        manifest["author"] = author
     validate(manifest, rules)
     expected = {"title": "Example Anime", "episode": "12.50"}
     if name == "advanced":
@@ -124,9 +136,9 @@ SOFTWARE.
             "fixtures/unrelated-domain.json": canonical(negative)+b"\n"}
 
 
-def create(path, name="minimal", identity="example-anime", host="anime.example.com"):
+def create(path, name="minimal", identity="example-anime", host="anime.example.com", **options):
     from .scaffolding import repository_files
-    files = template(name, identity, host)
+    files = template(name, identity, host, **options)
     files.update(repository_files())
     path = Path(path)
     path.mkdir(parents=True, exist_ok=False)

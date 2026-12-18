@@ -11,13 +11,14 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.1.3](docs/RELEASE_4.1.3.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.2.0](docs/RELEASE_4.2.0.md) · [Privacy](docs/v4/PRIVACY.md)
 
-![AniPresence 4.0.2 showing the Extensions catalogue and bundled detectors](docs/screenshots/extensions.png)
+**[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
+[AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
 
 ## Get started
 
-1. Download `AniPresence-Setup-4.1.3.exe` from this repository's **Releases** when available.
+1. Download `AniPresence-Setup-4.2.0.exe` from this repository's **Releases**.
    Exit the old app from the system tray and run the installer. It includes
    Python and AniPresence Bridge. Profiles live in `%APPDATA%\AniPresence`.
 2. **Browser:** in Settings, open the installed extension folder. In Chrome or
@@ -32,7 +33,7 @@ own browser or local player. AniPresence does not host or stream episodes.
    connecting tracking. Discord and AniList are independent; enable either or both.
 
 **Upgrading?** Desktop releases now live in this public repository. If your
-old updater can't find 4.1.3, install it manually once. The previous default
+old updater can't find 4.2.0, install it manually once. The previous default
 feed migrates automatically; custom feeds and your automatic-check choice are
 preserved. Back up your profile before upgrading from 3.x. The [migration guide](docs/v4/MIGRATION.md)
 explains the reading archive, recovery and the retirement of five closed services.
@@ -72,7 +73,7 @@ per profile, tune the weights, hide tags or tell a recommendation why it
 missed. Click the tray icon for playback, account switching and quick
 controls. Right-click for the native menu.
 
-Use **Bridge 2.1.0** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
+Use **Bridge 2.2.0** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
 explains how to check the detected episode and resolve uncertain matches.
 
 Browse anime, search and filter titles, explore recommendations, franchise order,
@@ -85,15 +86,19 @@ Bridge offers a toolbar popup, side panel/sidebar, an optional overlay, playback
 controls, bookmarks and AniSkip intervals where available. A matching browser
 player is required for commands. [Cloud Companion 2.0](companion/README.md)
 lets you pair multiple desktop accounts in one browser, switch between
-libraries and load shared playback positions. Choose Classic, Modern or Cinema layouts,
-themes and accent colors, keyboard shortcuts, touch or TV controls.
+libraries and load shared playback positions. Customize the unified desktop with
+dashboard layouts, themes and accent colors, keyboard shortcuts, touch or TV controls.
+
+Ask **AI Assistant** to compare titles or plan a session from your backlog.
+Local answers use AniList and Taste DNA. Library only works offline; Gemini is
+optional. [See what each mode shares and how to clear history](docs/v4/ASSISTANT.md).
 
 ## Supported integrations
 
-**17 extensions ship with the desktop**: Crunchyroll, HIDIVE, Netflix, Hulu,
+**16 extensions ship with the desktop**: Crunchyroll, HIDIVE, Netflix, Hulu,
 Prime Video, Disney+, Bilibili, RetroCrush, AnimePahe, Miruro, ani.pm,
-KickAssAnime, WCOFun, WatchCartoonOnline, two unverified legacy detectors
-(GoGoAnime and AnimeTwist), and Custom Sites.
+KickAssAnime, WCOFun, WatchCartoonOnline and two unverified legacy detectors
+(GoGoAnime and AnimeTwist). Compatible custom sites migrate to local extensions.
 
 Detection depends on accessible metadata and the player. Enabled means the
 adapter may run, not that live playback has been verified. See the
@@ -101,14 +106,12 @@ adapter may run, not that live playback has been verified. See the
 
 ## Community Marketplace
 
-1. Open **Extensions → Discover**, select **Community** in the filter and
-   choose **Refresh Marketplace** or press **F5**. The
-   [signed stable catalogue](https://stxrqzy.github.io/anipresence-extensions/stable.json)
-   launched with zero packages. The **Official** filter lists bundled adapters;
-   **Development** lists local projects.
-2. When a package is available, open **View Details**. Check its publisher,
-   version, compatibility, domains, capabilities, changelog and SHA-256 before
-   installing. Approvals apply to the reviewed package.
+1. Browse [extensions](https://anipresence-marketplace.tnahexy.workers.dev/#/extensions),
+   including AnimeX and ReAnime, or explore themes, presence presets and layouts.
+   Built-in detectors have **Manage in app** instead of a package download.
+2. Select **Install in AniPresence**. Verify the publisher, account and permissions
+   in the desktop prompt. Alternatively, download the file and use **Extensions →
+   Install Local**. Both paths verify the content independently of the website.
 3. In **Installed**, enable, disable, configure, diagnose or uninstall an
    extension. **Test Detection** evaluates a current Bridge snapshot without
    posting to Discord or AniList. Review overlapping matches and adjust priority
@@ -117,13 +120,8 @@ adapter may run, not that live playback has been verified. See the
    playback deferral and rollback to an eligible previous version. Only **stable**
    is provisioned. Native detector code updates with the desktop app.
 
-<details>
-<summary>Installed extensions and the empty community catalogue</summary>
-
-![Installed extensions with version, publisher, status and type](docs/screenshots/installed.png)
-![Verified empty community Marketplace with a refresh action](docs/screenshots/marketplace.png)
-
-</details>
+Use **[Health](docs/v4/HEALTH.md)** to check the last extraction, restart a
+detector or save a sanitized report. [Publishing and deployment](marketplace/README.md).
 
 [Request website support](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=extension-request.yml) ·
 [Report a community extension](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=broken-extension.yml) ·
@@ -131,9 +129,9 @@ adapter may run, not that live playback has been verified. See the
 
 ## Build an extension
 
-Start with **Extensions → Create Extension** or the
+Start with **Extensions → Developer → [Open Developer Studio](docs/sdk/1.0.0/BUILDER.md)** or the
 [official developer template](https://github.com/Stxrqzy/anipresence-extension-template).
-Developer Studio edits JSON, inspects collection plans, captures authorized
+Developer Studio maps fields visually, edits JSON, inspects collection plans, captures authorized
 snapshots, picks elements, runs fixtures and packages `.apext` files. Imports
 start disabled. Review permissions, enable development mode for the account,
 then explicitly enable the project. Hot reload is optional.
@@ -141,7 +139,7 @@ then explicitly enable the project. Hot reload is optional.
 For the CLI, use Python 3.11+ and Git:
 
 ```powershell
-python -m pip install git+https://github.com/Stxrqzy/anipresence.git@v4.1.3
+python -m pip install git+https://github.com/Stxrqzy/anipresence.git@v4.2.0
 anipresence-ext init my-site --id my-site --template html5 --domain anime.example.com
 anipresence-ext validate my-site
 anipresence-ext test my-site

@@ -5,13 +5,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QColor, QImageReader, QPixmap
+from .theme_portable import PALETTES, style_options
 
-PALETTES = {
-    "Spring Bloom": "#34d399", "Summer Sunset": "#fb923c",
-    "Autumn Ember": "#f87171", "Winter Frost": "#38bdf8",
-    "Cherry Blossom": "#f472b6", "Midnight Violet": "#7c5cff",
-    "Ocean Depths": "#22d3ee", "Forest Dew": "#a3e635",
-}
 SCENES = tuple(PALETTES)
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "themes"
 
@@ -20,7 +15,13 @@ def theme_definition(config):
     name = config.artwork_theme
     custom = config.custom_themes.get(name, {})
     if name.startswith("custom:") and isinstance(custom, dict):
-        return dict(custom)
+        definition = dict(custom)
+        try:
+            style_options(definition)
+        except ValueError:
+            definition.pop("colors", None)
+            definition.pop("transparency", None)
+        return definition
     return {"name": name if name in PALETTES else "Midnight Violet",
             "base": name if name in PALETTES else "Midnight Violet"}
 
@@ -88,12 +89,19 @@ def surface_color(theme, accent, level=0):
     return QColor(*(round(a*(1-amount)+b*amount) for a, b in zip(base.getRgb()[:3], tint.getRgb()[:3])))
 
 
-def atmospheric_qss(theme, accent):
+def atmospheric_qss(theme, accent, definition=None):
     """Quiet tinted panels, with the illustration carrying the theme's identity."""
+    options = style_options(definition or {})
+    colors = options.get("colors", {})
     base, panel, raised = (surface_color(theme, accent, i).name() for i in range(3))
-    edge = surface_color(theme, accent, 3).name()
-    ink = "#26232c" if theme == "light" else "#f3f1f7"
-    muted = "#625c6b" if theme == "light" else "#bbb5c7"
+    base, panel = colors.get("background", base), colors.get("surface", panel)
+    transparency = options.get("transparency", {}).get("panels", 0)
+    if transparency:
+        rgb = QColor(panel)
+        panel = f"rgba({rgb.red()},{rgb.green()},{rgb.blue()},{round(255*(1-transparency/100))})"
+    edge = colors.get("border", surface_color(theme, accent, 3).name())
+    ink = colors.get("text", "#26232c" if theme == "light" else "#f3f1f7")
+    muted = colors.get("muted", "#625c6b" if theme == "light" else "#bbb5c7")
     c = QColor(base)
     nav = f"rgba({c.red()},{c.green()},{c.blue()},150)"
     rules = f"""
@@ -107,6 +115,16 @@ def atmospheric_qss(theme, accent):
     ROOT QPushButton#profileButton {{background:{panel};border:1px solid {edge};}}
     ROOT QLabel#pageTitle, ROOT QLabel#pageDescription {{color:{ink};background:transparent;}}
     """
+    if "text" in colors:
+        rules += f"""
+        ROOT QLabel, ROOT QCheckBox, ROOT QLabel#cinemaHeading, ROOT QLabel#cinemaSection,
+        ROOT QLabel#cardHeading, ROOT QLabel#sectionLabel {{color:{ink};}}
+        """
+    if "muted" in colors:
+        rules += f"""
+        ROOT QLabel#pageDescription, ROOT QLabel#cinemaMuted,
+        ROOT QLabel#subLabel, ROOT QLabel#muted {{color:{muted};}}
+        """
     return "\n".join(rules.replace("ROOT", f"QWidget#{root}") for root in ("classicRoot", "modernRoot", "cinemaRoot")) + f"""
     QDialog#themeEditor {{background:{base};color:{ink};}}
     QDialog#themeEditor QLabel {{background:transparent;color:{ink};}}

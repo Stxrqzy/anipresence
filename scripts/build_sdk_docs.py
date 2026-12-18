@@ -14,6 +14,9 @@ def inline(value):
     value = re.sub(r"`([^`]+)`", r"<code>\1</code>", value)
     value = re.sub(r"\[([^\[\]<>]+)\]\((https://(?:github\.com/Stxrqzy/|stxrqzy\.github\.io/)[\w./-]+)\)",
                    r'<a href="\2">\1</a>', value)
+    value = value.replace("[Visual builder](BUILDER.md)", '<a href="builder.md">Visual builder</a>')
+    marketplace = "https://anipresence-marketplace.tnahexy.workers.dev/#/extensions"
+    value = value.replace(f"[Marketplace]({marketplace})", f'<a href="{marketplace}">Marketplace</a>')
     return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", value)
 
 
@@ -70,6 +73,10 @@ def build(output):
     parts = re.split(r"^## (.+)$", readme, flags=re.MULTILINE)
     sections = [("Overview", parts[0].split("\n", 1)[1])]
     sections.extend(zip(parts[1::2], parts[2::2]))
+    # Append the guide so existing topic anchors in the reference stay stable.
+    guide = ROOT / "docs/sdk" / VERSION / "BUILDER.md"
+    topics = re.split(r"^#{1,2} (.+)$", guide.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    sections.extend(zip(topics[1::2], topics[2::2]))
     navigation, body = [], []
     for index, (title, text) in enumerate(sections):
         identity = "topic-"+str(index)
@@ -80,6 +87,7 @@ def build(output):
     for name in ("manifest", "rules"):
         shutil.copyfile(ROOT / "anipresence_sdk/schemas" / (name+".schema.json"), target / (name+".schema.json"))
     shutil.copyfile(ROOT / "docs/sdk" / VERSION / "README.md", target / "reference.md")
+    shutil.copyfile(guide, target / "builder.md")
     page = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'">
@@ -89,7 +97,7 @@ def build(output):
 <input id="search" type="search" placeholder="Permissions, fixtures, signing…" autocomplete="off">
 <p id="results" aria-live="polite"></p><nav aria-label="SDK topics">NAVIGATION</nav>
 <div class="schemas"><a href="manifest.schema.json">Manifest schema</a><a href="rules.schema.json">Rules schema</a>
-<a href="reference.md">Markdown reference</a></div></aside>
+<a href="reference.md">Markdown reference</a><a href="builder.md">Visual builder guide</a></div></aside>
 <main><h1>Build anime Extensions.</h1><p class="intro">The declarative AniPresence Plugin SDK.
 Versioned reference · offline search · no analytics</p>SECTIONS
 <p id="empty" hidden>No matching topics. Try a shorter search.</p></main></div>

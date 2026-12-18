@@ -7,6 +7,7 @@ from test_ui_effects import make_window
 from src.core.integrations import IntegrationManager
 from src.ui.extension_studio import CreateExtensionDialog, ExtensionStudioDialog
 from src.ui.marketplace import ExtensionsPage
+from src.ui.extension_catalogue import HEALTH, INSTALLED, UPDATES
 from src.ui.extension_details import ExtensionDetails
 
 
@@ -56,7 +57,7 @@ def test_marketplace_details_navigation_filters_and_no_registry(make_window, mon
     market = owner._extensions
     wait(market.task)
     assert owner.stack.currentWidget() is owner._extensions_host and owner._extensions_button.isChecked()
-    assert owner._sidebar_layout.indexOf(owner._extensions_button) < owner._sidebar_layout.indexOf(owner._nav_buttons[5])
+    assert owner._sidebar_layout.indexOf(owner._extensions_button) < owner._sidebar_layout.indexOf(owner._nav_buttons[owner._settings_tab_index])
     assert not owner._extensions_button.icon().isNull()
     market.search.setText("HIDIVE")
     assert market.list.model().rowCount() == 1
@@ -64,12 +65,12 @@ def test_marketplace_details_navigation_filters_and_no_registry(make_window, mon
     details = market.details
     assert isinstance(details, ExtensionDetails)
     details.perform("disable"); wait(market.task)
-    market.tabs.setCurrentIndex(1)
+    market.tabs.setCurrentIndex(HEALTH)
     market.filter.setCurrentText("Disabled")
     assert market.list.model().rowCount() == 1 and not market.search.text()
-    market.tabs.setCurrentIndex(0)
+    market.tabs.setCurrentIndex(INSTALLED)
     assert market.search.text() == "HIDIVE"
-    market.tabs.setCurrentIndex(2); market.check_registries(); wait(market.task)
+    market.tabs.setCurrentIndex(UPDATES); market.check_registries(); wait(market.task)
     assert "No signed registry" in market.notice.text()
     market.automatic.setChecked(True)
     market.channel.setCurrentText("preview")
@@ -78,7 +79,7 @@ def test_marketplace_details_navigation_filters_and_no_registry(make_window, mon
     assert market.manager().update_preferences() == {"channel": "preview", "automatic": True, "defer_playback": True}
 
 
-def test_community_empty_cache_expiry_and_resources(make_window, monkeypatch):
+def test_installed_does_not_browse_registry_and_external_actions_are_explicit(make_window, monkeypatch):
     from test_extension_registry import Ecosystem
     from anipresence_sdk.community import LINKS
 
@@ -93,20 +94,29 @@ def test_community_empty_cache_expiry_and_resources(make_window, monkeypatch):
     page = owner._extensions
     wait(page.task)
     page.filter.setCurrentText("Community")
-    assert page.community_state == "unchecked" and not env.calls
-    page.community_action.click()
-    wait(page.task)
-    assert page.empty_title.text() == "No community extensions yet"
+    assert not env.calls and not opened
+    assert page.empty_title.text() == "No community extensions installed"
     assert page.list.model().rowCount() == 0 and not page.retry.isVisible()
     page.reload_button.click()
     wait(page.task)
-    assert len(env.calls) == 2
+    assert not env.calls
+    page.marketplace_button.click()
+    assert opened.pop() == "https://anipresence-marketplace.tnahexy.workers.dev/#/extensions"
+    imports = []
+    monkeypatch.setattr(owner.marketplace, "import_file", lambda: imports.append(True))
+    page.install_local.click()
+    assert imports == [True]
+    page.tabs.setCurrentIndex(UPDATES)
+    page.check_updates.click()
+    wait(page.task)
+    assert len(env.calls) == 1
     env.now = 2000
     page.refresh()
     wait(page.task)
-    assert page.empty_title.text() == "Catalogue expired"
+    assert "Catalogue expired" in page.checked.text()
+    page.tabs.setCurrentIndex(INSTALLED)
     page.filter.setCurrentText("Official")
-    assert page.list.model().rowCount() == 17
+    assert page.list.model().rowCount() == len(env.manager().installed())
     for action in page.help_button.menu().actions():
         if not action.isSeparator():
             action.trigger()
@@ -119,6 +129,9 @@ def test_signed_marketplace_details_permission_review_and_incompatible_update(ma
     app, owner = make_window(ui_layout="cinema", anilist_username="Alice", smooth_animations=False)
     env = Ecosystem(owner.controller.private_path)
     first = env.package(); env.publish(); env.repo.refresh("test-registry")
+    env.install(first)
+    update = env.package("1.1.0", new_domain=True)
+    env.publish(2); env.repo.refresh("test-registry")
     monkeypatch.setattr(ExtensionsPage, "manager", lambda _: env.manager())
     owner.show()
     owner._open_extensions()
@@ -126,12 +139,14 @@ def test_signed_marketplace_details_permission_review_and_incompatible_update(ma
     wait(market.task)
     owner.resize(880, 650)
     market.filter.setCurrentText("Community")
+    assert market.list.model().rowCount() == 1 and market.selected()["package"]["version"] == "1.0.0"
+    market.tabs.setCurrentIndex(UPDATES)
     assert market.list.model().rowCount() == 1 and market.selected()["remote_only"]
     market.open_details(); wait(market.task)
     details = market.details
-    assert details.row["package_sha256"] == first["sha256"] and not details.row["is_installed"]
+    assert details.row["package_sha256"] == update["sha256"] and details.row["is_installed"]
     from anipresence_sdk.packages import read_package
-    files = read_package(env.files[first["url"]])["files"]
+    files = read_package(env.files[update["url"]])["files"]
     assert details.row["icon"] == files["icon.png"] and details.row["changelog"] == files["CHANGELOG.md"].decode()
     reviews = []
     def approve(parent, title, text):
@@ -142,17 +157,17 @@ def test_signed_marketplace_details_permission_review_and_incompatible_update(ma
     completed = QSignalSpy(market.task.completed)
     details.perform("install")
     assert completed.wait(10000)  # Review schedules the approved install.
-    assert first["sha256"] in reviews[0]
+    assert update["sha256"] in reviews[0] and "added.example.com" in reviews[0]
     wait(market.task)
     assert first["id"] in {row["id"] for row in env.manager().active()}
-    env.package("2.0.0", minimum="9.0.0"); env.publish(2)
-    market.tabs.setCurrentIndex(2); market.check_registries(); wait(market.task)
+    env.package("2.0.0", minimum="9.0.0"); env.publish(3)
+    market.check_registries(); wait(market.task)
     assert market.list.model().rowCount() == 1
     market.open_details(); wait(market.task)
     details = market.details
     assert details.row["unavailable"] and "incompatible" in details.notice.text()
     assert market.list.model().rowCount() == 0 and not market.task.running
-    assert env.manager().installed()[first["id"]]["body"]["package"]["version"] == "1.0.0"
+    assert env.manager().installed()[first["id"]]["body"]["package"]["version"] == "1.1.0"
 
 
 def test_extensions_input_artwork_and_view_state(make_window):
@@ -169,18 +184,18 @@ def test_extensions_input_artwork_and_view_state(make_window):
     wait(page.task)
     app.processEvents()
     assert page.list in owner._touch.areas
-    assert all(card.height() >= 126 and card.isVisible() for card in page.cards)
+    assert page.marketplace_button.isVisible() and page.install_local.isVisible()
     images = [row["art"].pixmap(48, 48).toImage() for row in page.rows]
-    assert len(images) == 17 and all(not image.isNull() for image in images)
+    assert len(images) == 16 and all(not image.isNull() for image in images)
     assert all(image != other for i, image in enumerate(images) for other in images[:i])
     page.search.setText("animepahe.su")
     assert page.list.model().rowCount() == 1
-    page.tabs.setCurrentIndex(1)
+    page.tabs.setCurrentIndex(HEALTH)
     page.sort.setCurrentText("Status")
     page.list.verticalScrollBar().setValue(250)
-    page.tabs.setCurrentIndex(0)
+    page.tabs.setCurrentIndex(INSTALLED)
     assert page.search.text() == "animepahe.su" and page.sort.currentText() == "Name"
-    page.tabs.setCurrentIndex(1)
+    page.tabs.setCurrentIndex(HEALTH)
     owner._navigate(0)
     owner._open_extensions()
     wait(page.task)
@@ -252,7 +267,7 @@ def test_extensions_registry_offline_retry_update_all_and_rollback(make_window, 
     owner._open_extensions()
     page = owner._extensions
     wait(page.task)
-    page.tabs.setCurrentIndex(2)
+    page.tabs.setCurrentIndex(UPDATES)
     with monkeypatch.context() as patch:
         def offline(*_):
             raise OSError("Offline")
@@ -266,8 +281,9 @@ def test_extensions_registry_offline_retry_update_all_and_rollback(make_window, 
     page.update_all_button.click()
     wait(page.task)
     assert env.manager().installed()[first["id"]]["body"]["package"]["version"] == "1.1.0"
-    page.tabs.setCurrentIndex(1)
     page.open_identity(first["id"])
+    wait(page.task)
+    assert page.tab == INSTALLED and page.details.row["package"]["version"] == "1.1.0"
     page.details.perform("rollback")
     wait(page.task)
     assert env.manager().installed()[first["id"]]["body"]["package"]["version"] == "1.0.0"
@@ -297,7 +313,7 @@ def test_privacy_discards_inflight_diagnostics_and_keeps_account_preferences(mak
     wait(page.task)
     assert "Earlier diagnostic" not in page.notice.text() and not page.logs
     assert page.rows and all(not row.get("attempted") for row in page.rows)
-    page.tabs.setCurrentIndex(2)
+    page.tabs.setCurrentIndex(UPDATES)
     page.channel.setCurrentText("preview")
     owner.controller.switch_anilist_account("Bob")
     app.processEvents()

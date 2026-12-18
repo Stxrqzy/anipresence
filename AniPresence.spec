@@ -19,7 +19,9 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Optional Qt array and urllib3 HTTP/2 integrations are unused. Keep
+    # unrelated developer packages out of the installer across build hosts.
+    excludes=['numpy', 'h2'],
     noarchive=False,
     optimize=0,
 )

@@ -31,12 +31,15 @@ def run(files):
                     raise ValidationError("Snapshot fixtures must contain only declared, redacted fields")
             else:
                 raise ValidationError("Invalid fixture schema")
-            result = evaluator.evaluate(context)
+            evaluation = evaluator.explain(context)
+            result = evaluation["result"]
             expected = fixture["expected"]
             success = result is None if expected is None else (
                 isinstance(expected, dict) and bool(expected) and isinstance(result, dict)
                 and all(result.get(key) == value for key, value in expected.items()))
             rows.append({"fixture": name, "passed": success, "actual": result, "expected": expected})
+            if not success:
+                rows[-1]["diagnostics"] = evaluation["diagnostics"]
         except (ValueError, TypeError, KeyError) as exc:
             rows.append({"fixture": name, "passed": False, "error": str(exc)[:300]})
     return {"id": manifest["id"], "passed": bool(rows) and all(row["passed"] for row in rows),

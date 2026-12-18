@@ -86,7 +86,7 @@ main.main()
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads((profile / "startup-result.json").read_text())
     assert "error" not in report
-    assert report["layout"] == layout and report["worker_started"]
+    assert report["layout"] == "cinema" and report["worker_started"]
     assert report["http_requests"] == []
     assert report["journal"]["note"] == "Preserved"
     assert (profile / "startup.png").stat().st_size > 1000

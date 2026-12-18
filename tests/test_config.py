@@ -40,7 +40,7 @@ def test_release_feed_migration_preserves_custom_feeds(tmp_path):
         path.write_text(json.dumps(original))
         cfg = ConfigManager(path)
         assert cfg.data.update_feed_url == expected and not cfg.data.auto_check_updates
-        assert json.loads(path.read_text()) == dict(original, update_feed_url=expected)
+        assert json.loads(path.read_text()) == dict(original, update_feed_url=expected, ui_layout="cinema")
         assert ConfigManager(path).data.update_feed_url == expected
 
 

@@ -10,13 +10,13 @@
 
 ## Browse and install
 
-In **Extensions → Discover**, filter by **Community** and refresh. A fresh profile
-starts with local data. A successful empty response is normal: the first stable
-catalogue has zero published extensions. Official adapters and development
-projects are separate. Use **Updates → stable** for the production channel.
+Choose **Open Marketplace** under Extensions or browse the
+[public website](https://anipresence-marketplace.tnahexy.workers.dev/).
+Filter by **Community**, open the listing and select **Install in AniPresence**.
+Official adapters and development projects are separate. Use **Updates → stable** for the production channel.
 There is no provisioned preview source.
 
-When an entry is listed, open its details to fetch and verify the package.
+The desktop fetches and verifies the package before showing its install prompt.
 Review the exact domains, capabilities, compatibility and version before
 installation. Expanded permissions need new approval. Automatic checks are
 opt-in and can defer activation during playback. If offline, retry later;
@@ -29,6 +29,10 @@ or [report a broken community extension](https://github.com/Stxrqzy/anipresence-
 For bundled adapters use the [desktop issue tracker](https://github.com/Stxrqzy/anipresence/issues).
 
 ## Submit a project
+
+For non-detector content, see [creating a package](../v4/CREATIVE.md) and
+[catalogue deployment](../../marketplace/README.md). The separate
+`creative-stable.json` feed uses the same public key with its own sequence.
 
 1. Create a project in Studio, use the template above or install the SDK from
    the main checkout with `python -m pip install .`. Use `anipresence-ext resources`
@@ -45,6 +49,13 @@ For bundled adapters use the [desktop issue tracker](https://github.com/Stxrqzy/
    [Open a PR](https://github.com/Stxrqzy/anipresence-extensions/compare) with
    the version, digest, fixture output, permission rationale and limitations.
    Maintainers verify ownership independently of author text.
+
+**Reproducing published extension bytes:** use the registry workflow's Python
+3.12 environment on Ubuntu and a clean checkout with Git line-ending conversion
+disabled (`git -c core.autocrlf=false clone …`). The archive includes source
+bytes verbatim. Line-ending conversion and switching from zlib to zlib-ng
+can both change the digest. On a mismatch, compare the source files and build
+environment before proceeding. Never overwrite an existing package version.
 
 ## Trust and renewal
 

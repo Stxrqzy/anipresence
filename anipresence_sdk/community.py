@@ -7,6 +7,8 @@ DOCS = "https://stxrqzy.github.io/anipresence/1.0.0/"
 PAGES = "https://stxrqzy.github.io/anipresence-extensions/"
 STABLE = PAGES + "stable.json"
 PACKAGES = PAGES + "packages/"
+MARKETPLACE = "https://anipresence-marketplace.tnahexy.workers.dev"
+CREATIVE = PAGES + "creative-stable.json"
 CONTRIBUTE = REGISTRY + "/blob/main/CONTRIBUTING.md"
 LINKS = {
     "User guide": PROJECT + "/blob/main/docs/v4/GUIDE.md",

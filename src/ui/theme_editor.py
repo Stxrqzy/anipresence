@@ -5,9 +5,10 @@ from PySide6.QtCore import Qt, QRectF, QSize, QSignalBlocker
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QComboBox, QDialog, QLineEdit, QColorDialog, QFileDialog,
-                               QDialogButtonBox)
+                               QDialogButtonBox, QFormLayout, QSpinBox)
 
 from .theme_art import PALETTES, theme_art, theme_definition, read_art, import_art
+from .theme_portable import COLOR_ROLES, TRANSPARENCY_ROLES, style_options
 from .v3_widgets import illustrated_surface
 
 
@@ -21,6 +22,8 @@ class ThemePreview(QWidget):
     def paintEvent(self, event):
         e = self.editor
         p = QPainter(self)
+        colors = e.options.get("colors", {})
+        p.fillRect(self.rect(), QColor(colors.get("background", self.palette().window().color())))
         sidebar = QRectF(0, 0, 66, self.height())
         banner = QRectF(74, 0, self.width()-74, 90)
         for rect, role in ((sidebar, "sidebar"), (banner, "top_banner")):
@@ -28,10 +31,18 @@ class ThemePreview(QWidget):
             if art is None:
                 art = theme_art(e.base, sidebar=role == "sidebar")
             rendered = illustrated_surface(QSize(int(rect.width()), int(rect.height())), self.devicePixelRatioF(),
-                                            e.base, e.accent, e.owner._applied_theme, art, role == "sidebar")
+                                            e.base, e.accent, e.owner._applied_theme, art, role == "sidebar", e.options)
             p.drawPixmap(rect.topLeft(), rendered)
-        p.setPen(QColor("#26232c" if e.owner._applied_theme == "light" else "#f3f1f7"))
+        light = e.owner._applied_theme == "light"
+        ink = colors.get("text", "#26232c" if light else "#f3f1f7")
+        p.setPen(QColor(ink))
         p.drawText(banner.adjusted(16, 0, -10, 0), Qt.AlignVCenter, e.name.text() or "My theme")
+        panel = QColor(colors.get("surface", "#ececf0" if light else "#16161a"))
+        panel.setAlphaF(1 - e.options.get("transparency", {}).get("panels", 0)/100)
+        p.setPen(QColor(colors.get("border", "#888888")))
+        p.setBrush(panel)
+        p.drawRoundedRect(QRectF(75, 98, self.width()-76, 76), 8, 8)
+        p.setPen(QColor(colors.get("muted", ink)))
         p.drawText(QRectF(90, 102, self.width()-100, 60), Qt.TextWordWrap,
                    "Your artwork, framed by quiet surfaces.\nPreview of the top banner and sidebar.")
         p.setPen(Qt.NoPen); p.setBrush(QColor(e.accent))
@@ -43,6 +54,8 @@ class ThemeEditor(QDialog):
     def __init__(self, owner):
         super().__init__(owner)
         self.owner = owner
+        self.generation = owner.controller._account_generation
+        owner.bridge.recent.connect(self.account_event)
         self.setObjectName("themeEditor")
         self.setWindowTitle("Customize theme")
         self.resize(560, 590)
@@ -50,6 +63,7 @@ class ThemeEditor(QDialog):
         self.key = owner.cfg.data.artwork_theme if owner.cfg.data.artwork_theme.startswith("custom:") else ""
         self.base = definition.get("base", "Midnight Violet")
         self.accent = owner.cfg.data.accent
+        self.options = style_options(definition)
         self.paths = {role: definition.get(role, "") for role in ("top_banner", "sidebar")}
         self.images = {role: theme_art(self.base, sidebar=role == "sidebar", custom=definition) for role in self.paths}
         layout = QVBoxLayout(self); layout.setSpacing(12)
@@ -66,6 +80,9 @@ class ThemeEditor(QDialog):
         row.addWidget(self.base_combo, 1)
         self.color = QPushButton("Accent color…"); self.color.clicked.connect(self.choose_color); row.addWidget(self.color)
         layout.addLayout(row)
+        style = QPushButton("Colors && transparency…")
+        style.clicked.connect(self.edit_style)
+        layout.addWidget(style)
         self.labels = {}
         for role, title in (("top_banner", "Top banner"), ("sidebar", "Sidebar art")):
             row = QHBoxLayout()
@@ -97,6 +114,10 @@ class ThemeEditor(QDialog):
         layout.addWidget(buttons)
         self.refresh()
 
+    def account_event(self, *_):
+        if self.generation != self.owner.controller._account_generation:
+            self.reject()
+
     def refresh(self):
         from pathlib import Path
         for role, label in self.labels.items():
@@ -120,7 +141,7 @@ class ThemeEditor(QDialog):
         path, _ = QFileDialog.getSaveFileName(self, "Export portable theme", "theme.json", "JSON (*.json)")
         if path:
             from .theme_portable import export_theme
-            definition = dict(name=self.name.text(), base=self.base, accent=self.accent, **self.paths)
+            definition = dict(name=self.name.text(), base=self.base, accent=self.accent, **self.paths, **self.options)
             def work():
                 export_theme(definition, path)
                 return {"message": "Theme exported with embedded artwork."}
@@ -131,6 +152,7 @@ class ThemeEditor(QDialog):
             self.message.setText(result["error"]); return
         if operation == "import":
             self.name.setText(result["name"]); self.base = result["base"]; self.accent = result["accent"]
+            self.options = style_options(result)
             self.base_combo.setCurrentText(self.base); self.key = ""
             self.paths = {role: result.get(role, "") for role in ("top_banner", "sidebar")}
             self.images = {role: theme_art(self.base, sidebar=role == "sidebar", custom=result) for role in self.paths}
@@ -150,6 +172,52 @@ class ThemeEditor(QDialog):
         if color.isValid():
             self.accent = color.name(); self.refresh()
 
+    def edit_style(self):
+        dialog = QDialog(self)
+        dialog.setObjectName("themeEditor")
+        dialog.setWindowTitle("Colors and transparency")
+        form = QFormLayout(dialog)
+        colors = dict(self.options.get("colors", {}))
+        controls = {}
+        for role in COLOR_ROLES:
+            row = QHBoxLayout()
+            pick = QPushButton(colors.get(role, "Automatic"))
+            pick.setAccessibleName("Choose " + role + " color")
+            reset = QPushButton("Reset")
+            reset.setAccessibleName("Reset " + role + " color")
+
+            def choose(checked=False, key=role, button=pick):
+                color = QColorDialog.getColor(QColor(colors.get(key, self.accent)), dialog, key.title())
+                if color.isValid():
+                    colors[key] = color.name()
+                    button.setText(color.name())
+
+            def clear(checked=False, key=role, button=pick):
+                colors.pop(key, None)
+                button.setText("Automatic")
+
+            pick.clicked.connect(choose)
+            reset.clicked.connect(clear)
+            row.addWidget(pick, 1)
+            row.addWidget(reset)
+            form.addRow(role.title(), row)
+        form.addRow(QLabel("Transparency · 0% is opaque, 100% hides the layer."))
+        for role in TRANSPARENCY_ROLES:
+            spin = QSpinBox()
+            spin.setRange(0, 100)
+            spin.setSuffix("%")
+            spin.setValue(self.options.get("transparency", {}).get(role, 0))
+            form.addRow(role.replace("_", " ").title(), spin)
+            controls[role] = spin
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec():
+            self.options = {"colors": colors, "transparency": {k: v.value() for k, v in controls.items()}}
+            self.refresh()
+        dialog.deleteLater()
+
     def choose_image(self, role):
         path, _ = QFileDialog.getOpenFileName(self, "Choose theme artwork", "", "Images (*.png *.jpg *.jpeg *.webp)")
         if not path:
@@ -166,10 +234,12 @@ class ThemeEditor(QDialog):
         self.refresh()
 
     def save(self, as_new=False):
+        if self.generation != self.owner.controller._account_generation:
+            return
         name = self.name.text().strip()
         if not name:
             self.message.setText("Give your theme a name."); return
-        definition = {"name": name, "base": self.base, "accent": self.accent}
+        definition = {"name": name, "base": self.base, "accent": self.accent, **self.options}
         try:
             for role, path in self.paths.items():
                 definition[role] = import_art(path, self.owner.cfg.path.parent) if path else ""
@@ -182,6 +252,8 @@ class ThemeEditor(QDialog):
         self.accept()
 
     def delete(self):
+        if self.generation != self.owner.controller._account_generation:
+            return
         themes = dict(self.owner.cfg.data.custom_themes); themes.pop(self.key, None)
         self.owner.cfg.set(custom_themes=themes, artwork_theme=self.base)
         self.owner._apply_accent(PALETTES[self.base]); self.accept()
@@ -202,8 +274,13 @@ class ThemeSettings(QWidget):
         layout.addLayout(row)
         hint = QLabel("Eight matching banner & sidebar pairs, or create and save your own.")
         hint.setWordWrap(True); hint.setObjectName("subLabel"); layout.addWidget(hint)
-        self.refresh()
+        self.reload_installed()
         self.combo.currentIndexChanged.connect(self.select)
+
+    def reload_installed(self):
+        from .creative import installed_choices
+        self.installed = installed_choices(self.owner, "theme")
+        self.refresh()
 
     def refresh(self):
         with QSignalBlocker(self.combo):
@@ -212,11 +289,21 @@ class ThemeSettings(QWidget):
                 self.combo.addItem(name, name)
             for key, definition in self.owner.cfg.data.custom_themes.items():
                 self.combo.addItem(definition.get("name", "Custom theme"), key)
+            for item in self.installed:
+                self.combo.addItem("Installed · " + item["name"], "installed:" + item["id"])
             self.combo.setCurrentIndex(max(0, self.combo.findData(self.owner.cfg.data.artwork_theme)))
 
     def select(self, index):
         key = self.combo.itemData(index)
         if not key:
+            return
+        if key.startswith("installed:"):
+            from .creative import apply
+            try:
+                apply(self.owner, "theme", key.split(":", 1)[1])
+            except (ValueError, OSError) as exc:
+                self.owner._notify("Theme", str(exc))
+                self.refresh()
             return
         self.owner.cfg.set(artwork_theme=key)
         accent = PALETTES.get(key) or theme_definition(self.owner.cfg.data).get("accent", "#7c5cff")

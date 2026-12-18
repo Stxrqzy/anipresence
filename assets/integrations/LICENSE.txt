@@ -24,5 +24,5 @@ Extension icons (separate from the package definitions above):
 The Crunchyroll, Netflix, Prime Video and Bilibili glyphs are adapted from
 Simple Icons 13.21.0 (https://github.com/simple-icons/simple-icons/tree/13.21.0),
 CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
-The other 13 SVGs are original AniPresence illustrations, distributed under
+The other 12 SVGs are original AniPresence illustrations, distributed under
 the MIT terms above. Brand names and trademarks belong to their owners.

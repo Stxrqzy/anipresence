@@ -57,18 +57,24 @@
       !/\b(input|textarea|form|script|style|iframe|object|embed)\b/i.test(value);
   }
 
-  function pick(element) {
+  function pick(element, field = "title", attribute = "text") {
     if (!publicElement(element) || typeof element.tagName !== "string") return null;
+    const player = field === "players";
+    if (player && !(element instanceof HTMLVideoElement)) return null;
+    if (attribute !== "text" && !ATTRIBUTES.has(attribute)) return null;
     let path = "", fallback = null;
     for (let current = element, depth = 0; current && depth < 6; current = current.parentElement, depth++) {
       const tag = current.tagName.toLowerCase();
       if (!/^[a-z][a-z0-9-]*$/.test(tag)) break;
       const classes = Array.from(current.classList || []).filter(name => /^[a-zA-Z_][a-zA-Z0-9_-]{0,39}$/.test(name)).slice(0, 2);
-      path = tag + classes.map(name => "."+name).join("") + (path ? " > "+path : "");
+      const active = current.getAttribute?.("aria-current") === "true" ? '[aria-current="true"]' : "";
+      path = tag + classes.map(name => "."+name).join("") + active + (path ? " > "+path : "");
       if (!validSelector(path)) break;
       const matches = document.querySelectorAll(path);
       if (matches.length >= 1 && matches.length <= 8 && Array.from(matches).includes(element)) {
-        const result = {selector: path, text: text(element), matches: matches.length};
+        const result = {selector: path, matches: matches.length, attribute, text: ""};
+        if (player) result.player_id = playerState(element).id;
+        else result.text = attribute === "text" ? text(element) : (element.getAttribute(attribute) || "").slice(0, MAX_TEXT);
         if (matches.length === 1) return result;
         fallback ||= result;
       }
@@ -139,7 +145,7 @@
         try {
           for (const video of document.querySelectorAll(selector)) {
             if (output.players.length >= 16) break;
-            if (!(video instanceof HTMLVideoElement) || seen.has(video) ||
+            if (!(video instanceof HTMLVideoElement) || !publicElement(video) || seen.has(video) ||
                 !finite(video.currentTime, 0, 864000) || !finite(video.duration, .001, 864000) ||
                 !finite(video.playbackRate, .1, 16)) continue;
             seen.add(video);

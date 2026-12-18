@@ -5,7 +5,7 @@ from dataclasses import asdict
 import pytest
 
 from src.browser.detectors import DetectorRegistry, PageContext
-from src.browser.official import CUSTOM_ID, packages, steps
+from src.browser.official import packages, steps
 from src.core.integrations import IntegrationManager, IntegrationRuntime, digest, registry, validate
 
 
@@ -28,23 +28,21 @@ CASES = [
     *[(f"https://{host}/watch/example", "Example Episode 5", {}) for host in (
         "primevideo.com", "disneyplus.com", "wco.example", "wcostream.example", "wcofun.example",
         "watchcartoononline.example", "animetwist.example", "wcoflix.tv", "kaa.lt")],
-    ("https://my-anime.example/watch/example", "Example Episode 5", {}),
 ]
 
 
-def managed(tmp_path, custom=None):
+def managed(tmp_path):
     runtime = IntegrationRuntime(tmp_path / "private.sqlite3")
     runtime.refresh("Alice")
-    detector = DetectorRegistry(custom_sites=custom)
+    detector = DetectorRegistry()
     detector.integration_runtime = runtime
     return detector, runtime
 
 
 @pytest.mark.parametrize("url,title,extra", CASES)
 def test_every_original_family_and_alias_retains_output(tmp_path, url, title, extra):
-    custom = [{"host": "my-anime.example", "name": "My anime"}]
-    old = DetectorRegistry(custom)
-    current, runtime = managed(tmp_path, custom)
+    old = DetectorRegistry()
+    current, runtime = managed(tmp_path)
     context = PageContext(url, title, **extra)
     original, migrated = old.detect(context), current.detect(context)
     assert original is not None and migrated is not None
@@ -104,7 +102,7 @@ def test_preinstalled_default_and_once_only_preserve_disabled_settings_and_unins
     row["body"]["settings"] = {"custom": "preserve"}
     old.store.put("integrations", row["identity"] if "identity" in row else "retrocrush-episodes", row["body"])
     manager = IntegrationManager(path, "Alice")
-    assert len(manager.installed()) == 17
+    assert len(manager.installed()) == 16
     migrated = manager.installed()["retrocrush-episodes"]["body"]
     assert not migrated["enabled"] and migrated["package"]["version"] == "1.0.0"
     assert migrated["settings"] == {"custom": "preserve"}
@@ -140,8 +138,14 @@ def test_disable_removes_actual_detector_and_its_duplicate_fallback(tmp_path):
 
 
 def test_custom_overlap_preferences_priorities_and_account_boundaries(tmp_path):
+    from src.config import ConfigManager
+    from src.core.migrations.custom_sites import migrate_sites, site_package
     custom = [{"host": "crunchyroll.com", "name": "My override"}]
-    detector, runtime = managed(tmp_path, custom)
+    cfg = ConfigManager(tmp_path / "config.json")
+    cfg.set(anilist_username="Alice", custom_sites=custom)
+    migrate_sites(cfg, tmp_path / "private.sqlite3")
+    CUSTOM_ID = site_package(custom[0])["id"]
+    detector, runtime = managed(tmp_path)
     manager = IntegrationManager(runtime.path, "Alice")
     context = PageContext("https://crunchyroll.com/watch/example", "Example Episode 5")
     assert detector.detect(context).website == "Crunchyroll"
@@ -218,7 +222,7 @@ def test_generic_gogo_fallback_priority_is_retained():
     rows = [(priority, identity) for priority, identity, _ in steps()]
     assert rows.count((400, "official-gogoanime")) == 1
     assert rows.count((1108, "official-gogoanime")) == 1
-    assert len(rows) == 17 and len(packages()) == 16
+    assert len(rows) == 16 and len(packages()) == 15
 
 
 def test_incompatible_newest_version_does_not_hide_compatible_update(tmp_path):

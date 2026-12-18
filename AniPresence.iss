@@ -14,7 +14,7 @@
 ; %APPDATA%\AniPresence and is intentionally left untouched on uninstall.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "4.1.3"
+  #define MyAppVersion "4.2.0"
 #endif
 
 #define MyAppName "AniPresence"
@@ -40,6 +40,13 @@ UninstallDisplayIcon={app}\anipresence-orbit.ico
 UninstallDisplayName={#MyAppName}
 CloseApplications=yes
 RestartApplications=no
+ChangesAssociations=yes
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\anipresence"; ValueType: string; ValueName: ""; ValueData: "URL:AniPresence Marketplace"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\anipresence"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\anipresence\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"
+Root: HKCU; Subkey: "Software\Classes\anipresence\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --marketplace ""%1"""
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -49,6 +56,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "runapp"; Description: "&Launch {#MyAppName} after finishing"; GroupDescription: "Startup:"; Flags: checkedonce
 
 [InstallDelete]
+Type: files; Name: "{app}\_internal\assets\integrations\icons\official-custom-sites.svg"
 Type: files; Name: "{app}\_internal\assets\integrations\webtoon-1.0.0.json"
 
 [Files]

@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from anipresence_sdk.community import PACKAGES, STABLE
+from anipresence_sdk.community import CREATIVE, PACKAGES, STABLE
 from anipresence_sdk.packages import MAX_ARCHIVE, read_package
 from anipresence_sdk.trust import MAX_REGISTRY, _https, authorize_package, verify
 from anipresence_sdk.validation import canonical, compatible, permission_changes, read_json, settings, version
@@ -90,6 +90,8 @@ def check_package_url(root, record):
         raise ValueError("Package URL is outside the provisioned download domains")
     if root["url"] == STABLE and record["url"] != f"{PACKAGES}{record['id']}-{record['version']}.apext":
         raise ValueError("Package URL is outside the official package directory or has the wrong filename")
+    if root["url"] == CREATIVE and record["url"] != f"{PACKAGES}{record['id']}-{record['version']}.apcontent":
+        raise ValueError("Unexpected creative package address")
 
 
 def download_https(url, limit, cancel=None):
@@ -215,7 +217,7 @@ class RegistryStore:
                     if verified["sha256"] != previous["sha256"]:
                         raise ValueError("Registry sequence was reused with different contents")
             for record in verified["payload"]["packages"]:
-                if root["url"] == STABLE:
+                if root["url"] in (STABLE, CREATIVE):
                     check_package_url(root, record)
                 prior = db.execute("""SELECT digest FROM extension_versions
                     WHERE source=? AND identity=? AND version=?""",
@@ -252,7 +254,7 @@ class RegistryStore:
         if row:
             raise ValueError("Extension revoked: "+row["reason"])
 
-    def download(self, source, identity, target, cancel=None):
+    def download(self, source, identity, target, cancel=None, *, supplied=None):
         with self.store.connect() as db:
             current = self._current(db, source)
             self._revoked(db, source, identity, target)
@@ -263,7 +265,8 @@ class RegistryStore:
             existing = db.execute("SELECT archive FROM extension_artifacts WHERE digest=?",
                                   (record["sha256"],)).fetchone()
         check_package_url(self.sources[source], record)
-        raw = bytes(existing["archive"]) if existing else self.transport(record["url"], record["size"], cancel)
+        raw = supplied if supplied is not None else (
+            bytes(existing["archive"]) if existing else self.transport(record["url"], record["size"], cancel))
         checkpoint(cancel)
         package = read_package(raw, record["sha256"])
         authorize_package(current, package)

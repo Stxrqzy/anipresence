@@ -72,7 +72,7 @@ class Config:
     streaming_site: str = "ani.pm"
     streaming_search_url: str = ""
     navigation_version: int = 3
-    ui_layout: str = "cinema"       # V1 classic | V2 modern | V3 cinema
+    ui_layout: str = "cinema"       # Compatibility key for older backups.
     sidebar_hidden: bool = False
     sidebar_mode: str = "automatic"
     sidebar_order: list = field(default_factory=list)
@@ -132,7 +132,7 @@ class Config:
     anilist_client_secret: str = field(default="", repr=False)
     anilist_sync_account: str = ""
     anilist_last_sync: float = 0.0
-    custom_sites: list = field(default_factory=list)   # [{"name": str, "host": str}]
+    custom_sites: list = field(default_factory=list)   # Pending legacy import only.
     hide_adult_content: bool = True
     update_feed_url: str = "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     auto_check_updates: bool = True
@@ -178,10 +178,7 @@ class ConfigManager:
             self.data = Config(**valid)
         except (json.JSONDecodeError, TypeError, ValueError):
             return
-        if self.data.ui_layout not in ("modern", "classic", "cinema"):
-            self.data.ui_layout = "modern"
-        if "ui_layout" not in raw:
-            self.data.ui_layout = "modern"
+        self.data.ui_layout = "cinema"
         if self.data.cover_source not in ("tmdb", "anilist"):
             self.data.cover_source = "tmdb"
         if raw.get("navigation_version", 1) < 2:
@@ -222,12 +219,14 @@ class ConfigManager:
                 self.save()
             except (OSError, CredentialError):
                 self.credential_error = "Credential migration could not be saved; the original configuration is retained."
-        elif migrate_feed and not self.credential_error:
+        elif (migrate_feed or raw.get("ui_layout") != "cinema") and not self.credential_error:
             # A normal launch may never change any settings. Persist the new
             # default now, without reserializing credentials or unrelated fields.
             from anipresence_sdk.packages import atomic_write
             persisted = json.loads(original)
-            persisted["update_feed_url"] = self.data.update_feed_url
+            persisted["ui_layout"] = "cinema"
+            if migrate_feed:
+                persisted["update_feed_url"] = self.data.update_feed_url
             if self.path.read_bytes() == original:
                 atomic_write(self.path, json.dumps(persisted, indent=2).encode("utf-8"))
 
@@ -259,6 +258,8 @@ class ConfigManager:
     def set(self, **kwargs):
         """Update one or more fields and persist only if something changed."""
         with self._lock:
+            if "ui_layout" in kwargs:
+                kwargs["ui_layout"] = "cinema"
             valid = {f.name for f in fields(Config)}
             previous = {}
             for key, value in kwargs.items():

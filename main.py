@@ -17,23 +17,44 @@ from src.logger import setup_logging
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="AniPresence")
+    # A protocol invocation must never set --config, Qt switches or other flags.
+    parser = argparse.ArgumentParser(prog="AniPresence", allow_abbrev=False)
+    parser.add_argument("--marketplace", default="", help=argparse.SUPPRESS)
     parser.add_argument("--config", default=None, help="path to an explicit config.json")
     parser.add_argument("--debug", action="store_true", help="enable verbose logging")
     parser.add_argument("--port", type=int, default=None, help="override Chrome debugging port")
     parser.add_argument("--autostart", action="store_true", help="launched by Windows startup (starts in tray)")
     args = parser.parse_args()
 
-    setup_logging(APP_DIR / "logs", debug=args.debug)
-
     from src.core.migrations.startup import prepare_profile
     from pathlib import Path
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+    from src.ui.instance import DesktopInstance
+    from src.windows_identity import configure_taskbar_identity
+    if not QApplication.instance():
+        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+        )
+        configure_taskbar_identity()
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    app.setApplicationName("AniPresence")
+    try:
+        if any(arg.split("=", 1)[0] == "--marketplace" for arg in sys.argv[1:]):
+            if not args.marketplace or sys.argv[1:] != ["--marketplace", args.marketplace]:
+                raise ValueError("Invalid Marketplace link.")
+        instance = DesktopInstance(Path(args.config) if args.config else APP_DIR / "config.json")
+        if not instance.start(args.marketplace, args.autostart):
+            return 0
+    except (OSError, ValueError) as exc:
+        QMessageBox.warning(None, "AniPresence", str(exc))
+        return 1
+    setup_logging(APP_DIR / "logs", debug=args.debug)
     try:
         prepare_profile(Path(args.config) if args.config else APP_DIR / "config.json", APP_DIR / "private.sqlite3")
         cfg = ConfigManager(args.config)
     except (OSError, ValueError, sqlite3.Error) as exc:
-        from PySide6.QtWidgets import QApplication, QMessageBox
-        app = QApplication.instance() or QApplication(sys.argv)
         QMessageBox.critical(None, "AniPresence · Profile migration stopped",
                              "Profile preparation could not finish. Background workers have not started.\n\n"
                              + str(exc) + "\n\nOriginal data or its verified recovery archive has been retained.")
@@ -41,11 +62,6 @@ def main():
     if cfg.data.start_windows and not cfg.credential_error:
         from src.startup import enable_startup
         enable_startup()  # keep the registry entry in sync (e.g. moved exe)
-
-    # Import Qt lazily so a broken GUI install doesn't mask config problems.
-    from PySide6.QtGui import QGuiApplication
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QDialog
 
     from src.core.worker import ControllerWorker
     from src.theme import resolve_theme
@@ -55,15 +71,6 @@ def main():
 
     resolved_theme = resolve_theme(cfg.data.theme)
 
-    # Scale DPI by exact fractions (125%, 150%, …) instead of rounding up to
-    # whole steps, so the traffic lights, resizing and text stay crisp.
-    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
-        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-    )
-    from src.windows_identity import configure_taskbar_identity
-    configure_taskbar_identity()
-    app = QApplication(sys.argv)
-    app.setApplicationName("AniPresence")
     if cfg.credential_error:
         from PySide6.QtWidgets import QMessageBox
         QMessageBox.critical(None, "AniPresence · Credentials unavailable", cfg.credential_error)
@@ -116,7 +123,9 @@ def main():
         app.processEvents()
         time.sleep(0.005)
 
+    instance.attach(window)
     exit_code = app.exec()
+    instance.close()
     worker.request_stop()
     worker.wait(4000)
     sys.exit(exit_code)

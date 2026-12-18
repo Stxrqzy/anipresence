@@ -1,5 +1,92 @@
 # 4.x implementation and verification ledger
 
+## 4.2.0 · The Ecosystem Update
+
+See the [release notes](../RELEASE_4.2.0.md), [Marketplace operations](../../marketplace/README.md)
+and [registry approval procedure](../community/SETUP.md).
+
+### Public services
+
+- Deployed the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)
+  with its own Worker and D1. `python marketplace/verify.py` compared 77 public
+  assets and checked all 34 package routes. HEAD verified 18 digests without
+  adding downloads; 16 bundled detectors correctly had no download.
+- Chrome exercised 60 page and viewport combinations at 320, 390, 768 and
+  1366 px. A further 152 checks on the final deployment covered every item,
+  developer and privacy guides, stats and publishers at those widths. All 34
+  desktop links and download visibility checks passed, with no browser errors
+  or horizontal overflow.
+- A production sign-in through the API verified an owner-authorized temporary
+  GitHub gist, the account's numeric ID, moderator role, session and logout.
+  The gist was deleted and removal confirmed. Missing or mismatched proofs
+  were rejected. No test ratings, reviews, votes or moderation actions were
+  posted. Ten Node/SQLite tests used simulated GitHub responses for these
+  operations, including single-use verification, rate limits and replay.
+- `python scripts/check_marketplace.py` verified stable sequence 3 with
+  `anipresence-registry-v1`, AnimeX and ReAnime 1.0.0. It expires **2027-01-12
+  18:51:35 UTC**. The separate creative feed awaits its first owner-approved
+  signing. All 16 official `.apcontent` files match the desktop's canonical bytes.
+- Live AniList queries returned Frieren (154587) and Violet Evergarden (21827)
+  for comparison and recommendations seeded by Cowboy Bebop. Gemini transport,
+  cancellation, grounding, privacy and fallback used controlled responses.
+- Companion health still reports 4.1.2, multiple pairings, client-direct
+  transport and web OAuth off. Its 24 tests use local fixtures. The Marketplace
+  deployment did not change Companion or its database.
+
+### Windows, Bridge and tools
+
+- The full Windows Python suite passed: **932 tests** in one run.
+- 71 isolated Qt checks passed. UI captures included compact 665×590 and
+  1240×820 windows. The activity tests isolate process-wide privacy state and
+  registered test credentials so earlier accounts cannot affect later journals.
+- `python scripts/check_protocol.py` exercised the source entry point with
+  disposable profiles, real subprocesses and live signed ReAnime. The four
+  approved installs covered cold start, running, tray-hidden and minimized
+  activation. It checked one extension receipt and three creative receipts.
+- `scripts/check_browser_overlay.py` used Chrome with Bridge 2.2.0, a separate
+  profile and local media. Cross-origin iframe playback, bookmarks, pause,
+  seek, fullscreen, popup, side panel and desktop timestamp restore passed.
+  The desktop now drains bounded unused POST data after responding, avoiding
+  Windows connection resets. A 250-request loop confirmed the responses.
+- `python scripts/check_browser_builder.py` requires Chrome and Python
+  Playwright. It ran the real Bridge and SDK on a synthetic page served by
+  Playwright. It selected text, an attribute and the HTML5 player, rejected
+  form input and an untrusted click, and replayed the sanitized capture.
+- The SDK documentation build produced 17 topics. Registry tooling passed
+  nine tests and 16 detector fixtures; the template passed two fixtures.
+  Community creative signatures and revocations used isolated test keys.
+  A clean staging checkout reproduced the deployed catalogue. The Windows
+  registry preflight correctly flagged line-ending and compression differences.
+  Repacking the unmodified Git source bytes with standard zlib reproduced both
+  signed extension SHA-256 digests. See [build requirements](../community/SETUP.md).
+
+### Installer
+
+- `scripts/build.ps1` produced `AniPresence-Setup-4.2.0.exe`. Inno integrity and
+  extraction passed. `scripts/check_package.py` matched all 319 application files,
+  verified 112 required frozen modules and found 16 detector icons. The entry
+  point and 50 changed modules matched the staged code. Each unsigned
+  Bridge 2.2.0 archive contained 13 files and excluded runtime settings.
+- Six disposable clean and legacy-profile launches exited successfully. A
+  profile created by the 4.1.3 executable retained its protected credentials,
+  update preferences and 16 current detectors through upgrade and restart.
+  The eligible custom site became a local detector; the original entries
+  remained recoverable. Windows UI Automation approved a signed ReAnime
+  installation in the extracted executable, declined a theme requested by a
+  second process and verified both outcomes in the disposable database.
+- Installer SHA-256:
+  `52e889f54d5fa5fdf736cfe7ad02a987f4bf43767c24d74285a51786ddac2c7d`.
+
+### Remaining live checks
+
+Interactive Windows installation, shell registration, shortcuts and uninstall
+were not exercised. The tests used an extracted payload and direct protocol
+arguments. Authenticated Netflix playback, real Discord display, Gemini
+generation, paired AniList writes, public review and moderation changes,
+physical controllers and touchscreens still require live checks.
+Automated Worker deployment needs the [environment credentials and opt-in](../../marketplace/README.md);
+manual registry signing remains required.
+
 ## 4.1.3 · Darker desktop theme
 
 - 35 focused tests passed. With Midnight Violet, Classic, Modern and Cinema

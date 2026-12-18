@@ -1,9 +1,9 @@
 """In-app details with bounded episode pages and asynchronous metadata/artwork."""
 from PySide6.QtCore import Qt, QRectF, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath
-from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QVBoxLayout, QHBoxLayout,
-                              QGridLayout, QLabel, QPushButton, QComboBox, QSizePolicy, QAbstractButton)
-from ..anime.details import load_details, known_episode_count
+from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QHBoxLayout,
+                              QLabel, QPushButton, QComboBox, QAbstractButton)
+from ..anime.details import load_details
 from .tasks import LatestTask
 from .poster import draw_filled_pixmap
 from .theme_art import surface_color
@@ -20,7 +20,7 @@ class ImageReveal:
 
     def opacity(self, key):
         window=self.widget.window()
-        enabled=hasattr(window,"cfg") and window.cfg.data.ui_layout=="cinema" and window.cfg.data.smooth_animations
+        enabled=hasattr(window,"cfg") and window.cfg.data.smooth_animations
         if key!=self.key:
             self.key=key;self.animation.stop()
             if enabled:self.animation.start()
@@ -110,11 +110,11 @@ class Artwork(QWidget):
 
     def paintEvent(self, event):
         pm = self.pixmap()
-        cinema=hasattr(self.window(),"cfg") and self.window().cfg.data.ui_layout=="cinema"
+        in_app = hasattr(self.window(), "cfg")
         if pm.isNull():
             if not self.fit:
                 p = QPainter(self)
-                if cinema:
+                if in_app:
                     loading=self.url and self.url not in getattr(self.window(),"_poster_failed",set())
                     artwork_placeholder(p,QRectF(self.rect()),self.window()._applied_theme=="light",
                                         "Loading artwork…" if loading else "No image available")
@@ -125,14 +125,14 @@ class Artwork(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        if cinema and not self.fit:artwork_placeholder(p,QRectF(self.rect()),self.window()._applied_theme=="light")
+        if in_app and not self.fit:artwork_placeholder(p,QRectF(self.rect()),self.window()._applied_theme=="light")
         p.setOpacity(self.reveal.opacity((self.url,self.fallback_url,pm.cacheKey())))
         if self.fit:
             size = pm.size().scaled(self.size(), Qt.KeepAspectRatio)
             p.drawPixmap(QRectF(0, (self.height()-size.height())/2, size.width(), size.height()), pm, QRectF(pm.rect()))
         else:
             draw_filled_pixmap(p, QRectF(self.rect()), pm, 12)
-        if cinema and self.using_fallback:
+        if self.using_fallback:
             p.setOpacity(1);p.fillRect(QRectF(0,self.height()-24,self.width(),24),QColor(0,0,0,150))
             p.setPen(Qt.white);p.drawText(QRectF(4,self.height()-24,self.width()-8,24),Qt.AlignCenter,"Series artwork")
         if self.watched and not hasattr(self,"episode_toggle"):watched_badge(p,QRectF(self.width()-42,10,32,32))
@@ -186,44 +186,25 @@ class DetailsPage(QScrollArea):
         self.history = []
         self.cards = []
         self.setObjectName("scroller")
-        host = QWidget(); host.setObjectName("surfaceContent")
-        self.body = QVBoxLayout(host); self.body.setSpacing(18)
-        self.setWidget(host)
-        bar = QHBoxLayout()
-        back = QPushButton("← Back"); back.setObjectName("ghost"); back.clicked.connect(self.go_back)
         self.notice = text()
         self.retry = QPushButton("Retry"); self.retry.clicked.connect(lambda: self.open(self.entry, remember=False))
-        bar.addWidget(back); bar.addWidget(self.notice, 1); bar.addWidget(self.retry)
         self.franchise = QPushButton("Franchise")
         self.franchise.clicked.connect(self.open_franchise)
-        bar.addWidget(self.franchise)
         self.people = QPushButton("People")
-        self.people.clicked.connect(self.open_people); bar.addWidget(self.people)
+        self.people.clicked.connect(self.open_people)
         self.journal = QPushButton("Journal")
-        self.journal.clicked.connect(self.open_journal); bar.addWidget(self.journal)
-        self.body.addLayout(bar)
-        extras = QHBoxLayout()
-        for widget in (self.people, self.journal):
-            bar.removeWidget(widget); extras.addWidget(widget)
+        self.journal.clicked.connect(self.open_journal)
         self.music = QPushButton("Music"); self.music.clicked.connect(self.open_music)
         self.spoiler_reveal = QPushButton("Reveal spoilers"); self.spoiler_reveal.setCheckable(True)
         self.spoiler_reveal.toggled.connect(self.refresh_spoilers)
-        extras.addWidget(self.music); extras.addWidget(self.spoiler_reveal); extras.addStretch()
         self.queue = QPushButton("Queue")
         self.queue.clicked.connect(lambda: self.window()._open_organization(entry=self.entry) if self.entry else None)
-        extras.insertWidget(0, self.queue)
         self.bookmarks = QPushButton("Bookmarks")
         self.bookmarks.clicked.connect(lambda: self.window()._open_bookmarks(self.entry) if self.entry else None)
-        self.body.addWidget(self.bookmarks)
         self.timeline = QPushButton("Smart Episode Timeline")
         self.timeline.clicked.connect(self.open_timeline)
-        self.body.addWidget(self.timeline)
-        self.body.addLayout(extras)
-        self.hero = Hero()
-        hero_layout = QHBoxLayout(self.hero); hero_layout.setContentsMargins(24, 28, 24, 28); hero_layout.setSpacing(28)
-        self.poster = Artwork(); self.poster.setFixedSize(180, 270); hero_layout.addWidget(self.poster, 0, Qt.AlignTop)
-        info = QVBoxLayout()
-        self.logo = Artwork(fit=True); self.logo.setFixedHeight(100); self.logo.hide()
+        self.poster = Artwork()
+        self.logo = Artwork(fit=True)
         self.title = text("", "titleLabel")
         self.metadata = text()
         self.synopsis = text("", "detailSynopsis")
@@ -231,29 +212,14 @@ class DetailsPage(QScrollArea):
         self.expand = QPushButton("More"); self.expand.setObjectName("ghost")
         self.expand.clicked.connect(self.toggle_synopsis)
         self.expanded = False
-        self.watch = QPushButton("Watch"); self.watch.setObjectName("primaryAction")
-        self.watch.clicked.connect(lambda: self.window()._watch_anime(self.entry))
-        for widget in (self.logo, self.title, self.metadata, self.synopsis, self.expand, self.watch):
-            info.addWidget(widget)
-        info.addStretch()
-        hero_layout.addLayout(info, 1); self.body.addWidget(self.hero)
-        episode_bar = QHBoxLayout()
-        episode_bar.addWidget(text("Episodes", "cardHeading"))
+        self.watch = QPushButton("Watch")
         self.ranges = QComboBox(); self.ranges.currentIndexChanged.connect(self.render_episodes)
         self.ranges.setMinimumContentsLength(12)
         self.ranges.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        episode_bar.addStretch(); episode_bar.addWidget(self.ranges)
-        self.body.addLayout(episode_bar)
         from .arcs import ArcNavigator
         self._arc_numbers = None
         self.arc_navigator = ArcNavigator(self)
-        self.body.addWidget(self.arc_navigator)
-        self.episode_note = text(); self.body.addWidget(self.episode_note)
-        self.episodes_layout = QGridLayout(); self.episodes_layout.setSpacing(12); self.body.addLayout(self.episodes_layout)
-        self.body.addWidget(text("Related anime", "cardHeading"))
-        self.related_host = QWidget(); self.related_host.setObjectName("surfaceContent")
-        self.related_layout = QGridLayout(self.related_host); self.body.addWidget(self.related_host)
-        self.body.addStretch()
+        self.episode_note = text()
         self.result_ready.connect(self.receive)
         self.task = LatestTask(self)
         self.task.completed.connect(self.receive)
@@ -262,7 +228,7 @@ class DetailsPage(QScrollArea):
         self.edit_message=text();feedback.addWidget(self.edit_message,1)
         self.undo_button=QPushButton("Undo");feedback.addWidget(self.undo_button)
         self.undo_button.clicked.connect(self.undo_episode)
-        self.body.insertWidget(1,self.edit_feedback);self.edit_feedback.hide()
+        self.edit_feedback.hide()
         self._episode_undo=None
 
     def open(self, entry, remember=True):
@@ -332,48 +298,6 @@ class DetailsPage(QScrollArea):
         self.notice.setText("Anime details · AniList")
         self.render()
 
-    def render(self):
-        self.title.setText(self.entry.get("title") or "Unknown title")
-        self.watch.setText(f"Continue · Episode {self.entry['episode']}" if self.entry.get("episode") else "Watch")
-        e = self.entry
-        self.metadata.setText("  ·  ".join(str(v) for v in (
-            f"Score {e['mean_score']/10:g}" if e.get("mean_score") else "",
-            e.get("season_year"), e.get("format"), f"{e['episodes']} episodes" if e.get("episodes") else "",
-            f"{e['duration']} min" if e.get("duration") else "",
-            ", ".join(e.get("genres") or []), ", ".join(e.get("studios") or [])) if v))
-        self.render_synopsis()
-        self.ranges.blockSignals(True); self.ranges.clear()
-        count = known_episode_count(e)
-        self.episode_count = count
-        for start in range(1, count+1, 12):
-            self.ranges.addItem(f"{start}–{min(count, start+11)}", start)
-        self.ranges.blockSignals(False)
-        self.ranges.setVisible(count > 12)
-        self.render_episodes()
-        self.arc_navigator.refresh()
-        self.clear_layout(self.related_layout)
-        for i, related in enumerate(e.get("related") or []):
-            card = QFrame(); card.setObjectName("card")
-            layout = QVBoxLayout(card)
-            art = Artwork(); art.url = related.get("cover") or ""; art.setFixedHeight(170)
-            button = QPushButton(related["title"]); button.setObjectName("ghost")
-            button.setMinimumWidth(0)
-            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            button.setToolTip(related["title"])
-            button.clicked.connect(lambda checked=False, row=related: self.open(row))
-            layout.addWidget(art); layout.addWidget(text(related["relation"])); layout.addWidget(button)
-            self.related_layout.addWidget(card, i//self.columns(), i%self.columns())
-        if not e.get("related"):
-            self.related_layout.addWidget(text("No related anime available."), 0, 0)
-        self.refresh_artwork()
-
-    @staticmethod
-    def clear_layout(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
     def render_synopsis(self):
         from .spoilers import policy
         if policy(self.window()).hides("description", self.entry, revealed=self.spoiler_reveal.isChecked()):
@@ -401,30 +325,6 @@ class DetailsPage(QScrollArea):
         if numbers is not None and start in numbers:
             return numbers[numbers.index(start):numbers.index(start)+12]
         return range(start, min(self.episode_count+1, start+12))
-
-    def render_episodes(self):
-        self.clear_layout(self.episodes_layout); self.cards = []
-        self.episode_note.setText("Episode artwork and descriptions from TMDB." if self.window().cfg.data.tmdb_credential
-                                  else "Add a TMDB credential in Settings → Artwork & metadata for episode images, descriptions and title logos.")
-        start = self.ranges.currentData()
-        if start is None:
-            self.episodes_layout.addWidget(text("Episode information is not available yet."), 0, 0)
-            return
-        for i, number in enumerate(self.episode_numbers()):
-            card = QFrame(); card.setObjectName("card")
-            layout = QVBoxLayout(card); layout.setSpacing(8)
-            art = Artwork(); art.setFixedHeight(130)
-            self.add_episode_toggle(art,number)
-            title = text(f"Episode {number}", "cardHeading")
-            description = text("Description unavailable.")
-            description.setMaximumHeight(58)
-            watch = QPushButton(f"Watch episode {number}"); watch.setObjectName("ghost")
-            watch.clicked.connect(lambda checked=False, ep=number: self.watch_episode(ep))
-            for widget in (art, title, description, watch):
-                layout.addWidget(widget)
-            self.cards.append((number, art, title, description, card))
-            self.episodes_layout.addWidget(card, i//self.columns(), i%self.columns())
-        self.refresh_artwork()
 
     def episode_state(self):
         from .playback import playback_state
@@ -501,7 +401,7 @@ class DetailsPage(QScrollArea):
         protected = shield.level != "off" and not self.spoiler_reveal.isChecked()
         state = self.episode_state() if protected else {}
         for number, art, title, description, card in self.cards:
-            request=self.window().cfg.data.ui_layout!="cinema" or (self.isVisible() and not art.visibleRegion().isEmpty())
+            request=self.isVisible() and not art.visibleRegion().isEmpty()
             row = self.window()._artwork.enrich(dict(self.entry, episode=number, episode_title=""), episode=True, priority=1,request=request)
             row.update({k: v for k, v in self.arc_navigator.episode_metadata(number).items() if v})
             reference = dict(self.entry, episode=number, progress=state.get("progress", 0))
@@ -518,18 +418,6 @@ class DetailsPage(QScrollArea):
         self.hero.update()
         for image in self.findChildren(Artwork):
             image.update()
-
-    def columns(self):
-        return max(1, min(3, self.viewport().width()//280))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.poster.setVisible(self.viewport().width() >= 700)
-        for i, (_, _, _, _, card) in enumerate(self.cards):
-            self.episodes_layout.addWidget(card, i//self.columns(), i%self.columns())
-        related = [self.related_layout.itemAt(i).widget() for i in range(self.related_layout.count())]
-        for i, card in enumerate(related):
-            self.related_layout.addWidget(card, i//self.columns(), i%self.columns())
 
     def go_back(self):
         if self.history:

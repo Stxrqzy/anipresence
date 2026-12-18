@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .community import resources
+from .extension_builder import BuilderPage
 from .tasks import LatestTask
 from .workspace_widgets import AccountDialog
 from ..core.integrations import IntegrationManager
@@ -23,21 +24,39 @@ class CreateExtensionDialog(AccountDialog):
         self.project = None
         form = QFormLayout()
         self.identity = QLineEdit("my-anime-extension")
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("Display name (defaults to the extension ID)")
+        self.author = QLineEdit()
+        self.author.setPlaceholderText("Publisher name")
         self.domain = QLineEdit("anime.example.com")
+        self.watch_path = QLineEdit("/watch/")
+        self.embedded = QLineEdit()
+        self.embedded.setPlaceholderText("Optional exact player host")
         self.template = QComboBox()
         from anipresence_sdk.templates import TEMPLATES
         self.template.addItems(TEMPLATES)
+        self.template.setCurrentText("html5")
+        self.template.currentTextChanged.connect(self.template_changed)
         self.directory = QLineEdit()
         self.directory.setPlaceholderText("Choose the parent folder for your new project")
         browse = QPushButton("Choose folder…")
         browse.clicked.connect(self.choose_directory)
         folder = QHBoxLayout(); folder.addWidget(self.directory, 1); folder.addWidget(browse)
         form.addRow("Extension ID", self.identity)
+        form.addRow("Display name", self.name)
+        form.addRow("Author", self.author)
         form.addRow("Exact site domain", self.domain)
         form.addRow("Template", self.template)
+        form.addRow("Watch path starts with", self.watch_path)
+        form.addRow("Embedded player", self.embedded)
         form.addRow("Parent folder", folder)
-        self.body.addLayout(form)
-        note = QLabel("Includes manifest, rules, icon, documentation, license, changelog, fixtures and PR checks.")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        fields = QWidget(); fields.setLayout(form); scroll.setWidget(fields)
+        self.body.addWidget(scroll, 1)
+        note = QLabel("Use html5 for the visual picker and playback clock. Enter the watch path from an episode URL, "
+                      "e.g. /episodes/. Other templates use their own page filters and permissions.")
         note.setWordWrap(True); self.body.addWidget(note)
         self.body.addWidget(resources(self, "Templates & developer resources"))
         self.body.addStretch()
@@ -46,6 +65,10 @@ class CreateExtensionDialog(AccountDialog):
         self.create.clicked.connect(self.generate)
         self.body.addWidget(self.create)
         self.task = LatestTask(self); self.task.completed.connect(self.created)
+
+    def template_changed(self, template):
+        self.watch_path.setEnabled(template == "html5")
+        self.embedded.setEnabled(template == "html5")
 
     def choose_directory(self):
         value = QFileDialog.getExistingDirectory(self, "New project parent folder")
@@ -63,8 +86,10 @@ class CreateExtensionDialog(AccountDialog):
             self.notice.setText("Choose a valid extension ID and an existing parent folder.")
             return
         template, domain = self.template.currentText(), self.domain.text().strip()
+        options = {"display_name": self.name.text().strip() or identity, "author": self.author.text().strip(),
+                   "watch_path": self.watch_path.text().strip(), "embedded_domain": self.embedded.text().strip()}
         self.create.setEnabled(False)
-        self.task.submit(self.generation, lambda: create(parent / identity, template, identity, domain))
+        self.task.submit(self.generation, lambda: create(parent / identity, template, identity, domain, **options))
 
     def created(self, generation, result):
         if not self.current_account() or generation != self.generation:
@@ -81,7 +106,7 @@ class ExtensionStudioDialog(AccountDialog):
     def __init__(self, owner, project=None):
         super().__init__(owner, "Developer Studio")
         self.notice.setText("Local declarative Extensions · shared CLI validation · no script execution")
-        self.resize(920, 760)
+        self.resize(1020, 850)
         self.project = None
         self.files = {}
         self.selected_file = None
@@ -91,10 +116,14 @@ class ExtensionStudioDialog(AccountDialog):
         self.live_capture = None
         self.picker_id = None
         self.picked = None
+        self.runtime = None
+        self.target_receipts = []
+        self.picker_epoch = 0
         top = QHBoxLayout()
         self.location = QLineEdit(); self.location.setReadOnly(True)
         self.location.setPlaceholderText("Open an extension folder or package")
         top.addWidget(self.location, 1)
+        top.addWidget(self.button("New…", self.create_project))
         self.open_button = QPushButton("Open folder…"); self.open_button.clicked.connect(self.open_folder)
         top.addWidget(self.open_button)
         package = QPushButton("Import package…"); package.clicked.connect(self.import_package)
@@ -114,7 +143,8 @@ class ExtensionStudioDialog(AccountDialog):
         editor_layout.addWidget(self.file_choice)
         self.editor = QPlainTextEdit(); self.editor.setAccessibleName("Extension JSON editor")
         editor_layout.addWidget(self.editor, 1)
-        self.tabs.addTab(editor_page, "Project")
+        self.editor_page = editor_page
+        self.tabs.addTab(editor_page, "Advanced · JSON")
         self.inspector = QPlainTextEdit(); self.inspector.setReadOnly(True)
         self.inspector.setAccessibleName("Validated extension manifest and collection plan")
         self.tabs.addTab(self.inspector, "Inspector")
@@ -125,6 +155,7 @@ class ExtensionStudioDialog(AccountDialog):
         live_note.setWordWrap(True); live_layout.addWidget(live_note)
         target_bar = QHBoxLayout()
         self.targets = QComboBox(); self.targets.setAccessibleName("Authorized browser tab")
+        self.targets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         target_bar.addWidget(self.targets, 1)
         refresh_targets = QPushButton("Find matching tabs"); refresh_targets.clicked.connect(self.find_targets)
         target_bar.addWidget(refresh_targets); live_layout.addLayout(target_bar)
@@ -146,14 +177,20 @@ class ExtensionStudioDialog(AccountDialog):
         inspection.setFrameShape(QScrollArea.NoFrame)
         inspection.setWidgetResizable(True)
         inspection.setWidget(live)
+        self.inspection = inspection
         self.tabs.addTab(inspection, "Live inspection")
         self.results = QPlainTextEdit(); self.results.setReadOnly(True)
         self.results.setAccessibleName("Fixture and packaging results")
         self.tabs.addTab(self.results, "Tests")
+        self.builder = BuilderPage(self)
+        self.tabs.insertTab(0, self.builder, "Visual builder")
+        self.tabs.setCurrentWidget(self.builder)
+        self.targets.currentIndexChanged.connect(self.target_changed)
+        self.tabs.currentChanged.connect(self.tab_changed)
         self.body.addWidget(self.tabs, 1)
         self.buttons = []
         for actions in (
-                (("Save JSON", self.save), ("Validate / Test", self.test), ("Import disabled", self.import_project)),
+                (("Save draft", self.save), ("Validate / Test", self.test), ("Import disabled", self.import_project)),
                 (("Package…", self.package), ("Open in default editor", self.external_editor),
                  ("Open project folder", self.external_folder)),
                 (("Prepare submission…", self.prepare_submission),)):
@@ -177,9 +214,7 @@ class ExtensionStudioDialog(AccountDialog):
 
     def reject(self):
         self.cancel.set()
-        self.cancel_picker()
-        self.live_capture = None
-        self.live_preview.clear()
+        self.clear_targets()
         self.timer.stop()
         self.task.cancel_pending()
         super().reject()
@@ -203,28 +238,52 @@ class ExtensionStudioDialog(AccountDialog):
         if result.get("unchanged"):
             return
         if "targets" in result:
-            self.targets.clear()
-            for target in result.pop("targets"):
-                self.targets.addItem(target["title"]+" · "+target["url"], target["tab"])
+            self.clear_targets()
+            targets = result.pop("targets")
+            service = self.owner.controller.extension_developer
+            for target in targets:
+                if not service.valid_capture(target, refresh=False):
+                    continue
+                self.target_receipts.append(target)
+                for combo in (self.targets, self.builder.targets):
+                    combo.addItem(target["title"]+" · "+target["url"], target["tab"])
+            if not self.target_receipts:
+                result["message"] = "No matching tabs. Open the exact site, reload Bridge 2.2.0 and refresh the page, then retry."
         if "capture" in result:
             capture = result.pop("capture")
-            if not self.owner.controller.extension_developer.valid_capture(capture, refresh=False):
+            if (not self.targets.currentData() or self.target() != (capture["tab"], capture["binding"])
+                    or not self.owner.controller.extension_developer.valid_capture(capture, refresh=False)):
                 self.notice.setText("Account, privacy or extension session changed. Capture again.")
                 return
             self.live_capture = capture
+            self.cancel_picker()
             self.live_preview.setPlainText(json.dumps(capture["fixture"], indent=2, ensure_ascii=False))
         if "picker_id" in result:
-            self.picker_id = result.pop("picker_id")
+            identity = result.pop("picker_id")
+            if result.pop("picker_epoch") != self.picker_epoch:
+                self.owner.controller.extension_developer.cancel(identity)
+                return
+            self.picker_id = identity
+            self.builder_pick = result.pop("builder_pick")
         if "files" in result:
             self.files = result.pop("files")
             self.fingerprint = result.pop("fingerprint")
-            self.inspector.setPlainText(json.dumps(result.pop("inspection"), indent=2, ensure_ascii=False))
+            inspection = result.pop("inspection")
+            self.inspector.setPlainText(json.dumps(inspection, indent=2, ensure_ascii=False))
             if result.pop("reload_editor", False):
+                self.clear_targets()
+                self.runtime = self.project_runtime()
+                self.editor.document().setModified(False)
+                selected = self.selected_file or "rules.json"
                 self.file_choice.blockSignals(True)
                 self.file_choice.clear()
                 self.file_choice.addItems([name for name in sorted(self.files) if name.endswith(".json")])
+                self.file_choice.setCurrentText(selected)
                 self.file_choice.blockSignals(False)
                 self.select_file(self.file_choice.currentText())
+                self.builder.project_loaded(self.runtime, self.project.is_dir())
+        if "tests" in result and not result["tests"]["passed"]:
+            result["message"] = "Fixture checks failed. Open Tests for the rule checks and expected values."
         self.results.setPlainText(json.dumps(result, indent=2, ensure_ascii=False))
         self.notice.setText(result.get("message", "Validation completed. Fixture results are synthetic, not live certification."))
         self.owner.controller.integrations.checked = 0
@@ -246,10 +305,10 @@ class ExtensionStudioDialog(AccountDialog):
     def load_project(self, path):
         if self.task.running:
             return
-        self.cancel_picker()
-        self.live_capture = None
-        self.live_preview.clear()
-        self.targets.clear()
+        self.clear_targets()
+        self.builder.setEnabled(False)
+        self.builder.summary.setText("Loading project…")
+        self.runtime = None
         self.files = {}
         self.selected_file = None
         self.fingerprint = None
@@ -263,15 +322,23 @@ class ExtensionStudioDialog(AccountDialog):
         self.location.setText(str(self.project))
         self.submit(lambda: self.inspect_project(path, True))
 
+    def create_project(self):
+        if self.task.running or not self.current_account() or self.unsaved_draft():
+            return
+        dialog = CreateExtensionDialog(self.owner)
+        if dialog.exec() and dialog.project and self.current_account():
+            self.load_project(dialog.project)
+        dialog.deleteLater()
+
     def open_folder(self):
-        if self.task.running:
+        if self.task.running or self.unsaved_draft():
             return
         folder = QFileDialog.getExistingDirectory(self, "Open extension project")
         if folder:
             self.load_project(Path(folder))
 
     def import_package(self):
-        if self.task.running:
+        if self.task.running or self.unsaved_draft():
             return
         path, _ = QFileDialog.getOpenFileName(self, "Inspect extension package", "", "Extension packages (*.apext)")
         if path:
@@ -280,16 +347,41 @@ class ExtensionStudioDialog(AccountDialog):
     def select_file(self, name):
         if name not in self.files:
             return
+        if self.selected_file and self.editor.document().isModified() and name != self.selected_file:
+            self.file_choice.blockSignals(True)
+            self.file_choice.setCurrentText(self.selected_file)
+            self.file_choice.blockSignals(False)
+            self.notice.setText("Save or discard your draft before switching files.")
+            return
         self.selected_file = name
         self.editor.setPlainText(self.files[name].decode("utf-8"))
         self.editor.setReadOnly(not self.project or not self.project.is_dir())
         self.editor.document().setModified(False)
 
+    def discard_draft(self):
+        self.select_file(self.selected_file)
+        self.builder.reset()
+        self.builder.show_mapping()
+        self.notice.setText("Draft discarded. Showing saved rules.")
+
+    def draft_rules(self):
+        from anipresence_sdk.validation import read_json
+        if self.editor.document().isModified():
+            if self.selected_file != "rules.json":
+                raise ValueError("Save your JSON changes before mapping fields.")
+            return read_json(self.editor.toPlainText())
+        return read_json(self.files["rules.json"])
+
+    def set_rule_draft(self, rules):
+        self.file_choice.setCurrentText("rules.json")
+        self.editor.setPlainText(json.dumps(rules, indent=2, ensure_ascii=False))
+        self.editor.document().setModified(True)
+
     def save(self):
         if not self.project or not self.project.is_dir() or not self.selected_file:
             return
         path, name = self.project, self.selected_file
-        original = self.files[name]
+        original = self.files
         reload = self.reload.isChecked()
         raw = self.editor.toPlainText().encode("utf-8")
         def work():
@@ -297,8 +389,8 @@ class ExtensionStudioDialog(AccountDialog):
             from anipresence_sdk.validation import read_json
             from ..core.extension_registry import checkpoint
             files = read_folder(path)
-            if files.get(name) != original:
-                raise ValueError("This file changed on disk. Reopen the project before saving.")
+            if any(files.get(key) != original[key] for key in ("manifest.json", "rules.json", name)):
+                raise ValueError("The project changed on disk. Reopen it before saving.")
             # Validate the edited pair/fixture before replacing the local file.
             read_json(raw, 512000 if name.startswith("fixtures/") else 128000)
             files[name] = raw; validate_files(files)
@@ -308,24 +400,64 @@ class ExtensionStudioDialog(AccountDialog):
                 try:
                     self.manager().import_development(path, cancel=self.cancel, reload=True)
                 except ValueError as exc:
-                    raise ValueError("Local JSON saved; previous active version retained: "+str(exc)) from exc
-            return dict(self.inspect_project(path, True), message="Saved and validated local JSON.")
+                    return dict(self.inspect_project(path, True), message="Saved locally; previous active version retained: "+str(exc))
+            return dict(self.inspect_project(path, True), message=(
+                "Saved and reloaded. Find tabs again after the next Bridge report." if reload
+                else "Saved locally. Import disabled and enable again to preview these rules on the site."))
         self.submit(work)
 
     def test(self):
-        if self.project:
+        if not self.project:
+            return
+        self.tabs.setCurrentWidget(self.results)
+        if self.editor.document().isModified() and self.selected_file:
+            from anipresence_sdk.testing import run
+            files = dict(self.files)
+            files[self.selected_file] = self.editor.toPlainText().encode("utf-8")
+            self.submit(lambda: {"tests": run(files), "message": "Checked the unsaved draft against project fixtures."})
+        else:
             path = self.project
-            self.submit(lambda: self.inspect_project(path))
+            self.submit(lambda: self.inspect_project(path, True))
+
+    def unsaved_draft(self):
+        if self.editor.document().isModified():
+            self.notice.setText("Save or discard your draft first.")
+            return True
+        return False
+
+    def saved_project(self):
+        return bool(self.project and self.files) and not self.unsaved_draft()
 
     def import_project(self):
-        if not self.project:
+        if not self.saved_project():
             return
         path = self.project
         def work():
             from ..core.extension_registry import checkpoint
             checkpoint(self.cancel)
             result = self.manager().import_development(path, cancel=self.cancel)
-            return dict(result, message="Imported disabled. Enable this extension explicitly in Installed after reviewing its permissions.")
+            return dict(result, message="Imported disabled. Check the domains and permissions, then use Enable reviewed import.")
+        self.submit(work)
+
+    def enable_project(self):
+        if not self.saved_project():
+            return
+        manifest, fingerprint = self.runtime.manifest, self.fingerprint
+        identity = manifest["id"]
+        def work():
+            from ..core.extension_registry import checkpoint
+            manager = self.manager()
+            record = manager.catalogue.get((identity, manifest["version"]), {})
+            installed = manager.installed().get(identity)
+            if (not record.get("development") or record.get("package_sha256") != fingerprint
+                    or not installed or installed["body"].get("origin") != "development"
+                    or installed["body"].get("package") != record["package"]):
+                raise ValueError("Import this exact folder disabled before enabling it.")
+            # action() verifies against this manager's pinned catalogue and uses
+            # the installed revision, even if another import races our review.
+            checkpoint(self.cancel)
+            manager.action(identity, "enable", expected_revision=installed["revision"])
+            return {"message": "Enabled. Open an episode, wait for Bridge to report, then find tabs."}
         self.submit(work)
 
     def mode_changed(self, enabled):
@@ -334,12 +466,44 @@ class ExtensionStudioDialog(AccountDialog):
         try:
             self.manager().developer_mode(enabled)
             self.owner.controller.integrations.checked = 0
+            if not enabled:
+                self.clear_targets()
         except ValueError as exc:
             self.notice.setText(str(exc))
 
+    def target(self):
+        index = self.targets.currentIndex()
+        return self.targets.currentData(), self.target_receipts[index]["binding"]
+
+    def target_changed(self, index):
+        self.builder.targets.setCurrentIndex(index)
+        self.builder.reset()
+        self.cancel_picker()
+        self.live_capture = None
+        self.live_preview.clear()
+
+    def clear_targets(self):
+        self.targets.clear()
+        self.builder.targets.clear()
+        self.target_receipts.clear()
+        self.target_changed(-1)
+
+    def tab_changed(self):
+        if self.tabs.currentWidget() is not self.builder:
+            self.builder.live.setChecked(False)
+        elif self.runtime:
+            self.builder.show_mapping()
+
     def watch_tick(self):
+        if self.target_receipts:
+            service = self.owner.controller.extension_developer
+            if not service.valid_capture(self.target_receipts[self.targets.currentIndex()], refresh=False):
+                self.clear_targets()
+                self.notice.setText("Browser page or authorization changed. Find tabs again.")
+                return
+        self.builder.tick()
         if self.picked and not self.owner.controller.extension_developer.valid_capture(self.picked, refresh=False):
-            self.picked = None
+            self.cancel_picker()
             self.live_preview.clear()
         if self.live_capture and not self.owner.controller.extension_developer.valid_capture(self.live_capture, refresh=False):
             self.live_capture = None
@@ -347,11 +511,16 @@ class ExtensionStudioDialog(AccountDialog):
         if self.picker_id:
             result = self.owner.controller.extension_developer.result(self.picker_id, refresh=False)
             if result["status"] != "waiting":
+                builder_pick = self.builder_pick
                 self.cancel_picker()
                 if result["status"] == "picked":
                     self.picked = result
                     self.live_capture = None
-                    self.live_preview.setPlainText(json.dumps(result, indent=2, ensure_ascii=False))
+                    self.live_preview.clear()
+                    if builder_pick:
+                        self.builder.show_pick(result)
+                    else:
+                        self.live_preview.setPlainText(json.dumps(result, indent=2, ensure_ascii=False))
                     self.notice.setText("Selected element. Review the selector and match count before adding a rule.")
                 else:
                     self.notice.setText("Element picker cancelled or its authorization expired.")
@@ -382,9 +551,12 @@ class ExtensionStudioDialog(AccountDialog):
             runtime = self.project_runtime()
         except ValueError as exc:
             self.notice.setText(str(exc)); return
-        self.submit(lambda: {"targets": self.owner.controller.extension_developer.targets(
-            runtime.manifest["id"], runtime.plan_id, self.generation),
-            "message": "Choose a matching tab. Inspection stays local until you explicitly save a fixture."})
+        generation = self.generation
+        service = self.owner.controller.extension_developer
+        def work():
+            found = service.targets(runtime.manifest["id"], runtime.plan_id, generation)
+            return {"targets": found, "message": "Choose a matching tab. Inspection stays local until you save a fixture."}
+        self.submit(work)
 
     def capture_snapshot(self):
         if not self.targets.currentData():
@@ -393,36 +565,43 @@ class ExtensionStudioDialog(AccountDialog):
             runtime = self.project_runtime()
         except ValueError as exc:
             self.notice.setText(str(exc)); return
-        tab = self.targets.currentData()
+        tab, binding = self.target()
         self.submit(lambda: {"capture": self.owner.controller.extension_developer.capture(
-            runtime.manifest["id"], runtime.plan_id, tab, self.generation),
+            runtime.manifest["id"], runtime.plan_id, tab, self.generation, binding=binding),
             "message": "Captured declared values. Review the redacted snapshot and expected result before saving."})
 
-    def pick_element(self):
+    def pick_element(self, *, builder=False):
         if not self.targets.currentData():
             self.notice.setText("Find and select an authorized browser tab first."); return
         try:
             runtime = self.project_runtime()
         except ValueError as exc:
             self.notice.setText(str(exc)); return
-        tab = self.targets.currentData()
+        tab, binding = self.target()
+        field = self.builder.field.currentData() if builder else self.picked_field.currentText()
+        attribute = self.builder.read.currentText() if builder else "text"
         self.cancel_picker()
+        epoch = self.picker_epoch
         def work():
             from ..core.extension_registry import checkpoint
             checkpoint(self.cancel)
             service = self.owner.controller.extension_developer
-            identity = service.start_picker(runtime.manifest["id"], runtime.plan_id, tab, self.generation)
+            identity = service.start_picker(runtime.manifest["id"], runtime.plan_id, tab, self.generation,
+                                            binding=binding, field=field, attribute=attribute)
             if self.cancel.is_set():
                 service.cancel(identity)
                 checkpoint(self.cancel)
-            return {"picker_id": identity, "message": "Switch to the selected browser tab and click an element. Escape cancels; authorization lasts 60 seconds."}
+            return {"picker_id": identity, "picker_epoch": epoch, "builder_pick": builder,
+                    "message": "Click a public element in the selected browser tab. Escape cancels; authorization lasts 60 seconds."}
         self.submit(work)
 
     def cancel_picker(self):
+        self.picker_epoch += 1
         if self.picker_id:
             self.owner.controller.extension_developer.cancel(self.picker_id)
         self.picker_id = None
         self.picked = None
+        self.builder.clear_selection()
 
     def apply_pick(self):
         if not self.picked or not self.current_account():
@@ -439,11 +618,9 @@ class ExtensionStudioDialog(AccountDialog):
             validate(read_json(self.files["manifest.json"]), rules)
         except ValueError as exc:
             self.notice.setText(str(exc)); return
-        self.file_choice.setCurrentText("rules.json")
-        self.editor.setPlainText(json.dumps(rules, indent=2, ensure_ascii=False))
-        self.editor.document().setModified(True)
-        self.tabs.setCurrentIndex(0)
-        self.notice.setText("Selector added to the editor. Review and save JSON, then rerun fixtures.")
+        self.set_rule_draft(rules)
+        self.tabs.setCurrentWidget(self.editor_page)
+        self.notice.setText("Selector added to the editor. Review and save the draft, then rerun fixtures.")
 
     def save_fixture(self):
         if not self.live_capture or self.task.running:
@@ -478,7 +655,7 @@ class ExtensionStudioDialog(AccountDialog):
         self.submit(work)
 
     def package(self):
-        if not self.project or self.task.running:
+        if not self.saved_project() or self.task.running:
             return
         output, _ = QFileDialog.getSaveFileName(self, "Package extension", "extension.apext", "Extension packages (*.apext)")
         if not output:
@@ -503,7 +680,7 @@ class ExtensionStudioDialog(AccountDialog):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project / self.selected_file)))
 
     def prepare_submission(self):
-        if not self.project or self.task.running:
+        if not self.saved_project() or self.task.running:
             return
         parent = QFileDialog.getExistingDirectory(self, "Choose a parent folder for the local review handoff")
         if not parent:

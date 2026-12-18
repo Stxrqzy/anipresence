@@ -4,7 +4,7 @@ from PySide6.QtCore import (Qt, QRectF, QSize, QPoint, QTimer, QPropertyAnimatio
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QIcon
 from PySide6.QtWidgets import (QPushButton, QWidget, QFrame, QVBoxLayout, QScrollArea,
                               QApplication, QSizePolicy)
-from .theme_art import surface_color
+from .theme_art import surface_color, theme_definition
 
 
 def colors(owner):
@@ -16,7 +16,7 @@ def colors(owner):
     else:
         background, surface, edge = map(QColor, ("#f6f5fb", "#eeedf5", "#d3cfdf") if light
                                         else ("#0e0e19", "#191925", "#30303e"))
-    return {
+    palette = {
         "background": background,
         "surface": surface,
         "edge": edge,
@@ -24,6 +24,10 @@ def colors(owner):
         "muted": QColor("#706581" if light else "#b9b0cf"),
         "accent": QColor(accent),
     }
+    if hasattr(owner.cfg.data, "artwork_theme"):
+        for role, value in theme_definition(owner.cfg.data).get("colors", {}).items():
+            palette["edge" if role == "border" else role] = QColor(value)
+    return palette
 
 
 def font(widget, size, bold=False):

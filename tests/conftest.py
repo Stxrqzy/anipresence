@@ -18,7 +18,16 @@ def qt_application():
 
 
 @pytest.fixture(autouse=True)
-def qt_deferred_deletes(qt_application):
+def qt_deferred_deletes(qt_application, monkeypatch):
+    # Each test models a separate desktop process. A retained worker or Qt
+    # callback from another profile must not silence this process's journal.
+    import weakref
+    from src import credentials
+    from src.core import privacy
+    monkeypatch.setattr(privacy, "_services", weakref.WeakValueDictionary())
+    # Registered credentials persist for the process lifetime. Synthetic tokens
+    # such as "other" must not redact unrelated later tests' activity messages.
+    monkeypatch.setattr(credentials, "_known", set())
     enabled=gc.isenabled()
     gc.disable()
     yield

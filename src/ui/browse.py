@@ -134,17 +134,16 @@ class BrowsePanel(QWidget):
         self.task=LatestTask(self)
         self.task.completed.connect(lambda token,result:self.result_ready.emit(*token,result))
 
-    def configure_layout(self, cinema):
-        self.cinema = cinema
+    def configure_layout(self):
         self.heading.hide()  # The shared illustrated header now supplies the page title.
         self.discovery.show()
         self.season_tools.show()
-        self.spotlight.setVisible((cinema or self.discovery_mode == "personal") and bool(self.entries))
+        self.spotlight.setVisible(bool(self.entries))
         for key,button in self.discovery_buttons.items():button.setChecked(key==self.discovery_mode)
         self.search.setMinimumHeight(0)
         self.search.setMaximumWidth(16777215)
         for control in self.controls.values():
-            control.setObjectName("cinemaFilter" if cinema else "")
+            control.setObjectName("cinemaFilter")
         self.grid.reflow()
         self.reflow_filters()
 
@@ -336,7 +335,7 @@ class BrowsePanel(QWidget):
         total = result.get("total")
         self.message.setText(f"{len(self.entries):,} shown" + (f" · {total:,}{'+' if total >= 5000 else ''} catalogue matches" if total else "") if self.entries else "No matching anime. Try different filters.")
         if result.get("note"):self.message.setText(result["note"])
-        if self.entries and (getattr(self,"cinema",False) or self.discovery_mode=="personal"):
+        if self.entries:
             self.spotlight.show_entry(self.entries[0])
         self.retry.hide()
         self.window()._scrolling.install()
@@ -372,7 +371,7 @@ class BrowsePanel(QWidget):
             for i,widget in enumerate(self.season_controls):
                 self.season_row.removeWidget(widget)
                 self.season_row.addWidget(widget,i//columns,i%columns)
-        inline = getattr(self,"cinema",False) and self.width()>=1400
+        inline = self.width()>=1400
         if inline != getattr(self,"_inline_filters",None):
             self._inline_filters = inline
             self.header_layout.removeWidget(self.filter_box);self.toolbar.removeWidget(self.filter_box)

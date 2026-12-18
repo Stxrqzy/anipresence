@@ -322,6 +322,14 @@ async function runDeveloperResult(msg, sender) {
         typeof msg.text !== "string" || msg.text.length > 4096 || !Number.isInteger(msg.matches) ||
         msg.matches < 1 || msg.matches > 8) throw new Error("Invalid element selection");
     Object.assign(body, {selector: msg.selector, text: msg.text, matches: msg.matches});
+    if (action.field === "players") {
+      if (typeof msg.player_id !== "string" || !msg.player_id || msg.player_id.length > 100 || msg.text)
+        throw new Error("Invalid video selection");
+      body.player_id = msg.player_id;
+    } else if (action.attribute && action.attribute !== "text") {
+      if (msg.attribute !== action.attribute) throw new Error("Wrong metadata attribute");
+      body.attribute = msg.attribute;
+    }
   }
   developerActions.delete(tab);
   const response = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/developer`, {

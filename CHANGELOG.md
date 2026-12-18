@@ -1,5 +1,34 @@
 # Changelog
 
+## [4.2.0 — The Ecosystem Update](docs/RELEASE_4.2.0.md)
+
+- Search the public Marketplace for detectors, themes, Discord presence presets
+  and dashboard layouts. Review permissions and the active profile on Windows.
+  Community extensions still require a valid signed catalogue and package digest.
+- Manage extensions in Installed, Updates, Health and Developer. Diagnose
+  extraction failures, export a sanitized report or build a declarative detector
+  from an authorized browser inspection with Bridge 2.2.0.
+- Fix intermittent Windows connection resets on Bridge ping and rejected POST
+  requests so clients can read the response status.
+- Save, export and import creative packages. Preview or edit a design before
+  applying it to an account.
+- Ask AI Assistant to compare anime, explain recommendations or plan a session.
+  Use local data, AniList or optional Gemini. History is local to each profile.
+- Standardize on Cinema. Convert eligible Custom Detection Sites into local
+  extensions and retain the source list in the private recovery archive.
+
+## [4.1.3 — Darker desktop theme](docs/RELEASE_4.1.3.md)
+
+- Reduce the accent tint of Dark backgrounds, cards and controls.
+
+## [4.1.2 — Multi-account desktop pairing](docs/RELEASE_4.1.2.md)
+
+- Pair multiple desktop profiles in one Companion browser and switch libraries.
+
+## [4.1.1 — Companion sign-in](docs/RELEASE_4.1.1.md)
+
+- Update Companion sign-in handling and hosting instructions.
+
 ## [4.1.0 — The Connected Experience Update](docs/RELEASE_4.1.0.md)
 
 - Taste DNA 2.0 adds configurable local ranking, personalized Discovery

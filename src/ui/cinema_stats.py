@@ -220,7 +220,7 @@ class Statistics(Page):
         for days,caption in ((30,"Last 30 days"),(90,"Last 90 days"),(365,"Last year"),(None,"All time")):
             b=action(caption,lambda checked=False,d=days:self.select(d));b.setCheckable(True);b.setProperty("cinemaPill",True)
             self.periods[days]=b;row.addWidget(b,0,len(self.periods)-1)
-        self.sync=action("Refresh AniList",lambda:self.window()._analytics.sync_anilist())
+        self.sync=action("Refresh AniList",lambda:self.window()._sync_stats())
         row.addWidget(self.sync,0,4)
         self.body.addLayout(row)
         self.comparison=text("","cinemaMuted");self.body.addWidget(self.comparison)

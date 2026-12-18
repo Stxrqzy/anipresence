@@ -21,7 +21,6 @@ BESPOKE = (
 )
 GENERIC_IDS = ("official-prime-video", "official-disney-plus", "official-wcofun",
                "official-watchcartoononline", "official-animetwist", "official-gogoanime", "official-kickassanime")
-CUSTOM_ID = "official-custom-sites"
 
 
 class KnownSiteAdapter(legacy.BaseDetector):
@@ -53,16 +52,13 @@ def packages():
         if identity not in result:
             add(identity, name, [pattern.pattern], "Reads episode labels and series titles from the page or URL.")
     result["official-netflix"].update(version="1.1.0", min_app="4.1.0", min_extension="2.1.0")
-    add(CUSTOM_ID, "Your custom anime sites", ["User-configured domains"],
-        "Uses your existing custom site names and escaped domain matchers. Manual match corrections remain in Settings.")
     return result
 
 
-def steps(custom=None):
+def steps():
     """Retain every original priority, including GoGoAnime's later fallback."""
     result = [(priority, identity, implementation())
               for priority, (identity, implementation, _) in zip((0, 100, 200, 300, 400, 700, 800, 900, 1000), BESPOKE, strict=True)]
     result.extend((priority, identity, KnownSiteAdapter(index)) for index, (priority, identity) in
                   enumerate(zip((1100, 1101, 1102, 1103, 1105, 1108, 1109), GENERIC_IDS, strict=True)))
-    result.append((1200, CUSTOM_ID, custom if custom is not None else legacy.CustomSiteDetector()))
     return result

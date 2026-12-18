@@ -114,6 +114,23 @@ def test_unauthorized_post_rejected():
         bridge.stop()
 
 
+def test_bridge_replies_to_unprocessed_posts_without_resetting_connection():
+    bridge, port = _start_bridge()
+    try:
+        for path, status in (("/ping", 403), ("/report", 403), ("/missing", 404)):
+            with _post(port, path, {"tab": "ignored", "data": "x" * 64000}, token="wrong") as response:
+                assert response.status == status
+                assert response.getheader("Content-Length") == "0"
+                assert response.read() == b""
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("POST", "/ping", headers={"X-AniPresence-Token": "secret"})
+        with conn.getresponse() as response:
+            assert response.status == 200 and json.load(response) == {"ok": True}
+        assert bridge.live_tabs() == []
+    finally:
+        bridge.stop()
+
+
 def test_authorized_post_stored():
     bridge, port = _start_bridge(token="secret")
     try:

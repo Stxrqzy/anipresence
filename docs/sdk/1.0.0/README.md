@@ -266,11 +266,16 @@ follow the [review requirements](https://github.com/Stxrqzy/anipresence-extensio
 Contributors never sign releases. Maintainers verify publisher ownership and
 approve signing and publication separately.
 
-Desktop 4.0.2 trusts the stable registry at
+Desktop 4.2.0 trusts the stable registry at
 `https://stxrqzy.github.io/anipresence-extensions/stable.json`. Its Ed25519
 signature, channel, sequence and expiry are checked before use. Each catalogue
 lasts 30 days and needs manually approved renewal with a higher sequence even
 if the package list is unchanged. Only signed `<id>-<version>.apext` files under
 `https://stxrqzy.github.io/anipresence-extensions/packages/` are eligible.
-Use Extensions → Discover → Community → Refresh Marketplace to check the feed.
+Browse the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/#/extensions).
+Use Extensions → Updates → Check for Updates for installed packages. The
+`anipresence://install/extension/<id>` handler resolves the signed record itself.
+File imports require the same published digest. Use Developer Studio to test
+unpublished projects. See [Visual builder](BUILDER.md) for the authorization
+window, selector mapping, Bridge 2.2 playback fields and submission flow.
 Bundled adapters and local development projects are separate from this feed.

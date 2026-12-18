@@ -18,6 +18,13 @@ class GlassBackground(QWidget):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        from .theme_art import theme_definition
+        window = self.window()
+        if hasattr(window, "cfg"):
+            background = theme_definition(window.cfg.data).get("colors", {}).get("background")
+            if background:
+                QPainter(self).fillRect(self.rect(), QColor(background))
+                return
         if self.theme != "light":
             painter = QPainter(self)
             from .theme_art import surface_color

@@ -65,6 +65,19 @@ class Runtime:
                 "players": self.rules.get("players", ["video"]) if "player.read" in self.capabilities else []}
 
     def evaluate(self, context):
+        return self._evaluate(context, None)
+
+    def explain(self, context):
+        """Evaluate once, with bounded rule diagnostics free of page or rule values."""
+        diagnostics = []
+        result = self._evaluate(context, diagnostics)
+        return {"result": result, "diagnostics": diagnostics}
+
+    def _evaluate(self, context, diagnostics):
+        def note(message):
+            if diagnostics is not None:
+                diagnostics.append(message)
+
         if not isinstance(context, dict):
             raise ValidationError("Expected a page context")
         try:
@@ -74,6 +87,7 @@ class Runtime:
             raise ValidationError("Invalid or oversized page context") from exc
         url = safe_url(context.get("url"), self.domains)
         if not url:
+            note("Domain: URL is invalid or outside the declared sites.")
             return None
         # URL fragments are never needed for network credentials. Rules may read
         # explicit query values, but the result's source URL has no query/fragment.
@@ -86,7 +100,7 @@ class Runtime:
                 raise ValidationError("Extraction exceeded its time budget")
             return min(REGEX_SECONDS, remaining)
         try:
-            for item in self.rules.get("when", []):
+            for index, item in enumerate(self.rules.get("when", []), 1):
                 actual, expected, op = base[item["source"]], item["value"], item["op"]
                 budget()
                 match = (actual == expected if op == "equals" else
@@ -94,41 +108,62 @@ class Runtime:
                          expected in actual if op == "contains" else
                          bool(pattern(expected).search(actual[:MAX_TEXT], timeout=budget())))
                 if match == item.get("negate", False):
+                    note(f"Page condition {index} ({item['source']} · {op}) blocked detection. Check the watch page and filter.")
                     return None
             result = {}
             for field in ("title", "episode", "episode_title", "anilist_id"):
-                for item in self.rules.get(field, []):
+                for index, item in enumerate(self.rules.get(field, []), 1):
                     budget()
+                    label = f"{field} rule {index} ({item['source']}): " if diagnostics is not None else ""
                     value = self._source(item, context, base, url)
                     if value is None:
+                        if diagnostics is not None and item["source"] == "selector":
+                            rows = context.get("selectors")
+                            rows = rows.get(item["key"]) if isinstance(rows, dict) else None
+                            note(label + ("not collected; check the active plan." if not isinstance(rows, list)
+                                          else "no public elements matched." if not rows
+                                          else "matched, but the requested attribute or text was empty."))
+                        else:
+                            note(label + ("missing, removed or duplicated query value." if item["source"] == "query"
+                                          else "no value found."))
                         continue
                     value = str(value)[:MAX_TEXT]
                     for transform in item.get("transforms", []):
                         value = self._transform(value, transform, budget)
                         if value is None:
+                            note(label + transform["op"] + " did not match the source format.")
                             break
-                    if value is None or not value.strip():
+                    if value is None:
+                        continue
+                    if not value.strip():
+                        note(label + "empty after extraction.")
                         continue
                     value = value.strip()
                     if field == "anilist_id":
                         if not value.isascii() or not value.isdigit() or not 0 < int(value) < 2**31:
+                            note(label + "expected a positive numeric AniList ID.")
                             continue
                         value = int(value)
                     elif field == "episode":
                         value = episode_label(value)
                         if value is None:
+                            note(label + "expected a label of 1–80 characters.")
                             continue
                     else:
                         value = " ".join(value.split())[:300 if field == "title" else 128]
                     result[field] = value
+                    note(label + "matched.")
                     break
             if not result.get("title") and not result.get("anilist_id"):
+                note("No match: provide a title or AniList ID.")
                 return None
             result.update(schema=1, extension_id=self.manifest["id"], extension_version=self.manifest["version"],
                           confidence=self.rules["confidence"],
                           source_url=urlunsplit((url.scheme, url.netloc, url.path, "", "")))
             if "player.read" in self.capabilities:
                 result["player"] = self._player(context, url.hostname)
+                if not result["player"]:
+                    note("Player: no usable video. Check the video selector, embedded domain and finite playback times.")
             return result
         except TimeoutError as exc:
             raise ValidationError("Extraction pattern exceeded its time budget") from exc

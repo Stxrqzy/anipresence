@@ -1,6 +1,7 @@
 """Live Discord activity preview, with per-state templates and artwork."""
 import copy
 import time
+from contextlib import ExitStack
 from PySide6.QtCore import Qt, QTimer, QRectF, QSignalBlocker
 from PySide6.QtGui import QPainter, QColor
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
@@ -50,6 +51,8 @@ class PresenceCard(QFrame):
 class PresenceDesigner(QDialog):
     def __init__(self, owner):
         super().__init__(owner); self.owner=owner; self.setObjectName("themeEditor")
+        self.generation = owner.controller._account_generation
+        owner.bridge.recent.connect(self.account_event)
         self.setWindowTitle("Discord presence designer"); self.resize(650,800)
         self.draft=copy.deepcopy(owner.cfg.data.presence_design or {})
         self.draft.setdefault("profiles",copy.deepcopy(PROFILES)); self.draft.setdefault("artwork",{})
@@ -60,6 +63,22 @@ class PresenceDesigner(QDialog):
         title=QLabel("Your presence, your way");title.setObjectName("cardHeading");body.addWidget(title)
         hint=QLabel("The same renderer drives this preview, Discord and Vencord. Changes take effect after Apply, on the next detection update.")
         hint.setWordWrap(True);body.addWidget(hint)
+        from .creative import installed_choices
+        from ..core.creative import builtins
+        self.presets = QComboBox()
+        self.presets.setAccessibleName("Presence preset")
+        self.presets.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.defaults = {p["id"]: p for p in builtins() if p["kind"] == "preset"}
+        for key, item in self.defaults.items():
+            self.presets.addItem(item["name"], ":" + key)
+        for item in installed_choices(owner, "preset"):
+            self.presets.addItem("Installed · " + item["name"], item["id"])
+        row = QHBoxLayout()
+        row.addWidget(self.presets, 1)
+        load = QPushButton("Load preset into draft")
+        load.clicked.connect(self.load_preset)
+        row.addWidget(load)
+        body.addLayout(row)
         self.enabled=QCheckBox("Use my presence design");self.enabled.setChecked(self.draft.get("enabled",False));body.addWidget(self.enabled)
         self.spoiler=QCheckBox("Spoiler-free: hide episode details, artwork and playback progress")
         self.spoiler.setChecked(self.draft.get("spoiler_free",False));body.addWidget(self.spoiler)
@@ -116,6 +135,35 @@ class PresenceDesigner(QDialog):
         self.load_profile();self.refresh_overrides()
         self.timer=QTimer(self);self.timer.setInterval(1000);self.timer.timeout.connect(self.refresh);self.timer.start()
 
+    def account_event(self, *_):
+        if self.generation != self.owner.controller._account_generation:
+            self.timer.stop()
+            self.reject()
+
+    def load_preset(self):
+        if self.generation != self.owner.controller._account_generation:
+            return
+        from .creative import installed_package
+        key = self.presets.currentData()
+        try:
+            package = (self.defaults[key[1:]] if key.startswith(":")
+                       else installed_package(self.owner, "preset", key))
+        except ValueError as exc:
+            self.message.setText(str(exc))
+            return
+        self.draft = copy.deepcopy(package["data"])
+        with ExitStack() as stack:
+            for widget, field in ((self.enabled, "enabled"), (self.spoiler, "spoiler_free"),
+                                  (self.watch, "watch_button"), (self.anilist, "anilist_button")):
+                stack.enter_context(QSignalBlocker(widget))
+                widget.setChecked(self.draft[field])
+            with QSignalBlocker(self.timing):
+                self.timing.setCurrentIndex(self.timing.findData(self.draft["timing"]))
+        self.image.clear()
+        self.load_profile()
+        self.refresh_overrides()
+        self.message.setText("Loaded into draft. Apply design to save.")
+
     def load_profile(self):
         values=self.draft["profiles"].get(self.profile,PROFILES[self.profile])
         with QSignalBlocker(self.details),QSignalBlocker(self.state):
@@ -168,6 +216,8 @@ class PresenceDesigner(QDialog):
         self.draft["artwork"].pop(str(self.identity.value()),None);self.image.clear();self.refresh_overrides();self.refresh()
 
     def save(self):
+        if self.generation != self.owner.controller._account_generation:
+            return
         try:
             for values in self.draft["profiles"].values():
                 for template in values.values():validate_template(template)

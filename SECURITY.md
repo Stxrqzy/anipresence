@@ -21,6 +21,13 @@ concerns. For ordinary detection failures use the [community issue forms](https:
 - Desktop releases and community extensions are separate. Check the installer
   SHA-256 against the release. The registry signature covers catalogue data,
   not the Windows executable or browser packages.
+- An `anipresence://install/` link identifies an item by kind and ID. Confirm
+  the destination profile and permissions in the desktop app. The native client
+  resolves trusted data independently of the website. User-created designs
+  imported locally have a separate identity from signed community packages.
+- A GitHub gist proves control of a community account. Create a proof only
+  for a challenge you started on the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/).
+  Never put a GitHub token in a gist or send a proof requested by another person.
 - The desktop pins public Ed25519 trust independently of downloads. It checks
   signed metadata, freshness, rollback protection, exact package location,
   size, hash, identity, compatibility and revocations. Added permissions need

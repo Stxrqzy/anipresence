@@ -616,7 +616,7 @@ KNOWN_SITES = [
 
 
 def _generic_detect(ctx, site_name):
-    """Generic page-title + URL-slug extraction shared by known/custom sites."""
+    """Generic page-title + URL-slug extraction for known sites."""
     title, ep = _extract_title_episode_from_page_title(ctx.document_title)
     source = "page"
     if (site_name == "WatchCartoonOnline" and ctx.host in ("www.watchcartoononline.com", "watchcartoononline.com")
@@ -657,58 +657,13 @@ class GenericKnownSiteDetector(BaseDetector):
         return _generic_detect(ctx, self._site_name(ctx))
 
 
-def make_custom_host_pattern(host):
-    """Turn a user-supplied domain (``myanime.to``) into a host regex that also
-    matches any subdomain. Returns ``None`` when *host* is unusable."""
-    host = re.sub(r"^https?://", "", (host or "").strip().lower())
-    host = host.split("/")[0].strip(".")
-    if not host or not re.match(r"^[a-z0-9]([a-z0-9.-]+)?[a-z0-9]$", host):
-        return None
-    return re.compile(r"(?:^|\.)" + re.escape(host) + r"$")
-
-
-class CustomSiteDetector(BaseDetector):
-    """Best-effort extraction for streaming sites the user adds in Settings.
-
-    Host matching is identical to :class:`GenericKnownSiteDetector`; only the
-    display name comes from the user (or the domain when no name is given).
-    """
-    name = "CustomSite"
-    hosts = []
-
-    def __init__(self, sites=None):
-        self.sites = []  # [("name", re.Pattern), ...]
-        self.set_sites(sites or [])
-
-    def set_sites(self, sites):
-        self.sites = []
-        self.hosts = []
-        for entry in sites or []:
-            name = str(entry.get("name") or "").strip()
-            host = str(entry.get("host") or "").strip()
-            pattern = make_custom_host_pattern(host)
-            if not pattern:
-                continue
-            self.sites.append(((name or host.split(".")[-2].title()), pattern))
-            self.hosts.append(pattern)
-
-    def _site_name(self, ctx):
-        for name, pattern in self.sites:
-            if pattern.search(ctx.host):
-                return name
-        return ctx.host.split(".")[-2].title() if ctx.host else "Custom Site"
-
-    def detect(self, ctx):
-        return _generic_detect(ctx, self._site_name(ctx))
-
-
 # --------------------------------------------------------------------------- #
 # Registry
 # --------------------------------------------------------------------------- #
 class DetectorRegistry:
     """Ordered list of detectors; the first matching site wins."""
 
-    def __init__(self, custom_sites=None):
+    def __init__(self):
         self.integration_runtime = None
         self.detectors = [
             CrunchyrollDetector(),
@@ -721,17 +676,12 @@ class DetectorRegistry:
             AniPmDetector(),
             BilibiliDetector(),
             GenericKnownSiteDetector(),
-            CustomSiteDetector(custom_sites),
         ]
-
-    def set_custom_sites(self, sites):
-        """Replace the user-added site list; detection picks it up on the next poll."""
-        self.detectors[-1].set_sites(sites)
 
     def detect(self, ctx):
         """Return the first successful :class:`Detection`, or None."""
         if self.integration_runtime is not None:
-            return self.integration_runtime.anime(ctx, custom=self.detectors[-1])
+            return self.integration_runtime.anime(ctx)
         for detector in self.detectors:
             if not detector.matches(ctx.url):
                 continue

@@ -95,7 +95,6 @@ def test_extension_matrix_player_and_anilist_matching(tmp_path, app, monkeypatch
     from src.anime.anilist import Media
     from src.browser.official import packages
     ctrl = make_controller(tmp_path)
-    ctrl.registry.set_custom_sites([{"name": "Mine", "host": "mine.example"}])
     searches = []
     def lookup(term, **kwargs):
         searches.append(term)
@@ -120,7 +119,6 @@ def test_extension_matrix_player_and_anilist_matching(tmp_path, app, monkeypatch
         "watchcartoononline": ("www.watchcartoononline.com/detail/4178", "Watch Cartoon Online - Attack on Titan"),
         "animetwist": ("animetwist.example/watch/item", "Attack on Titan Episode 1"),
         "kickassanime": ("kaa.lt/watch/item", "Attack on Titan Ep. 1 - KickAssAnime"),
-        "custom-sites": ("mine.example/watch/item", "Attack on Titan Episode 1"),
         "retrocrush-episodes": ("www.retrocrush.tv/watch/item", "Attack on Titan Episode 1 | RetroCrush"),
     }
     assert {key.removeprefix("official-") for key in packages()} == set(cases)-{"retrocrush-episodes"}

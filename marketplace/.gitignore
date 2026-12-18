@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+public/catalogue.json
+public/packages/
+public/icons/
+public/previews/

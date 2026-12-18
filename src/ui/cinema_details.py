@@ -38,11 +38,7 @@ class Scene(QFrame):
 class CinemaDetails(DetailsPage):
     def __init__(self):
         super().__init__()
-        old=self.takeWidget()
         host=Scene()
-        for widget in (self.notice,self.retry,self.poster,self.logo,self.title,self.metadata,self.synopsis,self.expand,
-                       self.watch,self.ranges,self.arc_navigator,self.episode_note,self.edit_feedback,self.franchise,self.people,self.journal,self.music,self.spoiler_reveal,self.bookmarks,self.queue,self.timeline):
-            widget.setParent(host)
         self.setWidget(host);self.hero=host
         self.body=QVBoxLayout(host);self.body.setContentsMargins(30,24,30,30);self.body.setSpacing(24)
         top=QHBoxLayout();top.addWidget(action("← Back",self.go_back,"ghost"));top.addWidget(self.notice,1);top.addWidget(self.retry);top.addWidget(self.franchise)
@@ -81,7 +77,6 @@ class CinemaDetails(DetailsPage):
         body.addWidget(self.info_toggle)
         self.compact_facts=text("","cinemaMuted");self.compact_facts.hide();body.addWidget(self.compact_facts)
         self.facts_expanded=False
-        self.watch.clicked.disconnect()
         self.watch.clicked.connect(lambda:self.window()._watch_anime(self.resume))
         tabs=QHBoxLayout();self.tabs={}
         for i,caption in enumerate(("Episodes","Related","More like this")):
@@ -105,10 +100,8 @@ class CinemaDetails(DetailsPage):
             grid.itemActivated.connect(lambda item:self.open(item.data(Qt.UserRole)))
             grid.status_requested.connect(lambda entry,pos:self.window()._library_modern.show_status_menu(entry,pos))
             self.panes.addWidget(grid)
-        self.related_layout=QGridLayout()  # base resize has no legacy cards to move
         self.split.addWidget(self.rail,0,0);self.split.addWidget(self.right,0,1);self.split.setColumnStretch(1,1)
         self.select_tab(0)
-        old.deleteLater()
         self.resume={};self.progress_state={"episodes":{},"progress":0,"total":0}
 
     def open(self, entry, remember=True):

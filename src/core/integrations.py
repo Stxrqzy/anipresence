@@ -165,6 +165,8 @@ class IntegrationManager:
                     "fixtures": body.get("fixtures"), "validated_at": body.get("validated_at")}
             except (ValueError, KeyError, TypeError):
                 continue
+        from .migrations.custom_sites import add_local_packages
+        add_local_packages(self.store, self.catalogue)
         if bootstrap:
             self.preinstall()
 
@@ -211,8 +213,9 @@ class IntegrationManager:
                                 (self.store._encode(saved), time.time(), self.store.owner, package["id"]))
                 db.execute("INSERT OR IGNORE INTO documents VALUES(?,'integrations',?,1,?,?)",
                            (self.store.owner, package["id"], time.time(), self.store._encode(body)))
+            # A missing custom adapter implies uninstall only on older bootstraps.
             db.execute("INSERT INTO documents VALUES(?,'workspace',?,1,?,?)",
-                       (self.store.owner, marker, time.time(), '{"schema":1}'))
+                       (self.store.owner, marker, time.time(), '{"schema":2}'))
 
     def trusted(self, package):
         package = validate(package)
@@ -265,6 +268,7 @@ class IntegrationManager:
         for identity, record in newest.items():
             row = installed.get(identity)
             record["installed"] = row["body"] if row else None
+            record["revision"] = row["revision"] if row else 0
             record["is_installed"] = row is not None
             record["installed_version"] = "No" if row is None else "Invalid"
             record["update_available"] = False
@@ -313,6 +317,8 @@ class IntegrationManager:
                          package["name"]+" "+target+(" · activates when playback ends" if result["deferred"] else ""))
             return result
         old = self.store.get("integrations", identity)
+        if expected_revision is not None and (old["revision"] if old else 0) != expected_revision:
+            raise ValueError("Extension changed since review. Open it again.")
         body = old["body"] if old else {}
         if not isinstance(body, dict):
             body = {}
@@ -329,9 +335,11 @@ class IntegrationManager:
              "installed_at": time.time()},
             expected=old["revision"] if old else 0)
 
-    def action(self, identity, action):
+    def action(self, identity, action, *, expected_revision=None):
         old = self.store.get("integrations", identity)
         if not old: raise ValueError("Integration is not installed")
+        if expected_revision is not None and old["revision"] != expected_revision:
+            raise ValueError("Extension changed since review. Open it again.")
         body = old["body"]
         if action == "uninstall":
             with self.store.connect() as db:
@@ -406,14 +414,14 @@ class IntegrationManager:
         except ValueError:
             pass  # A privacy/account transition must not turn a committed install into a failure.
 
-    def download(self, source, identity, target, cancel=None):
+    def download(self, source, identity, target, cancel=None, *, supplied=None):
         if not self.remote:
             raise ValueError("No independently trusted registry has been provisioned")
         if self.remote.sources.get(source, {}).get("channel") != self.update_preferences()["channel"]:
             raise ValueError("Select this registry's update channel before downloading")
         if any(key == identity and record.get("source") != source for (key, _), record in self.catalogue.items()):
             raise ValueError("A registry cannot replace an extension from another trust source")
-        self.remote.download(source, identity, target, cancel)
+        self.remote.download(source, identity, target, cancel, **({"supplied": supplied} if supplied is not None else {}))
         for key, record in self.remote.catalogue().items():
             if key[0] == identity and record["source"] == source:
                 self.catalogue[key] = record
@@ -642,9 +650,8 @@ class IntegrationManager:
         return {"id": identity, "version": package["version"], "enabled": body.get("enabled") is True}
 
     def prefer(self, host, identity=None):
-        from ..browser.detectors import make_custom_host_pattern
-        if (not isinstance(host, str) or host != host.lower() or not re.fullmatch(r"[a-z0-9.-]+", host)
-                or not make_custom_host_pattern(host)):
+        if (not isinstance(host, str) or len(host) > 253
+                or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*[a-z0-9]", host)):
             raise ValueError("Choose a valid lowercase host")
         if identity is not None:
             row = self.store.get("integrations", identity)
@@ -678,17 +685,54 @@ class IntegrationRuntime:
     def __init__(self, path, app_version=__version__, extension_version=BRIDGE_VERSION):
         self.path = path; self.account = None; self.packages = (); self.checked = 0
         self.app_version, self.extension_version = app_version, extension_version
-        self.health = {}
-        self.attempts = {}
-        self.last_errors = {}
+        self.clear_health()
         self.preferences = {"preferred": {}, "priorities": {}}
-        self.errors = {}
-        self.last_conflict = None
         self.sdk = {}
         self.scope = uuid.uuid4().hex
         self._sdk_signature = None
         self._cache_token = object()
         self._pending = False
+
+    def clear_health(self):
+        """Drop session observations without changing any detector or account setting."""
+        self.health = {}
+        self._extracted = {}
+        self.attempts = {}
+        self.last_errors = {}
+        self.errors = {}
+        self.last_conflict = None
+
+    def _health_allowed(self):
+        from .privacy import service_for
+        privacy = service_for(self.path)
+        return self.account is not None and (not privacy or (
+            privacy.account == self.account and not privacy.active() and not privacy.cfg.data.privacy_mode))
+
+    def session_health(self, account):
+        """Return only metadata from this profile's current, non-private session."""
+        if account != self.account or not self._health_allowed():
+            return {}
+        return {"matches": dict(self.health), "attempts": dict(self.attempts),
+                "errors": dict(self.errors), "last_errors": dict(self.last_errors),
+                "conflict": copy.deepcopy(self.last_conflict)}
+
+    def extracted(self, account, identity):
+        """Only for the open details panel. Never attach page text to report rows."""
+        if account == self.account and self._health_allowed():
+            return self._extracted.get(identity, "")
+        return ""
+
+    def restart(self, account, identity):
+        """Caller holds the controller lock. Reload trusted plans on the next worker tick."""
+        if account != self.account or not any(p["id"] == identity for p in self.packages):
+            raise ValueError("Enable this extension and refresh Health first.")
+        self._cache_token = object()
+        self._sdk_signature = None
+        self.checked = 0
+        for log in (self.health, self.attempts, self.errors, self.last_errors, self._extracted):
+            log.pop(identity, None)
+        if self.last_conflict and identity in self.last_conflict["candidates"]:
+            self.last_conflict = None
 
     def _state_token(self, account):
         """Cheap revision snapshot; unchanged polls do not reopen/verify every ZIP."""
@@ -701,7 +745,7 @@ class IntegrationRuntime:
             with sqlite3.connect(path, timeout=5) as db:
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='documents' AND type='table'").fetchone():
                     rows = tuple(db.execute("""SELECT collection,identity,revision,updated FROM documents
-                        WHERE owner=? AND (collection IN ('integrations','extension_development')
+                        WHERE owner=? AND (collection IN ('integrations','extension_development','local_sites')
                         OR collection='workspace' AND identity IN ('extension_preferences','extension_updates'))
                         ORDER BY collection,identity LIMIT 1500""", (account_key(account),)))
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='extension_catalogues' AND type='table'").fetchone():
@@ -714,6 +758,7 @@ class IntegrationRuntime:
 
     def invalidate_snapshots(self):
         self.scope = uuid.uuid4().hex
+        self.clear_health()
 
     def refresh(self, account, *, playback_active=True):
         if account == self.account and time.monotonic()-self.checked < 2: return
@@ -722,7 +767,6 @@ class IntegrationRuntime:
             self.checked = time.monotonic()
             return
         if account != self.account:
-            self.health = {}; self.attempts = {}; self.last_errors = {}; self.errors = {}; self.last_conflict = None
             self.invalidate_snapshots()
         manager = IntegrationManager(self.path, account, self.app_version, self.extension_version)
         self._pending = any(row["body"].get("pending") for row in manager.installed().values())
@@ -741,8 +785,10 @@ class IntegrationRuntime:
         active = {p["id"]: p for p in self.packages}
         for identity in previous:
             if previous[identity] != active.get(identity):
-                for log in (self.health, self.attempts, self.errors, self.last_errors):
+                for log in (self.health, self.attempts, self.errors, self.last_errors, self._extracted):
                     log.pop(identity, None)
+                if self.last_conflict and identity in self.last_conflict["candidates"]:
+                    self.last_conflict = None
         self.preferences = manager.preferences()
         self.sdk = {}
         for package in self.packages:
@@ -757,7 +803,8 @@ class IntegrationRuntime:
                     self.errors[package["id"]] = "Invalid extension settings"
         signature = tuple(sorted((identity, runtime.plan_id, digest(runtime.settings)) for identity, runtime in self.sdk.items()))
         if signature != self._sdk_signature:
-            self.invalidate_snapshots()
+            # Rotating collection plans is independent of the session boundary.
+            self.scope = uuid.uuid4().hex
             self._sdk_signature = signature
         self.account = account; self.checked = time.monotonic()
         self._cache_token = token
@@ -765,28 +812,35 @@ class IntegrationRuntime:
     def collection_plans(self):
         return [dict(runtime.collection_plan(), scope=self.scope) for runtime in list(self.sdk.values())[:64]]
 
-    def _record(self, identity, *, success=False, error=""):
-        from .privacy import blocked
-        if self.account is None or blocked(self.path, self.account, "history"):
+    def _record(self, identity, *, result=None, error=""):
+        if not self._health_allowed():
             return
         now = time.time()
         self.attempts[identity] = now
-        if success:
+        if result is not None:
             self.health[identity] = now
             self.errors.pop(identity, None)
+            title = " ".join(str(result.cleaned_title or "").split())[:120]
+            if not title.isprintable() or re.search(r"[:/\\@<>=?]|(?:token|bearer|password)\b", title, re.I):
+                title = ""
+            fields = [title] if title else []
+            for label, value in (("Season", result.season), ("Episode", result.episode), ("AniList", result.anilist_id)):
+                if re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,4})?", str(value)):
+                    fields.append(f"{label} {value}")
+            self._extracted[identity] = " · ".join(fields)
         if error:
             self.errors[identity] = error
             self.last_errors[identity] = (now, error)
 
-    def probe(self, identity, contexts, custom):
+    def probe(self, identity, contexts):
         """One adapter, isolated from live arbitration, session and health writes."""
         trial = copy.copy(self)
         trial.packages = tuple(p for p in self.packages if p["id"] == identity)
         if not trial.packages:
             return "Enable a compatible extension and wait for the next detection tick."
-        trial.health, trial.errors, trial.attempts, trial.last_errors = {}, {}, {}, {}
+        trial.clear_health()
         for context in contexts:
-            result = trial.anime(context, custom)
+            result = trial.anime(context)
             if result:
                 fields = ["title" if result.cleaned_title else "identity"]
                 if identity == "official-netflix":
@@ -802,7 +856,7 @@ class IntegrationRuntime:
             return trial.errors[identity]
         if identity in trial.attempts:
             if identity == "official-netflix":
-                return "Netflix video found · missing player labels. Show playback controls, or reload this watch tab with Bridge 2.1.0."
+                return f"Netflix video found · missing player labels. Show playback controls, or reload this watch tab with Bridge {BRIDGE_VERSION}."
             return "Matching domain, but no episode metadata was extracted from this snapshot."
         return "No matching Bridge video. Start an episode on a supported domain and try again."
 
@@ -812,14 +866,14 @@ class IntegrationRuntime:
         try:
             parts = urlsplit(url)
             if (parts.scheme != "https" or parts.hostname not in package["hosts"]
-                    or parts.username or parts.password or parts.port not in (None, 443)): return None
+                    or parts.username is not None or parts.port not in (None, 443)): return None
             return parts
         except ValueError: return None
 
-    def anime(self, context, custom=None):
+    def anime(self, context):
         from ..browser.official import steps
         installed = {package["id"]: package for package in self.packages}
-        ordered = [(priority, identity, detector) for priority, identity, detector in steps(custom)
+        ordered = [(priority, identity, detector) for priority, identity, detector in steps()
                    if identity in installed]
         ordered.extend((1300+index, package["id"], None) for index, package in enumerate(self.packages)
                        if package["kind"] in {"anime-title", "anime-sdk"})
@@ -844,6 +898,8 @@ class IntegrationRuntime:
                     else:
                         url = self.url(package, context.url)
                         match = url and url.path.startswith(package["rules"]["path_prefix"])
+                        if match and identity.startswith("local-site-"):
+                            match = not context.is_navigation_page
                 if match:
                     matching.append((priority, identity, detector))
             except Exception:
@@ -863,9 +919,10 @@ class IntegrationRuntime:
                     result = self._declarative_anime(package, context)
                 if result:
                     result.extension_id = identity
-                    self._record(identity, success=True)
-                    self.last_conflict = {"winner": identity, "preferred": identity == preferred,
-                                          "candidates": contenders} if len(contenders) > 1 else None
+                    self._record(identity, result=result)
+                    if len(contenders) > 1 and self._health_allowed():
+                        self.last_conflict = {"winner": identity, "preferred": identity == preferred,
+                                              "candidates": contenders}
                     return result
             except Exception:
                 # No page URL, title, credentials or arbitrary provider errors in diagnostics.

@@ -3,11 +3,13 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QMenu, QMessageBox, QPushButton
 
-from anipresence_sdk.community import LINKS
+from anipresence_sdk.community import LINKS, MARKETPLACE as ORIGIN
+
+MARKETPLACE = ORIGIN + "/#/extensions"
 
 
 def open_resource(parent, url):
-    if url in LINKS.values() and not QDesktopServices.openUrl(QUrl(url)):
+    if (url == MARKETPLACE or url in LINKS.values()) and not QDesktopServices.openUrl(QUrl(url)):
         QMessageBox.information(parent, "Open in your browser", "Copy this address into your browser:\n"+url)
 
 

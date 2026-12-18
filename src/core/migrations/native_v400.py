@@ -29,6 +29,9 @@ PINS = {
 
 def historical(package):
     from ..integrations import digest
+    if isinstance(package, dict) and package.get("id") == "official-custom-sites":
+        if digest(package) == "1d88bd8d70825b7e189262bf1e165d9e1d496819b745b76502d528e75735f163":
+            return True  # Retired 4.0.1–4.1.x custom-site descriptor.
     if isinstance(package, dict) and package.get("id") == "official-netflix":
         if digest(package) == "0c43058ad0befed56557e786bb2ca61aba3671702b813bc42c1f652d6d9a83d1":
             return True  # Exact bundled 4.0.1/4.0.2 descriptor only.
@@ -50,6 +53,9 @@ def migrate(db, store):
             continue
         replacement = packages().get(row["identity"])
         if replacement is None:
+            if row["identity"] == "official-custom-sites":
+                db.execute("INSERT OR IGNORE INTO documents VALUES(?,'legacy_sites','adapter',1,?,?)",
+                           (store.owner, time.time(), row["body"]))
             db.execute("DELETE FROM documents WHERE owner=? AND collection='integrations' AND identity=?",
                        (store.owner, row["identity"]))
         elif replacement != old:

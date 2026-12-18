@@ -1,6 +1,5 @@
 """Settings wiring and async callbacks survive a theme/UI rebuild."""
 import os
-import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -12,8 +11,7 @@ from src.ui.app import MainWindow
 from src.ui.bridge import UiBridge
 
 
-@pytest.mark.parametrize('layout', ['modern', 'classic'])
-def test_settings_controls_and_rebuild(tmp_path, monkeypatch, layout):
+def test_settings_controls_and_rebuild(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr('src.core.controller.APP_DIR', tmp_path)
     monkeypatch.setattr('src.ui.app.APP_DIR', tmp_path)
@@ -21,7 +19,7 @@ def test_settings_controls_and_rebuild(tmp_path, monkeypatch, layout):
     for method in ('refresh_library', 'refresh_calendar', 'fetch_account_avatar'):
         monkeypatch.setattr(Controller, method, lambda *a, **kw: None)
     cfg = ConfigManager(tmp_path/'config.json')
-    cfg.set(auto_check_updates=False, chrome_auto_launch=False, ui_layout=layout)
+    cfg.set(auto_check_updates=False, chrome_auto_launch=False, sidebar_hidden_pages=[1], sidebar_order=[8, 0])
     bridge = UiBridge()
     ctrl = Controller(cfg, bridge)
     window = MainWindow(cfg, bridge, ctrl)
@@ -52,6 +50,8 @@ def test_settings_controls_and_rebuild(tmp_path, monkeypatch, layout):
         window.tabbar.setCurrentIndex(window._settings_tab_index)
         window._rebuild_ui()
         assert window.stack.currentWidget() is window._settings_page
+        assert window._nav_buttons[1].isHidden()
+        assert 0 < window._sidebar_layout.indexOf(window._nav_buttons[8]) < window._sidebar_layout.indexOf(window._nav_buttons[0])
         assert window.anilist_secret_edit.text() == 'user-owned-client-secret'
         assert window.update_status_label.text() == 'New release'
         assert not window.presence_options['presence_cover_art'].isChecked()
@@ -71,7 +71,7 @@ def test_settings_controls_and_rebuild(tmp_path, monkeypatch, layout):
         app.processEvents()
 
 
-def test_layout_switch_keeps_live_widgets_and_async_operations(tmp_path, monkeypatch):
+def test_sidebar_toggle_keeps_live_widgets_and_async_operations(tmp_path, monkeypatch):
     from types import SimpleNamespace
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr('src.core.controller.APP_DIR', tmp_path)
@@ -95,11 +95,11 @@ def test_layout_switch_keeps_live_widgets_and_async_operations(tmp_path, monkeyp
         window._on_update_status({'stage': 'downloading', 'message': 'Downloading installer'})
         cover, token = window.cover_label, window.anilist_token_edit
         window.tabbar.setCurrentIndex(window._settings_tab_index)
-        for modern in (False, True, False, True):
-            window.layout_combo.setCurrentIndex(1 if modern else 0)
+        assert not hasattr(window, "layout_combo") and not hasattr(window, "custom_host_edit")
+        for hidden in (True, False):
+            window.sidebar_toggle.click()
             app.processEvents()
-            expected = 'modern' if modern else 'classic'
-            assert ConfigManager(cfg.path).data.ui_layout == expected
+            assert ConfigManager(cfg.path).data.ui_layout == "cinema"
             assert window.tabbar.currentIndex() == window._settings_tab_index
             assert window.stack.currentWidget() is window._settings_page
             assert window._nav_buttons[window._settings_tab_index].isChecked()
@@ -111,9 +111,9 @@ def test_layout_switch_keeps_live_widgets_and_async_operations(tmp_path, monkeyp
             assert window.progress.value() == 520
             assert window.log_view.toPlainText() == 'Previous activity'
             assert window.update_status_label.text() == 'Downloading installer'
-            assert window._settings_page.isAncestorOf(window._controls_card) == modern
-            assert window._sidebar.isHidden() != modern
-            assert window._tabs_host.isHidden() == modern
+            assert window._settings_page.isAncestorOf(window._controls_card)
+            assert window._sidebar.isHidden() == hidden
+            assert window.stack.count() == window.tabbar.count() + 1
         bridge.anilist_login.emit({'generation': 7, 'token': 'verified-token', 'account': 'Alice', 'message': ''})
         app.processEvents()
         assert cfg.data.anilist_access_token == 'verified-token'

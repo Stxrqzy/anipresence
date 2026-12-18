@@ -35,7 +35,7 @@ from ..anime.titles import (
 from ..browser.cdp import ChromeClient, ChromeError
 from ..browser.detectors import DetectorRegistry, PageContext, VideoState
 from ..browser.extension import ExtensionBridge, ensure_token
-from ..browser.sites import ANIPM_ALLOWED, REGISTRY, correction_key, correction_aliases, extension_directory
+from ..browser.sites import ANIPM_ALLOWED, BRIDGE_VERSION, REGISTRY, correction_key, correction_aliases, extension_directory
 from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
 from ..discord.rpc import DiscordClient
@@ -168,7 +168,7 @@ class Controller:
             chrome_path=cfg.data.chrome_path,
             browser=cfg.data.browser,
         )
-        self.registry = DetectorRegistry(custom_sites=cfg.data.custom_sites)
+        self.registry = DetectorRegistry()
         self.anilist = AniListClient(access_token=cfg.data.anilist_access_token)
         self.cache = AniCache(ttl_days=cfg.data.anilist_cache_ttl_days, path=APP_DIR / "anilist_cache.json")
         self.discord = DiscordClient()
@@ -185,6 +185,9 @@ class Controller:
         self._active_account = (cfg.data.anilist_username or "").strip()
         from .privacy import Privacy
         self.privacy = Privacy(cfg, APP_DIR / "private.sqlite3", self._active_account)
+        if cfg.data.custom_sites != []:
+            from .migrations.custom_sites import migrate_sites
+            migrate_sites(cfg, self.private_path)
         self.integrations.refresh(self._active_account)
         self._private_sync_keys = set()
         self._privacy_resume_guard = self.privacy.active() or self.privacy.profile().get("resume_guard", False)
@@ -265,22 +268,6 @@ class Controller:
         self._library_fetches = set()
         self._durable_sync_running = False
         self._library_sync_running = False
-
-    def set_custom_sites(self, sites):
-        """Replace the user-defined anime-site list and sync the detectors.
-
-        Persists the cleaned list (dropping empty name/host entries) and makes
-        the running detection registry pick it up immediately.
-        """
-        cleaned = []
-        for entry in sites or []:
-            name = str(entry.get("name") or "").strip()
-            host = str(entry.get("host") or "").strip()
-            if name and host:
-                cleaned.append({"name": name, "host": host})
-        self.registry.set_custom_sites(cleaned)
-        self.cfg.set(custom_sites=cleaned)
-        return cleaned
 
     # ------------------------------------------------------------------ run
     def run(self):
@@ -716,7 +703,7 @@ class Controller:
                                 episode=payload.get("episode"), episode_title=payload.get("episodeTitle") or "",
                                 extension_data=payload.get("extensionData"), netflix=payload.get("netflix"))
                     for _, payload in self.extension.live_tabs() if (payload.get("video") or {}).get("hasVideo")]
-        return self.integrations.probe(identity, contexts, self.registry.detectors[-1])
+        return self.integrations.probe(identity, contexts)
 
     def _tick_extension(self, ext, generation=None, privacy_epoch=None):
         privacy_epoch = self.privacy.epoch if privacy_epoch is None else privacy_epoch
@@ -946,7 +933,7 @@ class Controller:
         if host == "netflix.com" or host.endswith(".netflix.com"):
             self._trace("unsupported", netflix="Domain matched · " + (
                 "No usable player labels yet" if candidate.info.get("netflix") is not None
-                else "Missing player labels · show controls or reload with Bridge 2.1.0"))
+                else f"Missing player labels · show controls or reload with Bridge {BRIDGE_VERSION}"))
             # Reuse a confirmed correction even if the controls disappear after
             # a reload. The enabled adapter still decides whether the URL qualifies.
             override = self.cfg.data.overrides.get(self._override_key(url))

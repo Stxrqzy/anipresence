@@ -1,4 +1,4 @@
-"""Small, explicit experience controls shared by all layouts."""
+"""Sidebar, performance and accessibility settings."""
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QCheckBox, QPushButton, QLabel
 
@@ -7,7 +7,7 @@ PROFILES = {
     "low": {"budget": 32, "workers": 1},
     "quality": {"budget": 192, "workers": 2},
 }
-NAVIGATION_GROUPS = {"Explore": (0, 1), "Activity": (2,), "Library": (3,), "Statistics": (4,)}
+NAVIGATION_GROUPS = {"Explore": (0, 1, 8), "Activity": (2,), "Library": (3,), "Statistics": (4,)}
 
 
 def navigation_order(cfg):
@@ -72,12 +72,6 @@ def apply_navigation(owner):
         layout.addWidget(owner._nav_buttons[i])
         owner._nav_buttons[i].show()
     layout.addSpacing(6); layout.addWidget(owner._sidebar_account)
-    bar = owner._cinema_nav.layout()
-    for button in owner._cinema_nav_buttons:
-        bar.removeWidget(button)
-    for position, i in enumerate([*order, *bottom]):
-        button = owner._cinema_nav_buttons[i]
-        bar.insertWidget(position, button); button.setVisible(i not in hidden)
     owner._update_header_for_width()
 
 

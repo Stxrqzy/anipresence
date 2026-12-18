@@ -1,8 +1,21 @@
-# AniPresence 4.1.0 — The Connected Experience Update
+# AniPresence 4.2.0 — The Ecosystem Update
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
 installation once. The former default feed migrates to the main repository.
+
+## First steps in 4.2
+
+- Exit from the tray before upgrading. Reload Bridge 2.2.0 and refresh open
+  tabs. All profiles now open in Cinema. Check [migration and recovery](MIGRATION.md)
+  if you used Custom Detection Sites.
+- Browse the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)
+  and review the destination account and permissions on the desktop.
+  [Extensions](#extensions) covers installation, updates and diagnostics.
+- Open **Settings → Appearance & fonts** to manage [themes, Discord presets
+  and dashboard layouts](CREATIVE.md). Installing and applying are separate steps.
+- Open [AI Assistant](ASSISTANT.md) in the sidebar. Try “Plan a 60 minute
+  session” after refreshing your library. Choose **Library only** to stay offline.
 
 ## Quick controls
 
@@ -17,11 +30,11 @@ window. Right-click opens the native menu.
 
 ## Connected discovery and mobile access
 
-- Open **Discovery → For you** from Classic, Modern or Cinema. Select a
+- Open **Discovery → For you** from the sidebar. Select a
   section, inspect its explanation and give feedback. **Anime Universe →
   Taste DNA → Explore For you** opens the same results. See [weights, Gemini
   and troubleshooting](GEMINI.md). A Gemini key is optional.
-- Reload **Bridge 2.1.0** and refresh open tabs. If Netflix says “Video
+- Reload **Bridge 2.2.0** and refresh open tabs. If Netflix says “Video
   found · title not recognized”, see [Netflix detection](NETFLIX.md).
 - In **Settings → Cloud companion**, choose **Connect**, then **Pair device**.
   Open the private link in your browser. Switch desktop profiles and repeat in
@@ -34,7 +47,7 @@ window. Right-click opens the native menu.
 
 1. Exit AniPresence, including its tray process. Keep a copy of the entire
    `%APPDATA%\AniPresence` directory before installing.
-2. Start 4.1. It prepares every account before starting detection or sync.
+2. Start 4.2. It prepares every account before starting detection or sync.
    Anime records stay active. Reading records, original mixed records and pending
    reading jobs move to `legacy/reading-v1.sqlite3`. Changed reading preferences
    go to `legacy/preferences-v1.json`. No AniList reading list is changed.
@@ -128,13 +141,16 @@ provider; only metadata is saved.
 
 ## Extensions
 
-Open **Extensions** in the sidebar, Classic tabs or Settings → Experience.
+Open **Extensions** in the sidebar or Settings → Experience.
 Each tab retains its search, filter, sort and scroll position during navigation.
 Use Ctrl+F to search, Enter for details, Escape to return, F5 to refresh
 and Shift+F10, a right-click or a long press for row actions.
-**Discover** starts with local data. Choose the **Community** filter, then
-**Refresh Marketplace** to fetch the signed catalogue. An empty catalogue is
-valid. **Official** includes all bundled detectors. The **Community** menu has
+**Open Marketplace** launches the [public catalogue](https://anipresence-marketplace.tnahexy.workers.dev/).
+Choose an item, click **Install in AniPresence**, allow the browser to open
+the desktop and check the active account and permissions. Cancel if either is
+wrong. If the browser can't open the link, run Windows Setup again or choose
+**Download file**, then **Installed → Install Local**. **Restore Bundled**
+brings back removed built-ins. The **Community** menu has
 support forms, release links and developer resources.
 Search by name, domain or author, filter, sort and choose **View
 details** to inspect version, domains, capability, compatibility and digest.
@@ -143,7 +159,7 @@ earlier. Prefer a specific Extension for an exact host to resolve an overlap;
 details show the latest competing matches. Restore defaults or clear the host
 preference to undo the override.
 
-**Diagnostics** reports the latest attempt, successful extraction and adapter
+**[Health](HEALTH.md)** reports the latest attempt, successful extraction and adapter
 error in this session. Enabled is a preference. A match says only that the
 adapter extracted metadata. **Test Detection** uses open Bridge video reports
 outside private modes; it neither controls the player nor posts to Discord or
@@ -164,6 +180,8 @@ cannot run. Choose **stable**; preview has no provisioned registry. The signed
 catalogue requires [manual renewal](../community/SETUP.md) every 30 days.
 
 ## Create an Extension
+
+For a guided walkthrough, start with the [Visual builder](../sdk/1.0.0/BUILDER.md).
 
 1. Choose **Create Extension**. Supply an ID, exact domain, template and parent
    directory. The wizard generates a local project. **Developer → Import** also

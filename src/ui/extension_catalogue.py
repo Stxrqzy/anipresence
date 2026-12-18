@@ -3,41 +3,40 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
-    QPushButton,
-    QSizePolicy,
     QStyle,
     QStyledItemDelegate,
     QTableView,
 )
 
+from .extension_health import guidance, health_state, stamp, timeline
 from .sidebar import colors, font
 
 ICONS = Path(__file__).resolve().parents[2] / "assets/integrations/icons"
 LEGACY = {"official-gogoanime", "official-animetwist"}
 ROOT = QModelIndex()
+INSTALLED, UPDATES, HEALTH, DEVELOPER = range(4)
+TABS = ("Installed", "Updates", "Health", "Developer")
 
 
 def kind(row):
     if row.get("development"):
         return "Development"
+    if row.get("local"):
+        return "Local"
     return "Official" if row.get("official") else "Community"
 
 
 def status(row):
-    health = row["health"]
-    if row.get("unavailable") or health.startswith("Blocked"):
-        if "incompatible" in health or "browser extension" in health:
-            return "Incompatible"
-        return "Blocked"
-    if health.startswith("Needs attention"):
-        return "Malfunctioning"
+    state = health_state(row)
+    if state in ("Incompatible", "Blocked", "Malfunctioning"):
+        return state
     if (row["installed"] or {}).get("pending"):
         return "Queued"
-    if row["update_available"]:
+    if row["update_available"] or row.get("update_target"):
         return "Outdated"
     if not row["is_installed"]:
         return "Available"
@@ -120,47 +119,6 @@ def palette(owner):
     return values
 
 
-class FeaturedCard(QPushButton):
-    def __init__(self, page):
-        super().__init__()
-        self.page = page
-        self.row = None
-        self.setObjectName("featuredCard")
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(126)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.clicked.connect(lambda: page.open_details(self.row))
-
-    def bind(self, row):
-        self.row = row
-        if row:
-            self.setAccessibleName("View details: " + row["package"]["name"])
-            self.setToolTip(summary(row))
-        self.update()
-
-    def paintEvent(self, event):
-        if not self.row:
-            return
-        row = self.row
-        c = self.page.ink
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        hot = self.underMouse() or self.hasFocus()
-        p.setPen(QPen(c["highlight"] if hot else c["edge"], 1.5 if hot else 1))
-        p.setBrush(c["surface"])
-        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 14, 14)
-        w = self.width() - 32
-        row["art"].paint(p, QRect(16, 15, 42, 42))
-        line(p, self, QRect(70, 13, w-54, 23), row["package"]["name"], c["text"], 16, True)
-        line(p, self, QRect(70, 36, w-54, 20), kind(row), c["muted"], 13)
-        line(p, self, QRect(16, 63, w, 21), summary(row), c["muted"], 13)
-        installed = row["is_installed"]
-        label = "Installed" if installed else "Available"
-        line(p, self, QRect(16, 90, w//2, 22), label, c["positive"] if installed else c["muted"], 13)
-        line(p, self, QRect(w-74, 90, 94, 22), "View Details  ›", c["highlight"], 13, True)
-        p.end()
-
-
 class CatalogueModel(QAbstractTableModel):
     headers = ("Extension", "Publisher", "Version", "Status", "Type", "")
 
@@ -192,15 +150,18 @@ class CatalogueModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.UserRole:
             return row
         if role == Qt.ItemDataRole.ToolTipRole:
+            if self.tab == HEALTH:
+                return guidance(row)+"\n"+timeline(row)
             return f"{package['name']} · {kind(row)}\n{summary(row)}\n{row['health']}"
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
-            action = ("More actions" if self.tab == 1 else "Open Studio" if self.tab == 3 and row.get("folder") else
-                      "Update" if self.tab == 2 and status(row) == "Outdated" and not row.get("remote_only")
-                      else "Install" if not row["is_installed"] and not row.get("unavailable") and not row.get("remote_only")
-                      and not row.get("development")
-                      else "View Details")
+            action = ("More actions" if self.tab in (INSTALLED, HEALTH) else
+                      "Open Studio" if self.tab == DEVELOPER and row.get("folder") else
+                      "Review update" if self.tab == UPDATES and status(row) == "Outdated" else "View Details")
+            state = health_state(row) if self.tab == HEALTH else status(row)
+            if self.tab == HEALTH and role == Qt.ItemDataRole.AccessibleTextRole and index.column() == 0:
+                return f"{package['name']} · {state}\n{timeline(row)}"
             return (package["name"], row.get("publisher", package["author"]), row["installed_version"],
-                    status(row), kind(row), action)[index.column()]
+                    state, kind(row), action)[index.column()]
 
 
 class RowPainter(QStyledItemDelegate):
@@ -227,32 +188,32 @@ class RowPainter(QStyledItemDelegate):
         inner = rect.adjusted(12, 0, -8, 0)
         size = 16 if page.owner.cfg.data.tv_mode else 14
         if col == 0:
-            side = 34 if tab == 1 else 42
+            side = 36 if tab == INSTALLED else 42
             row["art"].paint(p, QRect(inner.x()+2, rect.center().y()-side//2, side, side))
             inner.adjust(side+15, 0, 0, 0)
-            if tab == 1 and not table.isColumnHidden(1):
-                line(p, table, inner, text, c["text"], size, True)
+            package = row["package"]
+            if tab == HEALTH:
+                secondary = guidance(row)
+                if row.get("attempted"):
+                    secondary = f"Attempt: {stamp(row['attempted'])}   ·   Success: {stamp(row.get('matched'))}"
+                if row.get("error"):
+                    secondary = row["error"]
+            elif tab == INSTALLED:
+                secondary = ", ".join(domains(package))
+                if table.isColumnHidden(1):
+                    secondary = f"{row.get('publisher', package['author'])}  ·  {row['installed_version']}  ·  {kind(row)}"
+            elif tab == UPDATES:
+                secondary = f"{row['installed_version']}  →  {package['version']}   ·   {row.get('changelog') or summary(row)}"
             else:
-                package = row["package"]
-                secondary = summary(row)
-                if tab == 1:
-                    secondary = f"{package['author']}  ·  {row['installed_version']}  ·  {kind(row)}"
-                    if table.isColumnHidden(3):
-                        secondary = status(row) + "  ·  " + secondary
-                elif tab == 2:
-                    secondary = f"{row['installed_version']}  →  {package['version']}   ·   {row.get('changelog') or secondary}"
-                elif tab == 3:
-                    secondary = f"{package['version']}   ·   {row.get('validation', 'Imported')}   ·   {row.get('folder') or 'Package snapshot'}"
-                elif table.isColumnHidden(3):
-                    secondary = ("Installed" if row["is_installed"] else kind(row)) + "  ·  " + secondary
-                line(p, table, inner.adjusted(0, 0, 0, -21), text, c["text"], size+1, True)
-                line(p, table, inner.adjusted(0, 22, 0, 0), " ".join(secondary.split()), c["muted"], size-1)
-        elif col == 3 or col == 5 and tab != 1:
-            if col == 3 and tab == 0 and text == "Enabled":
-                text = "Installed"
-            tone = ("highlight" if col == 5 else "positive" if text in ("Enabled", "Installed") else
+                secondary = f"{package['version']}   ·   {row.get('validation', 'Imported')}   ·   {'Folder' if row.get('folder') else 'Package snapshot'}"
+            if table.isColumnHidden(3):
+                secondary = (health_state(row) if tab == HEALTH else status(row)) + "  ·  " + secondary
+            line(p, table, inner.adjusted(0, 0, 0, -21), text, c["text"], size+1, True)
+            line(p, table, inner.adjusted(0, 22, 0, 0), " ".join(secondary.split()), c["muted"], size-1)
+        elif col == 3 or col == 5 and tab not in (INSTALLED, HEALTH):
+            tone = ("highlight" if col == 5 else "positive" if text in ("Enabled", "Healthy") else
                     "error" if text in ("Incompatible", "Blocked", "Malfunctioning") else
-                    "warning" if text in ("Queued", "Outdated") else "muted")
+                    "warning" if text in ("Queued", "Outdated", "Conflict", "No match") else "muted")
             face = font(table, size-1, True)
             p.setFont(face)
             width = min(rect.width()-8, QFontMetrics(face).horizontalAdvance(text)+24)
@@ -284,7 +245,7 @@ class CatalogueTable(QTableView):
         self.setItemDelegate(RowPainter(self))
         self.setWordWrap(False)
         self.setMouseTracking(True)
-        self.setAccessibleName("Extensions catalogue")
+        self.setAccessibleName("Extensions")
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -303,12 +264,13 @@ class CatalogueTable(QTableView):
     def arrange(self):
         tab = self.catalogue.tab
         w = self.width()
-        self.horizontalHeader().setVisible(tab == 1)
-        self.verticalHeader().setDefaultSectionSize(60 if tab == 1 and w >= 810 else 72)
+        compact = tab in (INSTALLED, HEALTH)
+        self.horizontalHeader().setVisible(tab == INSTALLED)
+        self.verticalHeader().setDefaultSectionSize(76 if self.page.owner.cfg.data.tv_mode else 68)
         for col, (size, show) in enumerate((
-                (155, tab == 1 and w >= 810), (94, tab == 1 and w >= 810),
-                (144, w >= (450 if tab == 1 else 595)), (132, tab == 1 and w >= 900),
-                (54 if tab == 1 else 138, True)), 1):
+                (155, tab == INSTALLED and w >= 810), (94, tab == INSTALLED and w >= 810),
+                (154, w >= (450 if compact else 595)), (132, tab == INSTALLED and w >= 900),
+                (54 if compact else 144, True)), 1):
             self.setColumnHidden(col, not show)
             self.setColumnWidth(col, size)
 
@@ -321,14 +283,11 @@ class CatalogueTable(QTableView):
         if not row:
             return
         if index.column() == 5:
-            if self.catalogue.tab == 1:
+            if self.catalogue.tab in (INSTALLED, HEALTH):
                 self.page.context(row, self.viewport().mapToGlobal(self.visualRect(index).center()))
                 return
-            if self.catalogue.tab == 3 and row.get("folder"):
+            if self.catalogue.tab == DEVELOPER and row.get("folder"):
                 self.page.open_studio(row.get("folder"))
-                return
-            if index.data() in ("Update", "Install"):
-                self.page.run("install", row)
                 return
         self.page.open_details(row)
 

@@ -21,6 +21,7 @@ def navigation_icon(index, color):
         '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
         '<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>',
         '<path d="M3 11a9 9 0 0 1 15-6l3 3V3m0 5h-5m5 5a9 9 0 0 1-15 6l-3-3v5m0-5h5"/>',
+        '<path d="m10 3 2.3 6.7L19 12l-6.7 2.3L10 21l-2.3-6.7L1 12l6.7-2.3zM19 2v6m-3-3h6m-2 11v5m-2.5-2.5h5"/>',
     ]
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{paths[index]}</g></svg>'
     pixmap = QPixmap(48, 48)

@@ -65,6 +65,22 @@ def paint_landscape(painter, rect, accent, light=False, variant=0):
     painter.restore()
 
 
+def _illustration(widget, scene, accent, sidebar=False):
+    from .theme_art import theme_art, theme_definition
+    window = widget.window()
+    definition = theme_definition(window.cfg.data) if hasattr(window, "cfg") else {}
+    art = theme_art(scene, sidebar=sidebar, custom=definition)
+    theme = getattr(window, "_applied_theme", "dark")
+    role = "sidebar" if sidebar else "top_banner"
+    key = (widget.size(), widget.devicePixelRatioF(), scene, accent, theme, art.cacheKey(),
+           definition.get("colors", {}).get("background"), definition.get("transparency", {}).get(role))
+    if key != getattr(widget, "_art_key", None):
+        widget._art_key = key
+        widget._rendered = illustrated_surface(widget.size(), widget.devicePixelRatioF(), scene, accent,
+                                                theme, art, sidebar, definition)
+    return widget._rendered
+
+
 class IllustratedHeader(QWidget):
     def __init__(self):
         super().__init__()
@@ -82,41 +98,41 @@ class IllustratedHeader(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(self.rect()), 14, 14)
         painter.setClipPath(clip)
-        window = self.window()
-        from .theme_art import theme_art, theme_definition
-        definition = theme_definition(window.cfg.data) if hasattr(window, "cfg") else {}
-        art = theme_art(self.scene, custom=definition)
-        theme = getattr(window, "_applied_theme", "dark")
-        key = (self.size(), self.devicePixelRatioF(), self.scene, self.accent, theme, art.cacheKey())
-        if key != self._art_key:
-            self._art_key = key
-            self._rendered = illustrated_surface(self.size(), self.devicePixelRatioF(), self.scene, self.accent, theme, art)
-        painter.drawPixmap(0,0,self._rendered)
+        painter.drawPixmap(0, 0, _illustration(self, self.scene, self.accent))
 
 
 class IllustratedSidebar(QFrame):
     def paintEvent(self,event):
         window=self.window()
-        if not hasattr(window,"cfg") or window.cfg.data.ui_layout=="classic":return
+        if not hasattr(window,"cfg"):return
         painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         from .sidebar import colors
         palette = colors(window)
-        painter.setBrush(palette["background"])
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 18, 18)
+        painter.setClipPath(clip)
+        painter.drawPixmap(0, 0, _illustration(self, window.cfg.data.artwork_theme, window.cfg.data.accent, True))
+        painter.setClipping(False)
+        painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(palette["edge"], 1.2))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1,1,-1,-1),18,18)
+        painter.drawPath(clip)
 
 
-def illustrated_surface(size, dpr, scene, accent, theme, art, sidebar=False):
+def illustrated_surface(size, dpr, scene, accent, theme, art, sidebar=False, definition=None):
     from .poster import draw_filled_pixmap
     from .theme_art import theme_art, surface_color
     pixmap = QPixmap(size*dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap); painter.setRenderHint(QPainter.Antialiasing); painter.setRenderHint(QPainter.SmoothPixmapTransform)
     rect = QRectF(0,0,size.width(),size.height())
-    base = surface_color(theme, accent)
+    definition = definition or {}
+    base = QColor(definition.get("colors", {}).get("background", surface_color(theme, accent)))
     painter.fillRect(rect,base)
     if art.isNull():
         art = theme_art(scene, sidebar=sidebar)
+    role = "sidebar" if sidebar else "top_banner"
+    painter.setOpacity(1 - definition.get("transparency", {}).get(role, 0)/100)
     draw_filled_pixmap(painter,rect,art,0)
+    painter.setOpacity(1)
     veil=QLinearGradient(0,0,0 if sidebar else size.width(),size.height() if sidebar else 0)
     base.setAlpha(195 if sidebar else 225); veil.setColorAt(0,base)
     base.setAlpha(155 if sidebar else 155); veil.setColorAt(.38,base)
@@ -139,7 +155,7 @@ class Toggle(QCheckBox):
 
     def _modern(self):
         window = self.window()
-        return hasattr(window, "cfg") and window.cfg.data.ui_layout != "classic"
+        return hasattr(window, "cfg")
 
     def _animate(self, checked):
         self.animation.stop()

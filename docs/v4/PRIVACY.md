@@ -1,4 +1,17 @@
-# Connected Experience privacy
+# AniPresence privacy
+
+- **Marketplace:** browsing and installing require no sign-in. The desktop
+  checks signed community item IDs with GitHub Pages. If you select the
+  installation-count checkbox, it sends kind, ID, version and SHA-256 to
+  the Marketplace. The service uses a keyed hash of the network address
+  for deduplication and rate limits. GitHub gist verification is for community
+  interactions. Ratings, reviews and GitHub profile information are public.
+  [Service details](../../marketplace/API.md).
+- **AI Assistant:** Local + AniList uses title queries and catalogue IDs;
+  Library only uses cached data. Selecting Gemini in chat shares your question,
+  selected recent Gemini exchanges and relevant anime facts with Google.
+  Temporary chats disable local history, not online requests. See
+  [modes, context and retention](ASSISTANT.md).
 
 - **Desktop:** Windows DPAPI protects the per-profile Gemini keys alongside
   the other credentials. Portable backups exclude credentials. A raw copy of

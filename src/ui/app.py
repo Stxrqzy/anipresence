@@ -25,11 +25,11 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from .anime_list import AnimeList, DETAIL_ROLE
 from .theme_art import surface_color
 from .v3_widgets import IllustratedHeader, IllustratedSidebar, Toggle
-from .v3_pages import HistoryPanel, ActivityPanel, AnalyticsPanel
+from .v3_pages import ActivityPanel
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
-    QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QInputDialog, QLabel, QLineEdit, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QScrollArea, QSpinBox, QStackedWidget, QSystemTrayIcon, QTabBar, QToolButton,
     QVBoxLayout, QWidget,
@@ -110,13 +110,11 @@ def _declare_user32():
     user32.ShowWindow.restype = wintypes.BOOL
     user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     return user32
-from PySide6.QtWidgets import QSizePolicy
 
 from .. import __version__
 from ..anime.titles import format_episode_progress, format_season, next_airing_label
 from ..config import APP_DIR, ConfigManager, redact_urls
 from ..core.controller import Controller
-from ..core.watchlog import format_hours
 from ..discord.rpc import format_seconds
 from ..theme import resolve_theme
 from ..ui.bridge import UiBridge
@@ -495,106 +493,14 @@ def app_icon(size=64, accent="#7c5cff"):
     return QIcon(pm)
 
 
-class _FlowLayout(QLayout):
-    """Left-to-right layout that wraps widgets onto extra lines when narrow."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._items = []
-
-    def addItem(self, item):
-        self._items.append(item)
-
-    def count(self):
-        return len(self._items)
-
-    def itemAt(self, index):
-        if 0 <= index < len(self._items):
-            return self._items[index]
-        return None
-
-    def takeAt(self, index):
-        if 0 <= index < len(self._items):
-            return self._items.pop(index)
-        return None
-
-    def expandingDirections(self):
-        return Qt.Orientations(Qt.Orientation(0))
-
-    def hasHeightForWidth(self):
-        return True
-
-    def heightForWidth(self, width):
-        return self._do_flow(QRect(0, 0, width, 0), apply=False)
-
-    def setGeometry(self, rect):
-        super().setGeometry(rect)
-        self._do_flow(rect, apply=True)
-
-    def sizeHint(self):
-        return self.minimumSize()
-
-    def minimumSize(self):
-        size = QSize(0, 0)
-        for item in self._items:
-            size = size.expandedTo(item.minimumSize())
-        l, t, r, b = self.getContentsMargins()
-        return size + QSize(l + r, t + b)
-
-    def _do_flow(self, rect, apply=True):
-        l, t, r, b = self.getContentsMargins()
-        effective = rect.adjusted(l, t, -r, -b)
-        spacing = self.spacing()
-        if spacing < 0:
-            spacing = 6
-        x, y = effective.x(), effective.y()
-        line_height = 0
-        hint = None
-        for item in self._items:
-            w = item.sizeHint().width()
-            h = item.sizeHint().height()
-            next_x = x + w + spacing
-            if next_x - effective.right() > 0 and line_height > 0:
-                x = effective.x()
-                y += line_height + spacing
-                line_height = 0
-            if apply:
-                item.setGeometry(QRect(QPoint(x, y), QSize(w, h)))
-            x += w + spacing
-            line_height = max(line_height, h)
-        return y + line_height - effective.y() + b
-
-
-class _TrafficButton(QPushButton):
-    """macOS-style traffic light: a colored dot that shows its glyph on hover."""
-
-    def __init__(self, glyph, object_name, parent=None):
-        super().__init__("", parent)
+class _WindowButton(QPushButton):
+    def __init__(self, object_name):
+        super().__init__()
         self.setObjectName(object_name)
-        self.setFixedSize(14, 14)
-        self.setCursor(Qt.ArrowCursor)
-        self._glyph = glyph
-        self._alt_glyph = None  # alternate glyph while the window is maximized
-
-    def set_alt_glyph(self, glyph):
-        self._alt_glyph = glyph
-
-    def _current_glyph(self):
-        window = self.window()
-        if self.property("modern"):
-            return ""
-        if self._alt_glyph and window is not self and window.isMaximized():
-            return self._alt_glyph
-        return self._glyph
-
-    def enterEvent(self, event):  # noqa: N802 (Qt naming)
-        self.setText(self._current_glyph())
-        super().enterEvent(event)
+        self.setFixedSize(30, 26)
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if not self.property("modern"):
-            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(self.palette().buttonText().color(), 1.3))
@@ -611,13 +517,9 @@ class _TrafficButton(QPushButton):
         else:
             painter.drawRect(x-4, y-4, 8, 8)
 
-    def leaveEvent(self, event):  # noqa: N802 (Qt naming)
-        self.setText(self._current_glyph() if self.property("modern") else "")
-        super().leaveEvent(event)
-
 
 class _ChromeTitleBar(QWidget):
-    """The draggable macOS-style title bar that also hosts the traffic lights."""
+    """Draggable title bar with native window controls."""
 
     def mousePressEvent(self, event):  # noqa: N802 (Qt naming)
         if event.button() == Qt.LeftButton:
@@ -873,6 +775,8 @@ class MainWindow(QMainWindow):
         self.cfg = cfg
         self.bridge = bridge
         self.controller = controller
+        self._creative_account()
+        self.bridge.recent.connect(self._creative_account)
         from ..core.activity import ActivityJournal
         self._activity = ActivityJournal(APP_DIR / "activity.json")
         self._activity_playback_key = None
@@ -923,12 +827,6 @@ class MainWindow(QMainWindow):
         self._scrolling = ScrollController(self)
         from .touch import TouchController
         self._touch = TouchController(self)
-        self._recent_icon_pending = {}   # cover-url -> QListWidgetItem waiting for its icon
-        self._recent_icon_fetching = set()  # cover-urls with a download in flight
-        self._stats_icon_pending = {}    # cover-url -> QListWidgetItem (stats list)
-        self._stats_icon_fetching = set()
-        self._section_icon_pending = {}  # cover-url -> QListWidgetItem (AniList sections)
-        self._section_icon_fetching = set()
         self._library_icon_pending = {}  # cover-url -> QListWidgetItem (Library tab)
         self._library_icon_fetching = set()
         self._poster_fetching = set()
@@ -943,8 +841,6 @@ class MainWindow(QMainWindow):
         self._match_icon_pending = {}  # cover-url -> QToolButton (match chooser)
         self._match_icon_fetching = set()
         self._match_panel_url = None   # page URL the match chooser is pinned to
-        self._continue_icon_pending = {}  # cover-url -> QToolButton (continue strip)
-        self._continue_icon_fetching = set()
         self._title_drag = None
         # Native minimize/restore/maximize animations (see _animated_minimize
         # and _apply_native_window_styles): the caption frame bits are applied
@@ -954,8 +850,7 @@ class MainWindow(QMainWindow):
         self._native_styles_applied = False  # showEvent ran the style patch once
         # Header elements hidden at narrow widths (see _update_header_for_width).
         self._header_hid_chips = False
-        self._header_hid_sub = False
-        # Borderless window: we draw our own macOS-style title bar + traffic lights.
+        # Borderless window: we draw our own title bar and window controls.
         # WindowMinimizeButtonHint keeps WS_MINIMIZEBOX so the Windows taskbar
         # button can still minimize the window (click taskbar icon to toggle).
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint)
@@ -969,6 +864,8 @@ class MainWindow(QMainWindow):
         self._system_refresh = QTimer(self)
         self._system_refresh.setInterval(10000)
         self._system_refresh.timeout.connect(self._maybe_resync_system_theme)
+        from .marketplace_install import MarketplaceInstaller
+        self.marketplace = MarketplaceInstaller(self)
         self._build_ui()
         from PySide6.QtGui import QShortcut, QKeySequence
         self._search_shortcut = QShortcut(QKeySequence("Ctrl+K"),self)
@@ -1093,6 +990,10 @@ class MainWindow(QMainWindow):
 
     def _animated_restore(self):
         """Restore with the native Windows 11 fly-back animation."""
+        if self._fade_anim is not None and not self._closing_fade:
+            self._fade_anim.stop()
+            self._fade_anim = None
+            self.setWindowOpacity(1.0)
         try:
             user32 = _declare_user32()
             hwnd = int(self.winId())
@@ -1146,9 +1047,7 @@ class MainWindow(QMainWindow):
     def changeEvent(self, event):  # noqa: N802 (Qt naming)
         from PySide6.QtCore import QEvent
         if event.type() == QEvent.WindowStateChange:
-            btn = self.win_max_btn
-            if btn.underMouse():
-                btn.setText(btn._current_glyph())
+            self.win_max_btn.update()
         super().changeEvent(event)
 
     def _update_header_for_width(self):
@@ -1182,9 +1081,6 @@ class MainWindow(QMainWindow):
             self.chrome_chip.show()
             self.discord_chip.show()
             self._header_hid_chips = False
-        self._sidebar_account.setVisible(self.cfg.data.ui_layout != "classic")
-        if hasattr(self,"_cinema_nav_buttons"):
-            self._sync_navigation(self.tabbar.currentIndex())
         active = self.controller.active_anilist_account
         self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
         self._sidebar_account.setAccessibleName(f"{active or 'Default profile'} · Switch accounts")
@@ -1372,11 +1268,11 @@ class MainWindow(QMainWindow):
         from .effects import GlassBackground
         central = GlassBackground()
         central.configure(self.cfg.data.glass_effects, self._applied_theme, self.cfg.data.accent)
-        self._layout_mode = None
+        central.setObjectName("cinemaRoot")
         self._control_grid_mode = None
-        self._stats_grid_columns = None
+        self._sidebar_custom_signature = None
+        self._history_state = self._stats_state = None
         outer = QVBoxLayout(central)
-        self._outer_layout = outer
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.setCentralWidget(central)
@@ -1396,7 +1292,7 @@ class MainWindow(QMainWindow):
         self._ambient.hide()
         self._ambient.lower()
 
-        # Title bar: mac-style traffic lights + draggable header.
+        # Draggable header.
         self.title_bar = _ChromeTitleBar()
         self.title_bar.setObjectName("titlebar")
         header = QHBoxLayout(self.title_bar)
@@ -1404,24 +1300,18 @@ class MainWindow(QMainWindow):
         header.setContentsMargins(16, 8, 16, 2)
         header.setSpacing(12)
 
-        self.win_close_btn = _TrafficButton("\u2715", "winClose")
+        self.win_close_btn = _WindowButton("winClose")
         self.win_close_btn.setToolTip("Close to tray")
-        self.win_min_btn = _TrafficButton("\u2212", "winMin")
+        self.win_min_btn = _WindowButton("winMin")
         self.win_min_btn.setToolTip("Minimize")
-        self.win_max_btn = _TrafficButton("+", "winMax")
+        self.win_max_btn = _WindowButton("winMax")
         self.win_max_btn.setToolTip("Maximize / restore")
-        self.win_max_btn.set_alt_glyph("\u25fb")  # "restore" square while maximized
-        # Right-edge cluster: yellow (min), green (max), red (close) left to right.
-        for btn in (self.win_min_btn, self.win_max_btn, self.win_close_btn):
-            header.addWidget(btn)
 
-        from ..logo import OrbitWordmark
         from .sidebar import SidebarBrand
         self._brand = SidebarBrand(self)
         self._brand.setToolTip(f"AniPresence {__version__} · About")
         self._brand.setCursor(Qt.PointingHandCursor)
         self._brand.mousePressEvent = lambda _event: self._on_about()
-        header.addWidget(self._brand, 1)
         header.addStretch(1)
         self.sidebar_toggle = QPushButton("Sidebar")
         self.sidebar_toggle.setObjectName("ghost");self.sidebar_toggle.setCheckable(True)
@@ -1459,8 +1349,6 @@ class MainWindow(QMainWindow):
         self.theme_combo = QComboBox()
         self.theme_combo.addItems(["Dark", "Light", "System", "OLED"])
         self.theme_combo.setToolTip("Interface theme. 'System' follows Windows light/dark mode.")
-        self.theme_combo.setFixedWidth(88)
-        header.addWidget(self.theme_combo)
         self.accent_combo = QComboBox()
         for name, hexval in ACCENT_PRESETS:
             self.accent_combo.addItem(name, hexval)
@@ -1469,9 +1357,6 @@ class MainWindow(QMainWindow):
             "Accent preset, or 'Custom color…' to pick any color. "
             "Auto accent (in Settings) overrides this while enabled."
         )
-        self.accent_combo.setFixedWidth(150)
-        header.addWidget(self.accent_combo)
-        header.addSpacing(6)
         for btn in (self.win_min_btn, self.win_max_btn, self.win_close_btn):
             header.addWidget(btn)
         # Keep the title bar pinned above the scrollable body.
@@ -1489,179 +1374,79 @@ class MainWindow(QMainWindow):
         outer.addWidget(self._update_banner)
         self._update_banner.hide()
 
-        # Chrome-style top-level tabs: the main dashboard, recently-watched and
-        # the log each get their own tab; switching tabs swaps the whole page.
-        self.tabbar = QTabBar()
-        self.tabbar.setDrawBase(False)
-        self._tabs_host = QWidget()
-        tab_row = QHBoxLayout(self._tabs_host)
-        tab_row.setContentsMargins(0, 6, 0, 0)
-        tab_row.setSpacing(0)
-        tab_row.addStretch(1)
-        tab_row.addWidget(self.tabbar)
-        tab_row.addStretch(1)
-        outer.addWidget(self._tabs_host)
+        # The sidebar drives a single page stack. The hidden index model keeps
+        # the originating page selected while anime details are open.
+        self.tabbar = QTabBar(central)
+        self.tabbar.hide()
         self.stack = QStackedWidget()
-
-        # "Main" tab: the dashboard scrolls independently so every control stays
-        # reachable on short windows, and is capped to a comfortable centered width.
         m = 14 if compact else 16
-        main_scroll = QScrollArea()
-        main_scroll.setObjectName("scroller")
-        main_scroll.setWidgetResizable(True)
-        main_scroll.setFrameShape(QFrame.NoFrame)
-        main_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        main_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        host = QWidget()
-        host_layout = QVBoxLayout(host)
-        host_layout.setContentsMargins(m, (6 if not compact else 4), m, m)
-        host_layout.setSpacing(self._gap)
-        dashboard = QWidget()
-        host_layout.addWidget(dashboard, 1)
-        main_scroll.setWidget(host)
-        self.stack.addWidget(main_scroll)
+        from .cinema import Overview, History
+        from .cinema_stats import Statistics
+        from .cinema_details import CinemaDetails
+        from .continue_watching import ContinueWatching
+        self._continue_frame = ContinueWatching()
+        self._cinema_overview = Overview()
+        self.stack.addWidget(self._cinema_overview)
 
         from .browse import BrowsePanel
         self._browse = BrowsePanel()
         self.stack.addWidget(self._browse)
 
-        recent_page = QWidget()
-        recent_wrapper = QVBoxLayout(recent_page)
-        self._history_classic = QWidget()
-        recent_layout = QVBoxLayout(self._history_classic)
-        recent_wrapper.addWidget(self._history_classic)
-        self._history_modern = HistoryPanel(self._cover_cache_path)
-        self._history_modern.activated.connect(self._open_anime)
-        self._history_modern.clear_requested.connect(self._on_clear_history)
-        self._history_modern.refresh_requested.connect(self._refresh_history_feed)
-        self._history_modern.list.setContextMenuPolicy(Qt.CustomContextMenu)
-        self._history_modern.list.customContextMenuRequested.connect(
-            lambda pos: self._recent_menu(pos, self._history_modern.list))
-        recent_wrapper.addWidget(self._history_modern,1)
-        recent_layout.setContentsMargins(m, (6 if not compact else 4), m, m)
-        recent_layout.setSpacing(self._gap)
-        recent_header = QHBoxLayout()
-        recent_header.setSpacing(8)
-        recent_header.addWidget(self._field_label("Recently watched"))
-        recent_header.addStretch(1)
+        self._cinema_history = History()
         self._history_refresh = QPushButton("Refresh AniList")
-        self._history_refresh.setObjectName("ghost")
         self._history_refresh.clicked.connect(self._refresh_history_feed)
-        recent_header.addWidget(self._history_refresh)
-        clear_history_btn = QPushButton("Clear history")
-        clear_history_btn.setObjectName("ghost")
-        clear_history_btn.setToolTip("Remove every entry from the watch history.")
-        clear_history_btn.clicked.connect(self._on_clear_history)
-        recent_header.addWidget(clear_history_btn)
-        recent_layout.addLayout(recent_header)
-        self.recent_list = AnimeList()
-        self.recent_list.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.recent_list.setIconSize(QSize(38, 53))
-        recent_layout.addWidget(self.recent_list, 1)
-        self.stack.addWidget(recent_page)
+        self._cinema_history.body.insertWidget(2, self._history_refresh, 0, Qt.AlignRight)
+        self.stack.addWidget(self._cinema_history)
 
         self._build_library_page(m, compact)
         self.stack.addWidget(self._library_page)
 
-        self._build_stats_page(m, compact)
-        self._stats_classic = self._stats_page.takeWidget()
-        stats_wrapper = QWidget()
-        stats_layout = QVBoxLayout(stats_wrapper)
-        self._analytics = AnalyticsPanel(self.controller, self._cover_cache_path)
-        self._analytics.view_all.connect(self._show_all_stats)
-        stats_layout.addWidget(self._analytics)
-        insights_button = QPushButton("Anime insights & Wrapped")
-        insights_button.clicked.connect(self._open_insights)
-        stats_layout.insertWidget(0, insights_button)
-        stats_layout.addWidget(self._stats_classic)
-        self._stats_page.setWidget(stats_wrapper)
-        self.stack.addWidget(self._stats_page)
+        self._cinema_stats = Statistics()
+        self.stack.addWidget(self._cinema_stats)
+        self._activity_sync_timer = QTimer(self._cinema_stats)
+        self._activity_sync_timer.timeout.connect(self._poll_activity)
+        self._activity_sync_timer.start(300_000)
 
         self._build_settings_page(m, compact)
         self.stack.addWidget(self._settings_page)
 
-        log_page = QWidget()
-        log_wrapper = QVBoxLayout(log_page)
-        self._log_classic = QWidget()
-        log_layout = QVBoxLayout(self._log_classic)
-        log_wrapper.addWidget(self._log_classic)
         self._activity_panel = ActivityPanel(self._activity)
         self._activity_panel.clear_requested.connect(self._on_clear_log)
         self._activity_panel.technical_requested.connect(self._show_technical_log)
-        log_wrapper.addWidget(self._activity_panel,1)
-        log_layout.setContentsMargins(m, (6 if not compact else 4), m, m)
-        log_layout.setSpacing(self._gap)
-        log_header = QHBoxLayout()
-        log_header.setSpacing(8)
-        log_header.addWidget(self._field_label("Activity log"))
-        log_header.addStretch(1)
-        clear_log_btn = QPushButton("Clear log")
-        clear_log_btn.setObjectName("ghost")
-        clear_log_btn.setToolTip("Clear the on-screen activity log.")
-        clear_log_btn.clicked.connect(self._on_clear_log)
-        log_header.addWidget(clear_log_btn)
-        log_layout.addLayout(log_header)
-        self.log_view = QPlainTextEdit()
-        self.log_view.setReadOnly(True)
+        self.stack.addWidget(self._activity_panel)
+        # Bounded buffer for the technical log dialog.
+        self.log_view = QPlainTextEdit(self._activity_panel)
+        self.log_view.hide()
         self.log_view.setMaximumBlockCount(2000)
-        log_layout.addWidget(self.log_view, 1)
-        self.stack.addWidget(log_page)
         self._extensions_host = QWidget()
         QVBoxLayout(self._extensions_host)
         self._extensions = None
         self.stack.addWidget(self._extensions_host)
-        from .details import DetailsPage
-        self._details = DetailsPage()
+        self._assistant_host = QWidget()
+        QVBoxLayout(self._assistant_host).setContentsMargins(0, 0, 0, 0)
+        self._assistant = None
+        self.stack.addWidget(self._assistant_host)
+        self._details = CinemaDetails()
         self.stack.addWidget(self._details)
-        self._details_v2 = self._details
-        from .cinema import Overview, History
-        from .cinema_stats import Statistics
-        from .cinema_details import CinemaDetails
-        self._cinema_overview = Overview()
-        self._cinema_history = History()
-        self._cinema_stats = Statistics()
-        self._details_v3 = CinemaDetails()
-        for page in (self._cinema_overview, self._cinema_history, self._cinema_stats, self._details_v3):
-            self.stack.addWidget(page)
 
-        self.tabbar.addTab("Main")
-        self.tabbar.addTab("Browse")
-        self._browse_tab_index = self.tabbar.count() - 1
-        self.tabbar.addTab("Recently Watched")
-        self._history_tab_index = self.tabbar.count() - 1
-        self.tabbar.addTab("Library")
-        self._library_tab_index = self.tabbar.count() - 1
-        self.tabbar.addTab("Stats")
-        self._stats_tab_index = self.tabbar.count() - 1
-        self.tabbar.addTab("Settings")
-        self.tabbar.addTab("Log")
-        self._log_tab_index = self.tabbar.count() - 1
-        self._settings_tab_index = self.tabbar.count() - 2
+        self.tabbar.addTab("Overview")
+        self._browse_tab_index = self.tabbar.addTab("Browse")
+        self._history_tab_index = self.tabbar.addTab("History")
+        self._library_tab_index = self.tabbar.addTab("Library")
+        self._stats_tab_index = self.tabbar.addTab("Statistics")
+        self._settings_tab_index = self.tabbar.addTab("Settings")
+        self._log_tab_index = self.tabbar.addTab("Activity log")
         self._extensions_tab_index = self.tabbar.addTab("Extensions")
+        self._assistant_tab_index = self.tabbar.addTab("AI Assistant")
         self.bridge.recent.connect(self._extensions_account)
         self.tabbar.currentChanged.connect(self._on_tab_changed)
-        self.tabbar.tabBarClicked.connect(lambda index: self._on_tab_changed(index) if self.stack.currentWidget() is self._details else None)
         self._build_navigation_shell(outer)
 
-        left = QHBoxLayout()          # dashboard row: left column | controls
-        self._dashboard_row = left
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(self._gap)
-        dash_root = QVBoxLayout(dashboard)
-        self._dashboard_layout = dash_root
-        dash_root.setContentsMargins(0, 0, 0, 0)
-        dash_root.setSpacing(self._gap)
-        dash_root.addLayout(left, 1)
-
-        left_col = QVBoxLayout()      # card on top, live presence preview below
-        self._now_column = left_col
-        left_col.setContentsMargins(0, 0, 0, 0)
-        left_col.setSpacing(self._gap)
-        left.addLayout(left_col, 5)
-
+        # Shared live playback controls and presence preview belong to
+        # Detection & Discord, alongside the connection tools.
+        left_col = self._connection_settings.layout()
         card = QFrame()
         card.setObjectName("card")
-        card.setMinimumWidth(420)
         self._left_pane = card
         card_layout = QVBoxLayout(card)
         self._now_card_layout = card_layout
@@ -1670,7 +1455,6 @@ class MainWindow(QMainWindow):
 
         # Top row: cover on the left, every action button to its right.
         top_row = QHBoxLayout()
-        self._now_top_row = top_row
         top_row.setSpacing(18)
 
         from .poster import RoundedPoster
@@ -1685,14 +1469,8 @@ class MainWindow(QMainWindow):
         self._cover_spinner.hide()
         self._place_cover_spinner()
 
-        self._classic_actions = QWidget()
-        self._classic_actions.setObjectName("surfaceContent")
-        button_col = QVBoxLayout(self._classic_actions)
-        button_col.setContentsMargins(0, 0, 0, 0)
-        self._classic_action_layout = button_col
-        button_col.setSpacing(8)
         self.open_site_btn = QPushButton("Open Site")
-        self.open_site_btn.setObjectName("ghost")
+        self.open_site_btn.setObjectName("primaryAction")
         self.open_site_btn.setEnabled(False)
         self.open_pwa_btn = QPushButton("Launch as PWA")
         self.open_pwa_btn.setObjectName("ghost")
@@ -1731,13 +1509,6 @@ class MainWindow(QMainWindow):
             "Expose the Now Playing page through a free cloudflared tunnel and "
             "copy the public link. Requires the cloudflared binary."
         )
-        for _btn in (self.open_site_btn, self.open_pwa_btn, self.open_anilist_btn,
-                     self.fix_match_btn, self.next_ep_btn, self.copy_url_btn,
-                     self.share_now_btn, self.share_tunnel_btn):
-            _btn.setMinimumWidth(132)
-            button_col.addWidget(_btn)
-        button_col.addStretch(1)
-        top_row.addWidget(self._classic_actions, 0)
         card_layout.addLayout(top_row)
 
         # Bottom section: title + playback bar, spanning the full card width.
@@ -1786,6 +1557,7 @@ class MainWindow(QMainWindow):
 
         info.addSpacing(6)
         self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
         self.progress.setRange(0, 1000)
         self._progress_animation = QPropertyAnimation(self.progress, b"value", self.progress)
         self._progress_animation.setDuration(320)
@@ -1802,28 +1574,30 @@ class MainWindow(QMainWindow):
         time_row.addWidget(self.time_total)
         info.addLayout(time_row)
 
-        card_layout.addWidget(self._now_info)
-        self._modern_actions = QWidget()
-        self._modern_actions.setObjectName("surfaceContent")
-        self._modern_actions.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        self._modern_action_row = QHBoxLayout(self._modern_actions)
-        self._modern_action_row.setContentsMargins(0, 8, 0, 0)
+        top_row.addWidget(self._now_info, 1)
+        self._playback_actions = QWidget()
+        self._playback_actions.setObjectName("surfaceContent")
+        actions = QHBoxLayout(self._playback_actions)
+        actions.setContentsMargins(0, 8, 0, 0)
+        actions.addWidget(self.open_site_btn)
+        actions.addWidget(self.next_ep_btn)
         self._more_actions = QPushButton("More actions")
         self._more_actions.setObjectName("ghost")
         self._more_menu = QMenu(self._more_actions)
         self._more_links = []
         for button in (self.open_pwa_btn, self.open_anilist_btn, self.fix_match_btn,
                        self.copy_url_btn, self.share_now_btn, self.share_tunnel_btn):
+            button.setParent(self._more_menu)
+            button.hide()
             action = self._more_menu.addAction(button.text())
             action.triggered.connect(lambda checked=False, b=button: b.click())
             self._more_links.append((action, button))
         self._more_menu.aboutToShow.connect(self._sync_more_actions)
         self._more_actions.setMenu(self._more_menu)
-        self._modern_action_row.addStretch(1)
-        self._modern_action_row.addWidget(self._more_actions)
-        card_layout.addWidget(self._modern_actions)
-        self._modern_actions.hide()
-        left_col.addWidget(card, 5)
+        actions.addStretch(1)
+        actions.addWidget(self._more_actions)
+        card_layout.addWidget(self._playback_actions)
+        left_col.addWidget(card)
 
         # Live mockup of the Discord activity card, updated in real time.
         self._build_preview(left_col)
@@ -1833,7 +1607,6 @@ class MainWindow(QMainWindow):
         self._controls_card = controls
         controls.setObjectName("controls")
         c_layout = QVBoxLayout(controls)
-        self._classic_controls_layout = c_layout
         c_layout.setContentsMargins(self._pad, (12 if not self.cfg.data.compact else 8), self._pad, self._pad)
         c_layout.setSpacing(10)
         c_layout.addWidget(self._field_label("CONTROLS"))
@@ -1864,8 +1637,6 @@ class MainWindow(QMainWindow):
             "Don't broadcast animes that are 18+ or ecchi/NSFW-adjacent to Discord. "
             "They still appear in the app's own history and stats."
         )
-        # Two-column checkbox grid keeps the controls section short so the whole
-        # dashboard (and the right column next to it) doesn't sprawl.
         boxes = [
             self.rpc_check, self.detection_check, self.auto_chrome_check,
             self.tray_check, self.startup_check, self.privacy_check,
@@ -1906,14 +1677,11 @@ class MainWindow(QMainWindow):
         style_row.addStretch(1)
         c_layout.addLayout(style_row)
 
-        c_layout.addWidget(self._sep())
-
         self._account_card = QFrame()
         self._account_card.setObjectName("card")
         account_layout = QVBoxLayout(self._account_card)
         account_layout.setContentsMargins(self._pad,self._pad,self._pad,self._pad)
         account_layout.addWidget(self._field_label("ANILIST ACCOUNT"))
-        c_layout.addWidget(self._account_card)
         account_row = QHBoxLayout()
         account_row.setSpacing(8)
         self.account_avatar = QLabel()
@@ -1948,13 +1716,11 @@ class MainWindow(QMainWindow):
         account_hint.setObjectName("subLabel")
         account_hint.setWordWrap(True)
         account_layout.addWidget(account_hint)
-        c_layout.addWidget(self._sep())
 
         self._actions_card = QFrame()
         self._actions_card.setObjectName("card")
         actions_layout = QVBoxLayout(self._actions_card)
         actions_layout.setContentsMargins(self._pad,self._pad,self._pad,self._pad)
-        c_layout.addWidget(self._actions_card)
         actions_layout.addWidget(self._field_label("CONNECTION TOOLS"))
         self.reconnect_btn = QPushButton("Reconnect Discord")
         self.clear_rpc_btn = QPushButton("Clear RPC")
@@ -1970,18 +1736,21 @@ class MainWindow(QMainWindow):
         actions_layout.addLayout(action_row)
         actions_layout.addWidget(self.backup_btn)
 
-        c_layout.addStretch(1)
-        left.addWidget(controls, 4)
-
-        # "Continue watching": recent titles you can jump straight back to.
-        dash_root.addWidget(self._build_continue_strip())
-        self._quick_controls = QWidget()
-        self._quick_controls.setObjectName("surfaceContent")
-        self._quick_row = QHBoxLayout(self._quick_controls)
-        self._quick_row.setContentsMargins(4, 0, 4, 4)
-        self._quick_row.addStretch(1)
-        dash_root.insertWidget(0, self._quick_controls)
-        self._apply_ui_layout()
+        self._general_settings.layout().addWidget(controls)
+        self._account_settings.layout().insertWidget(1, self._account_card)
+        self._connection_settings.layout().addWidget(self._actions_card)
+        self._appearance_colors.layout().addWidget(self.theme_combo)
+        self._appearance_colors.layout().addWidget(self.accent_combo)
+        self._show_library_calendar(False)
+        if getattr(self, "_last_library_payload", None):
+            self._on_library_loaded(self._last_library_payload)
+        from .experience import apply_navigation
+        self._sync_sidebar()
+        apply_navigation(self)
+        self._update_cover_size()
+        QTimer.singleShot(0, self, self._update_cover_size)
+        self._browse.configure_layout()
+        self._on_tab_changed(self.tabbar.currentIndex())
 
     def _build_navigation_shell(self, outer):
         from .sidebar import SidebarButton
@@ -1995,15 +1764,16 @@ class MainWindow(QMainWindow):
         self._sidebar_layout = nav
         nav.setContentsMargins(10, 12, 10, 12)
         nav.setSpacing(8)
+        nav.addWidget(self._brand)
         self._nav_buttons = []
-        self._page_names = ["Overview", "Browse", "History", "Library", "Statistics", "Settings", "Activity log", "Extensions"]
+        self._navigation_groups = []
+        self._page_names = [self.tabbar.tabText(i) for i in range(self.tabbar.count())]
         self._page_descriptions = [
             "Your anime, in the moment.", "Discover your next favourite.", "Pick up where you left off.",
             "Your AniList collection, all in one place.", "A little perspective on your watch time.",
-            "Make AniPresence feel like you.", "Connection and detection updates.", "Official adapters and community extensions."]
+            "Make AniPresence feel like you.", "Connection and detection updates.", "Official adapters and community extensions.",
+            "Explore your library and plan what to watch next."]
         for index, name in enumerate(self._page_names):
-            if index == self._settings_tab_index:
-                nav.addStretch(1)
             button = SidebarButton(name, self)
             button.setCheckable(True)
             button.setAutoExclusive(True)
@@ -2011,15 +1781,11 @@ class MainWindow(QMainWindow):
             button.setToolTip(name)
             button.setAccessibleName(name)
             button.clicked.connect(lambda checked=False, i=index: self._navigate(i))
-            nav.addWidget(button)
             self._nav_buttons.append(button)
         self._sidebar_account = SidebarButton("Default profile\nAniList · Accounts", self, profile=True)
         self._extensions_button = self._nav_buttons[self._extensions_tab_index]
-        nav.insertWidget(nav.indexOf(self._nav_buttons[self._settings_tab_index]), self._extensions_button)
         self._sidebar_account.setIconSize(QSize(34, 34))
         self._sidebar_account.clicked.connect(self._show_account_menu)
-        nav.addSpacing(14)
-        nav.addWidget(self._sidebar_account)
         body.addWidget(self._sidebar)
         content = QVBoxLayout()
         self._content_layout = content
@@ -2036,20 +1802,6 @@ class MainWindow(QMainWindow):
         heading.addWidget(self._page_title)
         heading.addWidget(self._page_description)
         content.addWidget(self._page_heading)
-        self._cinema_nav = QWidget()
-        self._cinema_nav.setObjectName("surfaceContent")
-        bar = QHBoxLayout(self._cinema_nav); bar.setContentsMargins(8, 0, 8, 8); bar.setSpacing(4)
-        self._cinema_nav_buttons = []
-        for i, name in enumerate(self._page_names):
-            button = QPushButton(name); button.setObjectName("cinemaNav"); button.setCheckable(True)
-            button.setToolTip(self._page_names[i])
-            button.clicked.connect(lambda checked=False,index=i:self._navigate(index))
-            bar.addWidget(button);self._cinema_nav_buttons.append(button)
-        bar.addStretch()
-        self._cinema_account = QPushButton("Account");self._cinema_account.setObjectName("cinemaPill")
-        self._cinema_account.clicked.connect(self._show_account_menu);bar.addWidget(self._cinema_account)
-        content.addWidget(self._cinema_nav)
-        self._cinema_nav.hide()
         content.addWidget(self.stack, 1)
         body.addLayout(content, 1)
         outer.addLayout(body, 1)
@@ -2061,20 +1813,15 @@ class MainWindow(QMainWindow):
             button.setChecked(i == index)
             color = ("#504263" if self._applied_theme == "light" else "#ffffff") if i == index else (
                 "#706581" if self._applied_theme == "light" else "#b9b0cf")
-            button.setIcon(navigation_icon(9 if i == self._extensions_tab_index else i, color))
+            icon = {self._extensions_tab_index: 9, self._assistant_tab_index: 13}.get(i, i)
+            button.setIcon(navigation_icon(icon, color))
         self._page_title.setText(self._page_names[index])
         self._page_description.setText(self._page_descriptions[index])
-        if self.cfg.data.ui_layout=="cinema" and hasattr(self,"_details") and self.stack.currentWidget() is self._details:
+        if self.stack.currentWidget() is self._details:
             self._page_title.setText("Anime details")
             self._page_description.setText(self._details.entry.get("title") or "")
         self._page_heading.variant = index
         self._page_heading.update()
-        if hasattr(self, "_cinema_nav_buttons"):
-            for i, button in enumerate(self._cinema_nav_buttons):
-                button.setChecked(i == index)
-                button.setIcon(navigation_icon(9 if i == self._extensions_tab_index else i, "#aaaaaa"))
-                button.setText("" if self.width()<900 else
-                               ("Home","Browse","History","Watchlist","Watch time","Settings","Activity","Extensions")[i])
 
     def _navigate(self, index):
         if self.tabbar.currentIndex() == index:
@@ -2083,17 +1830,15 @@ class MainWindow(QMainWindow):
             self.tabbar.setCurrentIndex(index)
 
     def _toggle_sidebar(self):
-        if self.cfg.data.ui_layout=="classic":return
         self.cfg.set(sidebar_hidden=not self.cfg.data.sidebar_hidden)
         self._sync_sidebar(animate=True)
 
     def _sync_sidebar(self,animate=False):
-        modern=self.cfg.data.ui_layout!="classic"
-        visible=modern and not self.cfg.data.sidebar_hidden
+        visible = not self.cfg.data.sidebar_hidden
         animation=getattr(self,"_sidebar_animation",None)
         running=animation and animation.state()==QAbstractAnimation.Running
         if animation:animation.stop()
-        if animate and modern and self.cfg.data.smooth_animations and self.isVisible():
+        if animate and self.cfg.data.smooth_animations and self.isVisible():
             from PySide6.QtCore import QVariantAnimation, QEasingCurve
             if not animation:
                 animation=QVariantAnimation(self);self._sidebar_animation=animation
@@ -2107,8 +1852,7 @@ class MainWindow(QMainWindow):
         else:
             self._sidebar.setFixedWidth(self._sidebar_target_width())
             self._sidebar.setVisible(visible)
-        self.sidebar_toggle.setVisible(modern)
-        self.sidebar_toggle.setChecked(modern and not self.cfg.data.sidebar_hidden)
+        self.sidebar_toggle.setChecked(visible)
         self.sidebar_toggle.setToolTip(("Show" if self.cfg.data.sidebar_hidden else "Hide")+" sidebar · Ctrl+B")
         self.sidebar_toggle.setAccessibleName(self.sidebar_toggle.toolTip())
 
@@ -2154,201 +1898,54 @@ class MainWindow(QMainWindow):
         for action, button in self._more_links:
             action.setEnabled(button.isEnabled())
 
-    def _on_layout_changed(self, index):
-        self._tab_anim_stop()
-        self.cfg.set(ui_layout=self.layout_combo.itemData(index))
-        self._apply_ui_layout()
-        self._apply_stylesheet()
-
-    def _apply_ui_layout(self):
-        """Rearrange the existing widgets, preserving live state and callbacks."""
-        mode = self.cfg.data.ui_layout
-        modern = mode != "classic"
-        cinema = mode == "cinema"
-        if self._layout_mode == mode:
-            return
-        was_details = self.stack.currentWidget() in (self._details_v2,self._details_v3)
-        old_details = self._details
-        self._layout_mode = mode
-        self._history_state = None
-        self._stats_state = None
-        self.centralWidget().setObjectName("cinemaRoot" if cinema else "modernRoot" if modern else "classicRoot")
-        self._details = self._details_v3 if cinema else self._details_v2
-        self._sync_sidebar()
-        self._cinema_nav.hide()
-        self._page_heading.setVisible(modern and (cinema or not was_details)
-                                      and self.tabbar.currentIndex() != self._extensions_tab_index)
-        self._tabs_host.setVisible(not modern)
-        self._classic_actions.setVisible(not modern)
-        self._modern_actions.setVisible(modern)
-        self._quick_controls.setVisible(modern)
-        self._appearance_colors.setVisible(modern)
-        self._history_modern.setVisible(modern)
-        self._history_classic.setVisible(not modern)
-        self._activity_panel.setVisible(modern)
-        self._log_classic.setVisible(not modern)
-        self._analytics.setVisible(modern)
-        self._stats_classic.setVisible(not modern)
-        self._show_library_calendar(False)
-        if getattr(self, "_last_library_payload", None):
-            self._on_library_loaded(self._last_library_payload)
-        for btn in (self.win_min_btn,self.win_max_btn,self.win_close_btn):
-            btn.setProperty("modern",modern)
-            btn.setFixedSize(30,26) if modern else btn.setFixedSize(14,14)
-            btn.setText(btn._current_glyph() if modern else "")
-        self._now_card_layout.removeWidget(self._now_info)
-        self._now_top_row.removeWidget(self._now_info)
-        if modern:
-            self._sidebar_layout.insertWidget(0,self._brand)
-            self._outer_layout.insertWidget(0,self.title_bar)
-            self._brand.setMaximumWidth(16777215)
-            self._dashboard_layout.setAlignment(Qt.AlignTop)
-            self._dashboard_layout.setStretch(1, 0)
-            self._preview_frame.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-            self._now_info.layout().addWidget(self._modern_actions)
-            self.open_site_btn.setObjectName("primaryAction")
-            self._now_column.setAlignment(Qt.AlignTop)
-            self._left_pane.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-            self._now_info_layout.setAlignment(Qt.AlignVCenter)
-            self._general_settings.layout().addWidget(self._controls_card)
-            self._account_settings.layout().insertWidget(1, self._account_card)
-            self._connection_settings.layout().addWidget(self._actions_card)
-            self._now_top_row.addWidget(self._now_info, 1)
-            self._modern_action_row.insertWidget(0, self.open_site_btn)
-            self._modern_action_row.insertWidget(1, self.next_ep_btn)
-            self._quick_row.insertWidget(0, self.rpc_check)
-            self._quick_row.insertWidget(1, self.detection_check)
-            self._appearance_colors.layout().addWidget(self.theme_combo)
-            self._appearance_colors.layout().addWidget(self.accent_combo)
-            self._left_pane.setMinimumWidth(0)
-        else:
-            self._header_layout.insertWidget(0,self._brand,1)
-            self._outer_layout.insertWidget(0,self.title_bar)
-            self._brand.setMaximumWidth(180)
-            self._brand.setFixedHeight(44)
-            self._dashboard_layout.setAlignment(Qt.AlignmentFlag(0))
-            self._dashboard_layout.setStretch(1, 1)
-            self._preview_frame.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-            self._now_card_layout.addWidget(self._modern_actions)
-            self.open_site_btn.setObjectName("ghost")
-            self._now_column.setAlignment(Qt.AlignmentFlag(0))
-            self._left_pane.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-            self._now_info_layout.setAlignment(Qt.AlignmentFlag(0))
-            self._dashboard_row.addWidget(self._controls_card, 4)
-            for index,card in zip((4,6),(self._account_card,self._actions_card)):
-                self._classic_controls_layout.insertWidget(index,card)
-            self._now_card_layout.insertWidget(1, self._now_info)
-            self._classic_action_layout.insertWidget(0, self.open_site_btn)
-            self._classic_action_layout.insertWidget(4, self.next_ep_btn)
-            self._controls_grid.addWidget(self.rpc_check, 0, 0)
-            self._controls_grid.addWidget(self.detection_check, 0, 1)
-            index = self._header_layout.indexOf(self.win_min_btn)
-            self._header_layout.insertWidget(index, self.theme_combo)
-            self._header_layout.insertWidget(index + 1, self.accent_combo)
-            self._left_pane.setMinimumWidth(420)
-        # Reparented controls may have been hidden with their previous page.
-        for widget in (self._controls_card, self._now_info, self.open_site_btn,
-                       self.next_ep_btn, self.rpc_check, self.detection_check,
-                       self.theme_combo, self.accent_combo):
-            widget.show()
-        self._brand.show()
-        self.title_bar.show()
-        for card in (self._account_card,self._actions_card):card.show()
-        for sep in self._controls_card.findChildren(QFrame):
-            if sep.objectName()=="sep":sep.setVisible(not modern)
-        self.progress.setTextVisible(not modern)
-        self._update_header_for_width()
-        self._update_cover_size()
-        QTimer.singleShot(0, self, self._update_cover_size)
-        if hasattr(self, "_last_recent"):
-            self._on_recent(self._last_recent)
-        if was_details:
-            if old_details is not self._details:
-                self._details.open(old_details.entry,remember=False)
-                self._details.history = list(old_details.history)
-            self.stack.setCurrentWidget(self._details)
-        else:
-            self._on_tab_changed(self.tabbar.currentIndex())
-        self._browse.configure_layout(cinema)
-        if not cinema:self._refresh_stats(visible_only=True)
-        self._scrolling.install() if hasattr(self,"_scrolling") else None
-
-    def _show_all_stats(self):
-        self._stats_classic.setVisible(not self._stats_classic.isVisible())
-        if self._stats_classic.isVisible():
-            self._refresh_stats()
-            self._stats_page.ensureWidgetVisible(self.stats_search)
-
     def _show_account_settings(self):
         if not self.isVisible():
             self._animated_restore()
-        self.tabbar.setCurrentIndex(self._settings_tab_index)
+        self._navigate(self._settings_tab_index)
         self._account_section.expand()
         self._settings_page.ensureWidgetVisible(self.anilist_combo)
 
     def _update_layout_spacing(self):
         if not hasattr(self, "_body_layout"):
             return
-        modern = self.cfg.data.ui_layout != "classic"
         compact = self.cfg.data.compact
-        inset = (8 if self.width() < 760 else 12 if compact else 16) if modern else 0
-        self._body_layout.setContentsMargins(inset, inset if modern else 0, inset, inset)
-        gutter = (12 if self.width() < 760 or compact else 20) if modern else (14 if compact else 16)
-        self._body_layout.setSpacing(gutter if modern else 0)
+        inset = 8 if self.width() < 760 else 12 if compact else 16
+        self._body_layout.setContentsMargins(inset, inset, inset, inset)
+        gutter = 12 if self.width() < 760 or compact else 20
+        self._body_layout.setSpacing(gutter)
         self._content_layout.setContentsMargins(0, 0, 0, 0)
-        self._content_layout.setSpacing(16 if modern else 0)
+        self._content_layout.setSpacing(16)
         self._page_heading.layout().setContentsMargins(gutter, 16, gutter, 16)
-        self._header_layout.setContentsMargins(inset if modern else 16, 8, inset if modern else 16, 0 if modern else 2)
-        if modern:
-            self._page_heading.setFixedHeight(112)
-            self._brand.setFixedHeight(52 if self.height()<800 else 80)
-        self.theme_combo.setFixedWidth(120 if modern else 88)
-        self.accent_combo.setFixedWidth(180 if modern else 150)
-        if modern and hasattr(self,"_modern_actions"):
-            target = self._now_card_layout if self.width()<1000 else self._now_info_layout
-            if self._modern_actions.parentWidget() != target.parentWidget():
-                target.addWidget(self._modern_actions)
-                self._modern_actions.show()
+        self._header_layout.setContentsMargins(inset, 8, inset, 0)
+        self._page_heading.setFixedHeight(112)
+        self._brand.setFixedHeight(52 if self.height() < 800 else 80)
+        self.theme_combo.setFixedWidth(120)
+        self.accent_combo.setFixedWidth(180)
+        if hasattr(self, "_playback_actions"):
+            target = self._now_card_layout if self.width() < 1000 else self._now_info_layout
+            if self._playback_actions.parentWidget() != target.parentWidget():
+                target.addWidget(self._playback_actions)
+                self._playback_actions.show()
         for i in range(self.stack.count()):
             page = self.stack.widget(i)
             host = page.widget() if isinstance(page, QScrollArea) else page
-            if modern:
-                padding=gutter if page in (self._details_v2,self._details_v3) else 0
-                host.layout().setContentsMargins(padding,padding,padding,padding)
-            else:
-                host.layout().setContentsMargins(gutter,4,gutter,gutter)
-        for host in (self._history_classic,self._stats_classic,self._log_classic):
-            host.layout().setContentsMargins(0,0,0,0)
-        if hasattr(self, "_stats_summary_grid"):
-            columns = 2 if self.width() < 900 else 4
-            if self._stats_grid_columns != columns:
-                self._stats_grid_columns = columns
-                for card in self._stat_frames:
-                    self._stats_summary_grid.removeWidget(card)
-                for i, card in enumerate(self._stat_frames):
-                    self._stats_summary_grid.addWidget(card, i // columns, i % columns)
-                for i in range(4):
-                    self._stats_summary_grid.setColumnStretch(i, 1 if i < columns else 0)
-        if (getattr(self, "_chart_view", None) is not None and hasattr(self, "_chart_days")
-                and getattr(self, "_chart_wide", None) != (self.width() >= 1200)):
-            self._update_stats_chart(self._chart_days)
+            padding = gutter if page is self._details else 0
+            if host and host.layout():
+                host.layout().setContentsMargins(padding, padding, padding, padding)
 
     def _reflow_controls(self):
-        direction = QHBoxLayout.TopToBottom if self.cfg.data.ui_layout=="cinema" and self.width()<700 else QHBoxLayout.LeftToRight
+        direction = QHBoxLayout.TopToBottom if self.width() < 700 else QHBoxLayout.LeftToRight
         for row in getattr(self,"_settings_responsive_rows",()):
             row.setDirection(direction)
         if not hasattr(self, "_control_boxes"):
             return
-        modern = self.cfg.data.ui_layout != "classic"
-        columns = 1 if modern and self.width() < 760 else 2
-        key = (modern, columns)
-        if getattr(self, "_control_grid_mode", None) == key:
+        columns = 1 if self.width() < 760 else 2
+        if self._control_grid_mode == columns:
             return
-        self._control_grid_mode = key
+        self._control_grid_mode = columns
         for checkbox in self._control_boxes:
             self._controls_grid.removeWidget(checkbox)
-        boxes = self._control_boxes[2:] if modern else self._control_boxes
-        for i, checkbox in enumerate(boxes):
+        for i, checkbox in enumerate(self._control_boxes):
             self._controls_grid.addWidget(checkbox, i // columns, i % columns)
 
     # ----------------------------------------------------- continue watching
@@ -2386,13 +1983,12 @@ class MainWindow(QMainWindow):
             menu.update_rows()
         if hasattr(self, "_airing_panel") and self._airing_panel.isVisible():
             self._airing_panel.list.viewport().update()
-        if self.cfg.data.ui_layout == "cinema":
-            from .details import Artwork
-            if self._cinema_overview.isVisible(): self._cinema_overview.refresh(refresh_cards=False)
-            for card in self._cinema_history.cards:
-                if card.isVisible(): card.update()
-            for image in self._cinema_stats.findChildren(Artwork):
-                if image.isVisible():image.update()
+        from .details import Artwork
+        if self._cinema_overview.isVisible(): self._cinema_overview.refresh(refresh_cards=False)
+        for card in self._cinema_history.cards:
+            if card.isVisible(): card.update()
+        for image in self._cinema_stats.findChildren(Artwork):
+            if image.isVisible():image.update()
         if hasattr(self, "_details") and self._details.isVisible():
             self._details.refresh_artwork()
         self._refresh_overview_logo()
@@ -2405,67 +2001,20 @@ class MainWindow(QMainWindow):
             self._browse.grid.viewport().update()
         if hasattr(self,"_quick_search") and self._quick_search.isVisible():
             self._quick_search.results.viewport().update()
-        if hasattr(self, "_continue_frame") and self._continue_frame.isVisible():
-            for card in self._continue_frame.cards:
-                card.update()
 
     def _queue_artwork_repaint(self):
         if not self._quitting and not self._image_repaint_timer.isActive():
             self._image_repaint_timer.start()
 
-    def _build_continue_strip(self):
-        from .continue_watching import ContinueWatching
-        frame = ContinueWatching(self._cover_cache_path)
-        frame.configure(self.cfg.data.accent)
-        frame.activated.connect(self._open_anime)
-        frame.removed.connect(self._remove_continue)
-        frame.view_all.connect(lambda: self.tabbar.setCurrentIndex(self._history_tab_index))
-        self._continue_frame = frame
-        self._refresh_continue()
-        return frame
-
     def _refresh_continue(self):
-        """Combine resumable title records with actual per-episode playback."""
-        frame = getattr(self, "_continue_frame", None)
-        if frame is None:
-            return
-        from ..core.media_identity import MediaIdentity
-        titles = self.controller.watchlog.continue_list(None)
-        history = self.controller.watchlog.history(self.controller.recent.items(), copy_result=False)
-        resolver = MediaIdentity([*titles, *history])
-        local = {}
-        for entry in sorted(history, key=lambda e: e.get("last_watched") or 0, reverse=True):
-            if entry.get("history_source") == "Local" and entry.get("url"):
-                local.setdefault(resolver.key(entry), entry)
-        entries = []
-        for entry in titles:
-            measured = local.get(resolver.key(entry))
-            if measured:
-                entry = dict(entry, **{k: v for k, v in measured.items() if v is not None})
-            entries.append(entry)
-        entries.sort(key=lambda e: e.get("last_watched") or 0, reverse=True)
-        cinema=self.cfg.data.ui_layout=="cinema"
-        entries = entries[:4] if cinema else [self._artwork.enrich(e, episode=True, priority=2) for e in entries[:4]]
-        frame.set_entries(entries)
-        if hasattr(self,"_cinema_overview") and self.cfg.data.ui_layout == "cinema":
-            self._cinema_overview.refresh()
-        if cinema:return  # V3 requests artwork from visible cards, not hidden legacy widgets.
-        # Reuse the normal history cover downloader for AniList fallback images.
-        for entry in entries:
-            for field in ("episode_art", "backdrop", "banner_url", "cover"):
-                cover = entry.get(field) or ""
-                if cover and not self._cover_cache_path(cover).exists() and cover not in self._continue_icon_fetching:
-                    self._continue_icon_pending[cover] = frame
-                    self._continue_icon_fetching.add(cover)
-                    self._nam.get(QNetworkRequest(QUrl(cover)))
+        self._continue_frame.refresh(self.controller)
+        self._cinema_overview.refresh()
 
     def _remove_continue(self, title):
         """Remove one title from the continue-watching strip."""
         self.controller.remove_continue_entry(title)
-        self._continue_fingerprint = None  # force a rebuild of the strip
         self._refresh_continue()
-        if getattr(self, "_stat_cards", None):
-            self._refresh_stats()
+        self._refresh_stats()
 
     # --------------------------------------------------------------- stats
     def _build_library_page(self, margin, compact):
@@ -2518,16 +2067,7 @@ class MainWindow(QMainWindow):
         self.library_search.textChanged.connect(self._on_library_search)
         layout.addWidget(self.library_search)
 
-        self._library_tabs = QTabBar()
-        self._library_tabs.setDrawBase(False)
-        self._library_tabs.addTab("Calendar")
-        for label in ("Watching", "Planning", "Completed", "Paused", "Dropped"):
-            self._library_tabs.addTab(label)
-        self._library_tabs.currentChanged.connect(self._on_library_section_changed)
-        layout.addWidget(self._library_tabs)
-        self._library_stack = QStackedWidget()
-
-        calendar_page = QWidget()
+        self._calendar_page = calendar_page = QWidget()
         cal_layout = QVBoxLayout(calendar_page)
         cal_layout.setContentsMargins(0, 8, 0, 0)
         cal_layout.setSpacing(8)
@@ -2539,22 +2079,7 @@ class MainWindow(QMainWindow):
         self._calendar_list.itemActivated.connect(self._open_anilist_entry)
         self._calendar_list.setContextMenuPolicy(Qt.CustomContextMenu)
         cal_layout.addWidget(self._calendar_list, 1)
-        self._library_stack.addWidget(calendar_page)
-
-        self._library_section_lists = {}
-        for key in ("Watching", "Planning", "Completed", "Paused", "Dropped"):
-            section_page = QWidget()
-            sl = QVBoxLayout(section_page)
-            sl.setContentsMargins(0, 8, 0, 0)
-            sl.setSpacing(8)
-            listw = AnimeList()
-            listw.setIconSize(QSize(38, 53))
-            listw.itemActivated.connect(self._open_anilist_entry)
-            listw.setContextMenuPolicy(Qt.CustomContextMenu)
-            self._library_section_lists[key] = listw
-            sl.addWidget(listw, 1)
-            self._library_stack.addWidget(section_page)
-        layout.addWidget(self._library_stack, 1)
+        layout.addWidget(calendar_page, 1)
         from .library import LibraryPanel
         self._library_modern = LibraryPanel()
         self._library_modern.activated.connect(self._open_anime)
@@ -2569,21 +2094,17 @@ class MainWindow(QMainWindow):
     def _show_library_calendar(self, calendar):
         self._airing_panel.hide()
         self._airing_button.show()
-        modern = self.cfg.data.ui_layout != "classic"
-        self._library_modern.setVisible(modern and not calendar)
+        self._library_modern.setVisible(not calendar)
         self._library_modern.configure(self._applied_theme == "light")
-        self._library_stack.setVisible(not modern or calendar)
-        self._library_tabs.setVisible(not modern)
-        self.library_search.setVisible(not modern or calendar)
-        self._library_back.setVisible(modern and calendar)
-        self._library_page.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff if modern else Qt.ScrollBarAsNeeded)
-        if modern and calendar:
-            self._library_stack.setCurrentIndex(0)
-            if getattr(self, "_last_calendar_payload", None):
-                self._on_calendar_loaded(self._last_calendar_payload)
+        self._calendar_page.setVisible(calendar)
+        self.library_search.setVisible(calendar)
+        self._library_back.setVisible(calendar)
+        self._library_page.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        if calendar and getattr(self, "_last_calendar_payload", None):
+            self._on_calendar_loaded(self._last_calendar_payload)
 
     def _show_next_airing(self):
-        for widget in (self._library_modern, self._library_stack, self._library_tabs,
+        for widget in (self._library_modern, self._calendar_page,
                        self.library_search, self._airing_button):
             widget.hide()
         self._airing_panel.show()
@@ -2632,154 +2153,6 @@ class MainWindow(QMainWindow):
             self._airing_reminders.ingest(account, self.controller.watchlog.anilist_sections())
             self._render_airing()
 
-    def _build_stats_page(self, margin, compact):
-        """Assemble the "Stats" tab: summary cards, a daily chart and per-title
-        rows with a one-click Resume button that reopens the exact episode."""
-        page = QScrollArea()
-        page.setObjectName("scroller")
-        page.setWidgetResizable(True)
-        page.setFrameShape(QFrame.NoFrame)
-        page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        page.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(margin, (6 if not compact else 4), margin, margin)
-        layout.setSpacing(self._gap)
-        page.setWidget(host)
-        self._stats_page = page
-
-        # Summary cards (total time, streak, most-watched, titles watched).
-        cards = QGridLayout()
-        self._stats_summary_grid = cards
-        self._stat_frames = []
-        cards.setSpacing(self._gap)
-        self._stat_cards = {}
-        for key, caption in (
-            ("total", "Total watch time"),
-            ("streak", "Day streak"),
-            ("most", "Most watched"),
-            ("titles", "Shows watched"),
-        ):
-            card = QFrame()
-            card.setObjectName("card")
-            card.setMinimumHeight(78 if compact else 88)
-            self._stat_frames.append(card)
-            c = QVBoxLayout(card)
-            c.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
-            c.setSpacing(4)
-            value = QLabel("—")
-            value.setObjectName("statValue")
-            value.setWordWrap(True)
-            value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            cap = QLabel(caption)
-            cap.setObjectName("sectionLabel")
-            cap.setWordWrap(True)
-            c.addWidget(value)
-            c.addWidget(cap)
-            cards.addWidget(card, 0, len(self._stat_frames) - 1)
-            self._stat_cards[key] = value
-        layout.addLayout(cards)
-
-        # AniList backfill: seed the per-title totals from a public list.
-        self.import_btn = QPushButton("Import from AniList")
-        self.import_btn.setObjectName("ghost")
-        self.import_btn.setToolTip(
-            "Refresh AniList list totals and available activity. Daily charts combine "
-            "measured playback with clearly identified feed-based estimates."
-        )
-        self.import_btn.clicked.connect(self._on_import_anilist)
-
-        # Share the bounded painted chart with the other layouts. Replacing
-        # QtCharts graphs repeatedly triggered native failures during UI rebuilds.
-        chart_card = QFrame()
-        chart_card.setObjectName("card")
-        cc = QVBoxLayout(chart_card)
-        cc.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
-        cc.setSpacing(4)
-        chart_header = QHBoxLayout()
-        self._chart_caption = self._field_label("WATCH ACTIVITY · LAST 14 DAYS")
-        chart_header.addWidget(self._chart_caption)
-        chart_header.addStretch(1)
-        chart_header.addWidget(self.import_btn)
-        cc.addLayout(chart_header)
-        source_hint = QLabel("Measured playback + AniList estimates · Feed dates are list-update dates.")
-        source_hint.setObjectName("subLabel")
-        source_hint.setWordWrap(True)
-        cc.addWidget(source_hint)
-        from .v3_pages import MetricChart
-        self._chart_view = MetricChart("bars")
-        self._chart_view.setMinimumHeight(300)
-        self._chart_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self._chart_view.setAccessibleName("Daily watch activity in hours")
-        cc.addWidget(self._chart_view)
-        layout.addWidget(chart_card)
-
-        # Sub-tabs under the chart: local watch time + AniList list sections.
-        self._stats_tabs = QTabBar()
-        self._stats_tabs.setDrawBase(False)
-        for label in ("Watch time", "Watching", "Planning", "Completed"):
-            self._stats_tabs.addTab(label)
-        self._stats_tabs.setToolTip(
-            "'Watch time' is your local totals; the AniList tabs show the lists "
-            "imported for the active account."
-        )
-        self._stats_tabs.currentChanged.connect(self._on_stats_section_changed)
-        layout.addWidget(self._stats_tabs)
-        self.stats_search = QLineEdit()
-        self.stats_search.setPlaceholderText("Search your watch history and imported lists…")
-        self.stats_search.setClearButtonEnabled(True)
-        self.stats_search.textChanged.connect(self._apply_stats_filter)
-        layout.addWidget(self.stats_search)
-        self._stats_stack = QStackedWidget()
-        self._stats_stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self._stats_stack.setMinimumHeight(580)
-
-        # "Watch time" page: per-title totals with a Resume button.
-        watch_page = QWidget()
-        watch_layout = QVBoxLayout(watch_page)
-        watch_layout.setContentsMargins(0, 8, 0, 0)
-        watch_layout.setSpacing(8)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(8)
-        title_row.addWidget(self._field_label("Watch time by title"))
-        title_row.addStretch(1)
-        clear_btn = QPushButton("Clear stats")
-        clear_btn.setObjectName("ghost")
-        clear_btn.setToolTip("Reset all watch-time stats (this cannot be undone).")
-        clear_btn.clicked.connect(self._on_clear_stats)
-        title_row.addWidget(clear_btn)
-        watch_layout.addLayout(title_row)
-        self._stats_list = AnimeList()
-        self._stats_list.setIconSize(QSize(38, 53))
-        self._stats_list.itemActivated.connect(self._resume_stats_item)
-        self._stats_list.setContextMenuPolicy(Qt.CustomContextMenu)
-        self._stats_list.customContextMenuRequested.connect(self._stats_menu)
-        watch_layout.addWidget(self._stats_list, 1)
-        self._stats_stack.addWidget(watch_page)
-
-        # One page per AniList section, filled from the imported lists.
-        self._section_lists = {}
-        self._section_icon_pending = {}
-        for key in ("Watching", "Planning", "Completed"):
-            page = QWidget()
-            pl = QVBoxLayout(page)
-            pl.setContentsMargins(0, 8, 0, 0)
-            pl.setSpacing(8)
-            pl.addWidget(
-                self._field_label(
-                    "From AniList · double-click to open the show's page"
-                )
-            )
-            listw = AnimeList()
-            listw.setIconSize(QSize(38, 53))
-            listw.itemActivated.connect(self._open_anilist_entry)
-            self._section_lists[key] = listw
-            pl.addWidget(listw, 1)
-            self._stats_stack.addWidget(page)
-
-        layout.addWidget(self._stats_stack, 1)
-
-    # ------------------------------------------------------------- settings
     def _build_settings_page(self, margin, compact):
         """Assemble the "Settings" tab: global-hotkey recorder rows plus the
         less-common knobs that don't belong on the main dashboard."""
@@ -2802,12 +2175,6 @@ class MainWindow(QMainWindow):
         appearance_layout.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
         appearance_layout.setSpacing(10)
         appearance_layout.addWidget(self._field_label("APPEARANCE"))
-        self.layout_combo = QComboBox()
-        for caption, value in (("V1 · Original", "classic"),("V2 · Current", "modern"),("V3 · Cinema", "cinema")):
-            self.layout_combo.addItem(caption,value)
-        self.layout_combo.setCurrentIndex(self.layout_combo.findData(self.cfg.data.ui_layout))
-        self.layout_combo.currentIndexChanged.connect(self._on_layout_changed)
-        appearance_layout.addWidget(self.layout_combo)
         self.glass_check = QCheckBox("Glass panels && soft accent lighting")
         self.glass_check.setChecked(self.cfg.data.glass_effects)
         self.glass_check.toggled.connect(self._on_glass_changed)
@@ -2816,10 +2183,6 @@ class MainWindow(QMainWindow):
         self.animations_check.setChecked(self.cfg.data.smooth_animations)
         self.animations_check.toggled.connect(self._on_animations_changed)
         appearance_layout.addWidget(self.animations_check)
-        hint = QLabel("V1: original tabs · V2: illustrated sidebar · V3: cinematic sidebar and artwork. Switch live.")
-        hint.setWordWrap(True)
-        hint.setObjectName("subLabel")
-        appearance_layout.addWidget(hint)
         self._appearance_colors = QWidget()
         self._appearance_colors.setObjectName("surfaceContent")
         colors = QHBoxLayout(self._appearance_colors)
@@ -2827,9 +2190,12 @@ class MainWindow(QMainWindow):
         colors.addWidget(QLabel("Theme & accent"))
         colors.addStretch(1)
         appearance_layout.addWidget(self._appearance_colors)
+        from .creative import CreativeSettings
         from .theme_editor import ThemeSettings
         self._theme_settings = ThemeSettings(self)
         appearance_layout.addWidget(self._theme_settings)
+        self._creative_settings = CreativeSettings(self)
+        appearance_layout.addWidget(self._creative_settings)
         layout.addWidget(appearance)
 
         from PySide6.QtWidgets import QFontComboBox
@@ -3026,56 +2392,6 @@ class MainWindow(QMainWindow):
         attribution.setWordWrap(True); attribution.setObjectName("subLabel")
         art_layout.addWidget(attribution)
         layout.addWidget(artwork)
-
-        # -- Custom anime sites ---------------------------------------------
-        custom = QFrame()
-        custom.setObjectName("card")
-        cm = QVBoxLayout(custom)
-        cm.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
-        cm.setSpacing(10)
-        cm.addWidget(self._field_label("CUSTOM ANIME SITES"))
-        hint = QLabel(
-            "Streaming sites AniPresence doesn't know yet. Detection reads the "
-            "page title and URL (e.g. episode number), just like the built-in "
-            "generic sites — so add the domain and a display name."
-        )
-        hint.setObjectName("subLabel")
-        hint.setWordWrap(True)
-        cm.addWidget(hint)
-
-        self._custom_sites = [dict(s) for s in (self.cfg.data.custom_sites or [])]
-        self.custom_sites_view = QListWidget()
-        self.custom_sites_view.setMaximumHeight(110)
-        self.custom_sites_view.itemClicked.connect(self._on_custom_site_pick)
-        cm.addWidget(self.custom_sites_view)
-
-        add_row = QHBoxLayout()
-        add_row.setSpacing(8)
-        self.custom_name_edit = QLineEdit()
-        self.custom_name_edit.setPlaceholderText("Site name, e.g. MyAnimeHub")
-        self.custom_host_edit = QLineEdit()
-        self.custom_host_edit.setPlaceholderText("Domain, e.g. myanimehub.to")
-        self.custom_host_edit.returnPressed.connect(self._on_add_custom_site)
-        add_btn = QPushButton("Add site")
-        add_btn.setObjectName("ghost")
-        add_btn.setToolTip("Add this site to the detector list (saves immediately).")
-        add_btn.clicked.connect(self._on_add_custom_site)
-        add_row.addWidget(self.custom_name_edit, 1)
-        add_row.addWidget(self.custom_host_edit, 1)
-        add_row.addWidget(add_btn)
-        cm.addLayout(add_row)
-
-        del_row = QHBoxLayout()
-        del_row.addStretch(1)
-        self.custom_del_btn = QPushButton("Remove selected")
-        self.custom_del_btn.setObjectName("ghost")
-        self.custom_del_btn.setToolTip("Stop detecting the selected site.")
-        self.custom_del_btn.setEnabled(False)
-        self.custom_del_btn.clicked.connect(self._on_remove_custom_site)
-        del_row.addWidget(self.custom_del_btn)
-        cm.addLayout(del_row)
-        self._refresh_custom_sites()
-        layout.addWidget(custom)
 
         # -- Misc settings --------------------------------------------------
         misc = QFrame()
@@ -3329,7 +2645,7 @@ class MainWindow(QMainWindow):
                      (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
                      (self.ai_settings, "AI Recommendations · Taste DNA 2.0", False),
                      (companion, "Cloud companion · Phone & web", False),
-                    (custom, "Custom detection sites", False), (hotkeys, "Keyboard shortcuts", False),
+                     (hotkeys, "Keyboard shortcuts", False),
                      (updates, "Updates", False), (diagnostics, "Detection diagnostics", False)]
         for content, _, _ in sections: layout.removeWidget(content)
         self.settings_search = QLineEdit()
@@ -3343,7 +2659,6 @@ class MainWindow(QMainWindow):
             self._settings_sections.append(section); layout.addWidget(section)
             if content is misc: self._account_section = section
             if content is updates: self._updates_section = section
-            if content is custom: self._custom_sites_section = section
         self.settings_search.textChanged.connect(self._filter_settings)
         layout.addStretch(1)
 
@@ -3477,9 +2792,16 @@ class MainWindow(QMainWindow):
         self.cfg.set(**{field: value})
         self.controller._last_sent = None
 
-    def _open_presence_designer(self):
+    def _open_presence_designer(self, *, preset=None):
         from .presence_designer import PresenceDesigner
         dialog = PresenceDesigner(self)
+        if preset is not None:
+            index = dialog.presets.findData(preset)
+            if index < 0:
+                dialog.deleteLater()
+                raise ValueError("That preset is no longer installed.")
+            dialog.presets.setCurrentIndex(index)
+            dialog.load_preset()
         dialog.exec()
         dialog.deleteLater()
 
@@ -3604,67 +2926,16 @@ class MainWindow(QMainWindow):
     def _on_port_changed(self, value):
         self.cfg.set(chrome_debugging_port=value)
 
-    def _refresh_custom_sites(self):
-        view = self.custom_sites_view
-        view.clear()
-        for entry in self._custom_sites:
-            name = entry.get("name") or ""
-            host = entry.get("host") or ""
-            view.addItem(f"{name}  ({host})")
-        if self.custom_del_btn is not None:
-            self.custom_del_btn.setEnabled(view.currentRow() >= 0)
+    def _poll_activity(self):
+        if self.isVisible() and self.stack.currentWidget() in (self._cinema_history, self._cinema_stats):
+            self.controller.refresh_activity_stats()
 
-    def _on_custom_site_pick(self, _item):
-        if self.custom_del_btn is not None:
-            self.custom_del_btn.setEnabled(True)
-
-    def _on_add_custom_site(self):
-        name = self.custom_name_edit.text().strip()
-        host = self.custom_host_edit.text().strip()
-        if not name or not host:
-            self._notify("AniPresence", "Enter both a site name and a domain.")
+    def _sync_stats(self):
+        if not self.controller.active_anilist_account:
+            self._on_import_anilist()
             return
-        self._custom_sites.append({"name": name, "host": host})
-        self._persist_custom_sites()
-        self.custom_name_edit.clear()
-        self.custom_host_edit.clear()
-        self.custom_name_edit.setFocus()
-
-    def _on_remove_custom_site(self):
-        row = self.custom_sites_view.currentRow()
-        if row < 0 or row >= len(self._custom_sites):
-            return
-        del self._custom_sites[row]
-        self._persist_custom_sites()
-
-    def _persist_custom_sites(self):
-        self._custom_sites = self.controller.set_custom_sites(self._custom_sites)
-        self._refresh_custom_sites()
-        self._log_line(
-            f"Custom sites: {', '.join(s['name'] for s in self._custom_sites) or 'none'}."
-        )
-
-    def _stats_menu(self, pos):
-        item = self._stats_list.itemAt(pos)
-        if item is None:
-            return
-        title = (item.data(Qt.UserRole + 1) or {}).get("title", "")
-        if not title:
-            return
-        menu = QMenu(self)
-        act_remove = menu.addAction("Remove from stats")
-        choice = menu.exec(self._stats_list.viewport().mapToGlobal(pos))
-        if choice is act_remove:
-            self.controller.watchlog.remove_title(item.data(Qt.UserRole + 1))
-            self._refresh_stats()
-            self._refresh_continue()
-            self._log_line(f"Removed '{title}' from stats.")
-
-    def _on_clear_stats(self):
-        self.controller.watchlog.clear()
-        self._refresh_stats()
-        self._refresh_continue()
-        self._log_line("Watch-time stats cleared.")
+        self.controller.sync_anilist()
+        self.controller.refresh_activity_stats(force=True)
 
     def _on_import_anilist(self):
         username = self.controller.active_anilist_account
@@ -3683,13 +2954,11 @@ class MainWindow(QMainWindow):
                 self.controller.switch_anilist_account(username)
             self._populate_anilist_accounts()
             self._refresh_stats()
-        self.import_btn.setEnabled(False)
-        self.import_btn.setText("Importing…")
+        self._set_activity_status(True, "Importing…")
         self.controller.import_anilist_history(username)
 
     def _on_stats_imported(self, count, message):
-        self.import_btn.setEnabled(True)
-        self.import_btn.setText("Import from AniList")
+        self._set_activity_status(False)
         self._refresh_stats()
         self._refresh_continue()
         self.controller.refresh_activity_stats()
@@ -3717,17 +2986,17 @@ class MainWindow(QMainWindow):
         else:
             self.anilist_sync_status.setText("Synced.")
 
+    def _set_activity_status(self, loading, message=""):
+        for button in (self._cinema_stats.sync, self._history_refresh):
+            button.setEnabled(not loading)
+            button.setText("Refreshing…" if loading else "Refresh AniList")
+            button.setToolTip(message)
+        self._cinema_history.note.setText(message or "Local playback + AniList feed · Feed dates are list-update dates.")
+
     def _on_activity_stats(self, payload):
         if (payload.get("account") or "").casefold() != self.controller.active_anilist_account.casefold():
             return
-        self._analytics.sync_button.setEnabled(not payload.get("loading"))
-        self._analytics.sync_button.setText("Refreshing…" if payload.get("loading") else "Refresh AniList")
-        self._analytics.sync_message = payload.get("message") or ""
-        self._history_modern.sync_button.setEnabled(not payload.get("loading"))
-        self._history_modern.sync_button.setText("Refreshing…" if payload.get("loading") else "Refresh AniList")
-        self._history_refresh.setEnabled(not payload.get("loading"))
-        self._history_refresh.setText(self._history_modern.sync_button.text())
-        self._history_modern.note.setText(payload.get("message") or "Local playback + AniList feed · Feed dates are list-update dates.")
+        self._set_activity_status(payload.get("loading"), payload.get("message") or "")
         if payload.get("loading") and not payload.get("changed"):
             return
         self._on_recent(self.controller.recent.items())
@@ -3740,11 +3009,8 @@ class MainWindow(QMainWindow):
         else:
             self.controller.refresh_activity_stats(force=True)
 
-    def _resume_stats_item(self, item):
-        self._open_anime(item.data(Qt.UserRole + 1) or {"title": item.text()})
-
     def _open_anilist_entry(self, item):
-        self._resume_stats_item(item)
+        self._open_anime(item.data(Qt.UserRole + 1) or {"title": item.text()})
 
     def _open_anime(self, entry):
         if not entry:
@@ -3771,10 +3037,9 @@ class MainWindow(QMainWindow):
             self._details.entry = {}
         self._tab_anim_stop()
         self.stack.setCurrentWidget(self._details)
-        self._page_heading.setVisible(self.cfg.data.ui_layout=="cinema")
-        if self.cfg.data.ui_layout=="cinema":
-            self._page_title.setText("Anime details")
-            self._page_description.setText(entry.get("title") or "")
+        self._page_heading.show()
+        self._page_title.setText("Anime details")
+        self._page_description.setText(entry.get("title") or "")
         self._details.open(entry)
         self._scrolling.install()
 
@@ -3851,14 +3116,6 @@ class MainWindow(QMainWindow):
         if entry:
             webbrowser.open(anime_url(entry, self.cfg.data.streaming_site, self.cfg.data.streaming_search_url))
 
-    def _on_stats_section_changed(self, index):
-        self._stats_stack.setCurrentIndex(index)
-
-    def _on_library_section_changed(self, index):
-        self._library_stack.setCurrentIndex(index)
-        if index == 0 and self._library_tabs.tabText(index) == "Calendar":
-            self._on_refresh_library()
-
     def _on_refresh_library(self):
         """Kick off a live fetch of the active account's AniList list + calendar."""
         self._poster_failed.clear()
@@ -3894,7 +3151,6 @@ class MainWindow(QMainWindow):
         message = payload.get("message") or ""
         username = payload.get("username") or ""
         sections = payload.get("sections") or {}
-        views = {key: listw.view_state() for key, listw in self._library_section_lists.items()}
         if username:
             self.library_account_label.setText(f"{username} · AniList")
         else:
@@ -3902,56 +3158,6 @@ class MainWindow(QMainWindow):
         self._library_modern.set_sections(sections, message)
         self._browse.sync_library()
         self._browse.library_changed()
-        if self.cfg.data.ui_layout != "classic":
-            self._maybe_notify_airing(sections)
-            return
-        for key, listw in self._library_section_lists.items():
-            listw.clear()
-            entries = sections.get(key) or []
-            if not entries:
-                if message:
-                    text = message
-                elif key == "Watching":
-                    text = ("No AniList account set — add one in Settings and "
-                            "switch to it, or press Refresh.")
-                else:
-                    text = "Nothing in this list yet."
-                item = QListWidgetItem(text)
-                item.setFlags(Qt.NoItemFlags)
-                listw.addItem(item)
-                continue
-            for e in entries:
-                e = self._artwork.enrich(e, request=False)
-                title = e.get("title") or "?"
-                progress = int(e.get("progress") or 0)
-                episodes = e.get("episodes")
-                score = e.get("mean_score")
-                if episodes:
-                    prog = f"Ep {progress}/{episodes}"
-                else:
-                    prog = f"Ep {progress}" if progress else "—"
-                extra = f"  ★{score}" if score else ""
-                item = QListWidgetItem(f"{title} · {prog}{extra}")
-                item.setData(Qt.UserRole, e.get("url") or "")
-                if not self.cfg.data.privacy_mode and e.get("url"):
-                    item.setToolTip(e["url"])
-                item.setData(Qt.UserRole + 1, e)
-                item.setData(DETAIL_ROLE, f"{prog}{extra}")
-                item.setData(Qt.UserRole + 2, e.get("keywords") or "")
-                cover = e.get("cover") or ""
-                if cover:
-                    cached = self._cover_cache_path(cover)
-                    if cached.exists():
-                        item.setIcon(QIcon(str(cached)))
-                    else:
-                        self._library_icon_pending[cover] = item
-                        if cover not in self._library_icon_fetching:
-                            self._library_icon_fetching.add(cover)
-                            self._nam.get(QNetworkRequest(QUrl(cover)))
-                listw.addItem(item)
-        self._apply_library_filter()
-        for key, listw in self._library_section_lists.items():
-            listw.restore_view(views[key])
         self._maybe_notify_airing(sections)
 
     def _on_library_changed(self, payload):
@@ -3968,14 +3174,14 @@ class MainWindow(QMainWindow):
             panel.notice.setText("Updating AniList…")
             panel.notice.show()
             self._browse.message.setText("Updating AniList…")
-            for page in (self._details_v2,self._details_v3):page.episode_changed(payload)
+            self._details.episode_changed(payload)
             return
         panel.pending_edits.discard(identity)
         if payload.get("error"):
             panel.notice.setText(payload["error"])
             panel.notice.show()
             self._browse.message.setText(payload["error"])
-            for page in (self._details_v2,self._details_v3):page.episode_changed(payload)
+            self._details.episode_changed(payload)
             return
         panel.notice.hide()
         cached = getattr(self, "_last_library_payload", None) or {
@@ -3991,7 +3197,7 @@ class MainWindow(QMainWindow):
                          updated_at=result.get("updatedAt") or original.get("updated_at", 0))
             sections.setdefault(SECTIONS[status], []).append(entry)
         self._on_library_loaded(dict(cached, sections=sections))
-        for page in (self._details_v2,self._details_v3):page.episode_changed(payload)
+        self._details.episode_changed(payload)
         self._browse.message.setText("AniList library updated.")
         message=(f"Episode progress changed to {result.get('progress',0)}" if payload.get("episode_edit")
                  else f"Library status changed to {payload['status']}")
@@ -4008,16 +3214,7 @@ class MainWindow(QMainWindow):
         body.addWidget(copy);dialog.exec()
 
     def _apply_library_filter(self):
-        """Narrow the current status lists and calendar by the filter text."""
-        query = (self.library_search.text() or "").strip().lower()
-        for listw in self._library_section_lists.values():
-            self._filter_list_items(listw, query)
-        self._filter_calendar(query)
-
-    def _apply_stats_filter(self, _text=None):
-        query = self.stats_search.text().strip().casefold()
-        for listw in [self._stats_list, *self._section_lists.values()]:
-            self._filter_list_items(listw, query)
+        self._filter_calendar(self.library_search.text().strip().casefold())
 
     @staticmethod
     def _filter_list_items(listw, query):
@@ -4044,7 +3241,7 @@ class MainWindow(QMainWindow):
         if (payload.get("username") or "") != self.controller.active_anilist_account:
             return
         self._last_calendar_payload = payload
-        if self.cfg.data.ui_layout != "classic" and self._library_stack.isHidden():
+        if self._calendar_page.isHidden():
             return
         import datetime
 
@@ -4114,161 +3311,34 @@ class MainWindow(QMainWindow):
         self._apply_library_filter()
         listw.restore_view(view)
 
-    def _refresh_sections(self):
-        """Fill the Watching/Planning/Completed lists from the imported lists."""
-        sections = self.controller.watchlog.anilist_sections()
-        self._section_icon_pending.clear()
-        views = {key: listw.view_state() for key, listw in self._section_lists.items()}
-        for key, listw in self._section_lists.items():
-            listw.clear()
-            entries = sections.get(key) or []
-            if not entries:
-                item = QListWidgetItem(
-                    "No imported list for this section yet — use 'Import from AniList'."
-                )
-                item.setFlags(Qt.NoItemFlags)
-                listw.addItem(item)
-                continue
-            for e in entries:
-                e = self._artwork.enrich(e, request=False)
-                title = e.get("title") or "?"
-                progress = e.get("progress") or 0
-                episodes = e.get("episodes")
-                secs = float(e.get("seconds") or 0)
-                if episodes:
-                    prog = f"Ep {progress}/{episodes}"
-                else:
-                    prog = f"Ep {progress}" if progress else "—"
-                label = f"{format_hours(secs):>8}  {title} · {prog}"
-                item = QListWidgetItem(label)
-                item.setData(Qt.UserRole, e.get("url") or "")
-                if not self.cfg.data.privacy_mode and e.get("url"):
-                    item.setToolTip(e["url"])
-                item.setData(Qt.UserRole + 1, e)
-                item.setData(DETAIL_ROLE, f"{prog} · {format_hours(secs)} watched")
-                cover = e.get("cover") or ""
-                if cover:
-                    cached = self._cover_cache_path(cover)
-                    if cached.exists():
-                        item.setIcon(QIcon(str(cached)))
-                    else:
-                        self._section_icon_pending[cover] = item
-                        if cover not in self._stats_icon_fetching:
-                            self._stats_icon_fetching.add(cover)
-                            self._nam.get(QNetworkRequest(QUrl(cover)))
-                listw.addItem(item)
-
-        for key, listw in self._section_lists.items():
-            listw.restore_view(views[key])
-
-    def _refresh_stats(self, visible_only=False):
-        """Re-read the controller's WatchLog and repaint the Stats tab."""
-        if self.cfg.data.ui_layout=="cinema":
-            if self._cinema_stats.isVisible():
-                self._cinema_stats.refresh()
-                self._stats_state=(id(self.controller.watchlog),self.controller.watchlog.revision)
-            return
-        self._stats_state = (id(self.controller.watchlog), self.controller.watchlog.revision)
-        from datetime import date, timedelta
-        from ..core.activity_stats import streak
-        snapshot = self._analytics.refresh()
-        watchlog = self.controller.watchlog
-        self._stat_cards["total"].setText(format_hours(sum(e["seconds"] for e in snapshot["titles"])))
-        self._stat_cards["total"].setToolTip("Measured playback plus reconciled AniList estimates; feed dates are list updates.")
-        self._stat_cards["streak"].setText(f"{streak(snapshot['days'])}d")
-        top = snapshot["titles"][:1]
-        self._stat_cards["most"].setText(top[0]["title"] if top else "—")
-        self._stat_cards["most"].setToolTip(top[0]["title"] if top else "No watch time recorded yet")
-        self._stat_cards["titles"].setText(str(len(snapshot["titles"])))
-        if self.cfg.data.ui_layout == "cinema" and self._cinema_stats.isVisible():
+    def _refresh_stats(self):
+        if self.stack.currentWidget() is self._cinema_stats:
             self._cinema_stats.refresh()
-        if visible_only and self.cfg.data.ui_layout != "classic" and self._stats_classic.isHidden():
-            return
-
-        if self._chart_view is not None:
-            dates = [(date.today()-timedelta(days=i)).isoformat() for i in range(13,-1,-1)]
-            self._update_stats_chart([(d, snapshot["days"].get(d,0)) for d in dates])
-
-        self._refresh_sections()
-
-        view = self._stats_list.view_state()
-        self._stats_list.clear()
-        self._stats_icon_pending.clear()
-        titles = snapshot["titles"]
-        if not titles:
-            item = QListWidgetItem("No watch time recorded yet — play an anime and it'll show up here.")
-            item.setFlags(Qt.NoItemFlags)
-            self._stats_list.addItem(item)
-            self._apply_stats_filter()
-            return
-        for title in titles:
-            ep = title.get("episode")
-            website = title.get("website", "")
-            name = title["title"]
-            label = f"{name} · Ep {ep} · {website}" if ep else f"{name} · {website}"
-            item = QListWidgetItem(f"{format_hours(title.get('seconds', 0)):>8}  {label}")
-            item.setData(Qt.UserRole, title.get("url") or "")
-            if not self.cfg.data.privacy_mode and title.get("url"):
-                item.setToolTip(title["url"])
-            item.setData(Qt.UserRole + 1, title)
-            item.setData(DETAIL_ROLE, " · ".join(filter(None, (
-                format_hours(title.get("seconds", 0)) + " watched", f"Episode {ep}" if ep else "", website))))
-            cover = title.get("cover") or ""
-            if cover:
-                cached = self._cover_cache_path(cover)
-                if cached.exists():
-                    item.setIcon(QIcon(str(cached)))
-                else:
-                    self._stats_icon_pending[cover] = item
-                    if cover not in self._stats_icon_fetching:
-                        self._stats_icon_fetching.add(cover)
-                        self._nam.get(QNetworkRequest(QUrl(cover)))
-            self._stats_list.addItem(item)
-        self._apply_stats_filter()
-        self._stats_list.restore_view(view)
-
-    def _update_stats_chart(self, days):
-        """Render *days* ([(date, seconds), ...]) as a per-day bar chart."""
-        data = days or []
-        self._chart_days = data
-        self._chart_wide = self.width() >= 1200
-        if data:
-            from datetime import date
-            try:
-                start, end = date.fromisoformat(data[0][0]), date.fromisoformat(data[-1][0])
-                self._chart_caption.setText(f"WATCH ACTIVITY · {start:%b %d} – {end:%b %d}")
-            except ValueError:
-                self._chart_caption.setText("WATCH ACTIVITY · LAST 14 DAYS")
-        self._chart_view.set_values([(d[5:] if self._chart_wide else d[-2:], seconds/3600)
-                                     for d, seconds in data])
-        self._chart_view.setAccessibleDescription("; ".join(f"{day}: {seconds/3600:.2f} hours"
-                                                          for day, seconds in data))
+            self._stats_state = (id(self.controller.watchlog), self.controller.watchlog.revision)
 
     def _on_tab_changed(self, index):
         extensions = index == self._extensions_tab_index
-        self._page_heading.setVisible(self.cfg.data.ui_layout != "classic" and not extensions)
+        if index == self._assistant_tab_index and self._assistant is None:
+            from .assistant import AssistantPage
+            self._assistant = AssistantPage(self)
+            self._assistant_host.layout().addWidget(self._assistant)
+        self._page_heading.setVisible(not extensions and index != self._assistant_tab_index)
         if extensions:
             self._extensions_account()
             self._extensions.refresh()
         self._tab_anim_stop()
         snapshot = self.isVisible() and self.cfg.data.smooth_animations and self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
-        if self.cfg.data.ui_layout == "cinema":
-            pages = {0:self._cinema_overview, self._history_tab_index:self._cinema_history,
-                     self._stats_tab_index:self._cinema_stats}
-            if index in pages:
-                self.stack.setCurrentWidget(pages[index])
-                pages[index].refresh()
         self._sync_navigation(index)
         if index == self._stats_tab_index:
             state = (id(self.controller.watchlog), self.controller.watchlog.revision)
             if state != getattr(self, "_stats_state", None):
-                self._refresh_stats(visible_only=True)
+                self._refresh_stats()
             self.controller.refresh_activity_stats()
         if index == self._browse_tab_index:
             self._browse.ensure_loaded()
         if index == self._history_tab_index:
-            self._on_recent(getattr(self, "_last_recent", self.controller.recent.items()))
+            self._on_recent(self.controller.recent.items())
             self.controller.refresh_activity_stats()
         if index == self._library_tab_index:
             if not getattr(self, "_last_library_payload", None):
@@ -4373,8 +3443,6 @@ class MainWindow(QMainWindow):
         self.copy_url_btn.clicked.connect(self._copy_url)
         self.share_now_btn.clicked.connect(self._on_share_now)
         self.share_tunnel_btn.clicked.connect(self._on_share_tunnel)
-        self.recent_list.itemActivated.connect(self._open_recent_item)
-        self.recent_list.customContextMenuRequested.connect(self._recent_menu)
 
         self.match_spin.valueChanged.connect(self._on_match_changed)
         self.ttl_spin.valueChanged.connect(self._on_ttl_changed)
@@ -4456,7 +3524,6 @@ class MainWindow(QMainWindow):
     def _apply_stylesheet(self):
         self._tab_anim_stop()
         self._applied_theme = resolve_theme(self.cfg.data.theme)
-        from .modern import modern_qss, revamp_qss
         from .effects import glass_qss
         self.centralWidget().configure(self.cfg.data.glass_effects, self._applied_theme, self.cfg.data.accent)
         from ..fonts import load_custom_font
@@ -4468,7 +3535,7 @@ class MainWindow(QMainWindow):
         from .modern import oled_qss, neutral_surfaces
         from .cinema import stylesheet as cinema_qss
         from .polish import controls_qss, sidebar_qss
-        from .theme_art import atmospheric_qss
+        from .theme_art import atmospheric_qss, theme_definition
         from .experience import accessibility_qss, apply_profile, apply_navigation
         apply_profile(self)
         apply_navigation(self)
@@ -4482,18 +3549,15 @@ class MainWindow(QMainWindow):
                 self.cfg.data.accent,
                 self.cfg.data.compact,
                 self.cfg.data.mica_backdrop or self.cfg.data.cinematic_backdrop or self.cfg.data.glass_effects,
-            ) + (modern_qss(self._applied_theme, self.cfg.data.accent)
-                 if self.cfg.data.ui_layout == "modern" else "")
+            )
             + (glass_qss(self._applied_theme, self.cfg.data.accent) if self.cfg.data.glass_effects else "")
-            + (revamp_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
-               if self.cfg.data.ui_layout == "modern" else "")
             + (oled_qss() if self._applied_theme == "oled" else "")
             + f'\nQWidget {{ font-family: "{family}"; }}',
             self._applied_theme, self.cfg.data.accent)
-            + (cinema_qss(self._applied_theme) if self.cfg.data.ui_layout == "cinema" else "")
+            + cinema_qss(self._applied_theme)
             + controls_qss(self._applied_theme,self.cfg.data.accent)
             + sidebar_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
-            + atmospheric_qss(self._applied_theme,self.cfg.data.accent)
+            + atmospheric_qss(self._applied_theme, self.cfg.data.accent, theme_definition(self.cfg.data))
             + accessibility_qss(self.cfg.data.tv_mode)
         )
         self._page_heading.accent = self.cfg.data.accent
@@ -4503,14 +3567,11 @@ class MainWindow(QMainWindow):
         self._sidebar.update()
         self._theme_settings.refresh()
         self._brand.configure(self.cfg.data.accent, self._applied_theme)
-        self._continue_frame.configure(self.cfg.data.accent)
         self._library_modern.configure(self._applied_theme == "light")
         if self._extensions:
             self._extensions.apply_theme()
         self._sync_navigation(self.tabbar.currentIndex())
         self._scrolling.install()
-        if getattr(self, "_chart_view", None) is not None and hasattr(self, "_chart_days"):
-            self._update_stats_chart(self._chart_days)
         if self._cover_spinner is not None:
             self._cover_spinner.set_color(self.cfg.data.accent)
         self._apply_backdrop()
@@ -4646,6 +3707,9 @@ class MainWindow(QMainWindow):
 
     def _do_rebuild(self):
         current_tab = self.tabbar.currentIndex()
+        assistant = self._assistant
+        if assistant:
+            assistant.setParent(None)
         extensions = self._extensions
         if extensions:
             extensions.setParent(None)
@@ -4656,7 +3720,7 @@ class MainWindow(QMainWindow):
         login_status = self.anilist_login_status.text()
         draft_fields = {name: getattr(self, name).text() for name in (
             "anilist_secret_edit", "anilist_client_edit", "anilist_token_edit", "tmdb_edit",
-            "update_feed_edit", "app_id_edit", "stats_search", "library_search")}
+            "update_feed_edit", "app_id_edit", "library_search")}
         chips = [(chip.text(), chip.objectName()) for chip in (self.chrome_chip, self.discord_chip)]
         self._tab_anim_stop()
         for sig in (self.bridge.chrome_status, self.bridge.discord_status,
@@ -4671,6 +3735,10 @@ class MainWindow(QMainWindow):
             except (TypeError, RuntimeError):
                 pass
         self._build_ui()
+        if assistant:
+            self._assistant = assistant
+            self._assistant_host.layout().addWidget(assistant)
+            assistant.show()
         if extensions:
             self._extensions = extensions
             self._extensions_host.layout().addWidget(extensions)
@@ -4728,6 +3796,10 @@ class MainWindow(QMainWindow):
         if broadcast != "vencord":
             self.controller.reconnect_discord()
 
+    def _creative_account(self, *_):
+        from .creative import account_changed
+        account_changed(self)
+
     def _populate_anilist_accounts(self):
         """Fill the account dropdown; index 0 is the shared Default profile."""
         menu = getattr(self, "_account_menu", None)
@@ -4735,6 +3807,10 @@ class MainWindow(QMainWindow):
             menu.close()
         accounts = self.controller.anilist_accounts
         active = self.controller.active_anilist_account
+        self.marketplace.invalidate()
+        self._creative_account()
+        if self._assistant:
+            self._assistant.account_changed()
         if hasattr(self, "ai_settings") and self.ai_settings.account != active.casefold():
             self._hide_match_chooser()
             previous = self.ai_settings.account
@@ -4759,10 +3835,7 @@ class MainWindow(QMainWindow):
             idx = self.anilist_combo.findData(active)
             self.anilist_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._load_account_avatar()
-        if hasattr(self,"_cinema_account"):
-            self._cinema_account.setText(active or "Account")
-        if hasattr(self, "_history_modern"):
-            self._on_recent(self.controller.recent.items())
+        self._on_recent(self.controller.recent.items())
         if hasattr(self,"_sidebar_account"):
             self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
             self._sidebar_account.setToolTip(f"{active or 'Default profile'} · Switch or connect accounts")
@@ -4860,14 +3933,7 @@ class MainWindow(QMainWindow):
             self._refresh_stats()
         self._populate_anilist_accounts()
         self._load_toggles_from_config()
-        self._analytics.sync_button.setEnabled(True)
-        self._analytics.sync_button.setText("Refresh AniList")
-        self._analytics.sync_message = ""
-        self._history_modern.sync_button.setEnabled(True)
-        self._history_modern.sync_button.setText("Refresh AniList")
-        self._history_refresh.setEnabled(True)
-        self._history_refresh.setText("Refresh AniList")
-        self._history_modern.note.setText("Local playback + AniList feed · Feed dates are list-update dates.")
+        self._set_activity_status(False)
         self.controller.refresh_activity_stats()
         self._on_refresh_library()
 
@@ -5380,78 +4446,9 @@ class MainWindow(QMainWindow):
     def _on_recent(self, entries):
         self._last_recent = entries
         state = (id(self.controller.watchlog), self.controller.watchlog.revision, entries)
-        if state == getattr(self, "_history_state", None):
-            return
-        self._history_state = state
-        if self.cfg.data.ui_layout=="cinema":
-            if self._cinema_history.isVisible():self._cinema_history.refresh()
-            return
-        entries = self.controller.watchlog.history(entries, copy_result=False)
-        from .spoilers import present
-        entries = [present(self, entry) for entry in entries]
-        self._history_modern.set_entries(entries, ordered=True)
-        if self.cfg.data.ui_layout == "cinema" and self._cinema_history.isVisible():
+        if state != self._history_state and self.stack.currentWidget() is self._cinema_history:
+            self._history_state = state
             self._cinema_history.refresh()
-        view = self.recent_list.view_state()
-        self._recent_icon_pending.clear()
-        self.recent_list.clear()
-        if not entries:
-            item = QListWidgetItem("Nothing watched yet — play an anime in your browser.")
-            item.setFlags(Qt.NoItemFlags)
-            self.recent_list.addItem(item)
-            return
-        for entry in (entries[:250] if self.cfg.data.ui_layout != "classic" else entries):
-            title = entry.get("title", "?")
-            ep = entry.get("episode")
-            site = entry.get("website", "")
-            label = f"{title} · Ep {ep} · {site}" if ep else f"{title} · {site}"
-            item = QListWidgetItem(label)
-            item.setData(Qt.UserRole, entry)
-            item.setData(Qt.UserRole + 1, entry)
-            source = "AniList feed · List-update date" if entry.get("history_source") == "AniList feed" else site
-            item.setData(DETAIL_ROLE, " · ".join(filter(None, (entry.get("activity_status") or (f"Episode {ep}" if ep else ""), entry.get("episode_title"), source))))
-            if not self.cfg.data.privacy_mode:
-                item.setToolTip(entry.get("url") or "")
-            cover = entry.get("cover") or ""
-            if cover and self.cfg.data.ui_layout == "classic":
-                cached = self._cover_cache_path(cover)
-                if cached.exists():
-                    item.setIcon(QIcon(str(cached)))
-                else:
-                    self._recent_icon_pending[cover] = item
-                    if cover not in self._recent_icon_fetching:
-                        self._recent_icon_fetching.add(cover)
-                        self._nam.get(QNetworkRequest(QUrl(cover)))
-            self.recent_list.addItem(item)
-
-        self.recent_list.restore_view(view)
-
-    def _open_recent_item(self, item):
-        self._open_anime(item.data(Qt.UserRole + 1) or item.data(Qt.UserRole) or {})
-
-    def _recent_menu(self, pos, listw=None):
-        listw = self.recent_list if listw is None else listw
-        item = listw.itemAt(pos)
-        if item is None:
-            return
-        entry = item.data(Qt.UserRole + 1) or {}
-        url = entry.get("url")
-        if not entry:
-            return
-        menu = QMenu(self)
-        act_open = menu.addAction("Open in browser")
-        act_pwa = menu.addAction("Open as PWA")
-        act_open.setEnabled(bool(url))
-        act_pwa.setEnabled(bool(url))
-        menu.addSeparator()
-        act_remove = menu.addAction("Remove from history")
-        choice = menu.exec(listw.viewport().mapToGlobal(pos))
-        if choice is act_open:
-            self._open_anime(entry)
-        elif choice is act_pwa:
-            self.controller.launch_pwa(url)
-        elif choice is act_remove:
-            self.controller.remove_recent_entry(entry)
 
     def _on_clear_history(self):
         self.controller.clear_recent()
@@ -5575,7 +4572,7 @@ class MainWindow(QMainWindow):
         self._update_banner.setVisible(state.get('stage') in ('available', 'downloaded'))
 
     def _show_update_settings(self):
-        self.tabbar.setCurrentIndex(self._settings_tab_index)
+        self._navigate(self._settings_tab_index)
         self._updates_section.expand()
         self._settings_page.ensureWidgetVisible(self.update_status_label, 0, 50)
 
@@ -5734,49 +4731,12 @@ class MainWindow(QMainWindow):
                     self._set_account_avatar_pixmap(cached)
             reply.deleteLater()
             return
-        if orig in self._recent_icon_pending:
-            # History thumbnail: cache it and drop it onto its list item.
-            self._recent_icon_fetching.discard(orig)
-            item = self._recent_icon_pending.get(orig)
-            pending = self._recent_icon_pending
-            pending.pop(orig, None)
-        elif orig in self._stats_icon_pending:
-            # Stats-list cover: same cache-and-drop flow.
-            self._stats_icon_fetching.discard(orig)
-            item = self._stats_icon_pending.get(orig)
-            pending = self._stats_icon_pending
-            pending.pop(orig, None)
-        elif orig in self._section_icon_pending:
-            # AniList-section cover (Watching/Planning/Completed tabs).
-            self._stats_icon_fetching.discard(orig)
-            item = self._section_icon_pending.get(orig)
-            pending = self._section_icon_pending
-            pending.pop(orig, None)
-        elif orig in self._library_icon_pending:
+        if orig in self._library_icon_pending:
             # Library-tab cover.
             self._library_icon_fetching.discard(orig)
             item = self._library_icon_pending.get(orig)
             pending = self._library_icon_pending
             pending.pop(orig, None)
-        elif orig in self._continue_icon_pending:
-            # Continue cards read the shared image cache when repainting.
-            self._continue_icon_fetching.discard(orig)
-            btn = self._continue_icon_pending.pop(orig)
-            if reply.error() == QNetworkReply.NoError:
-                data = bytes(reply.readAll())
-                pixmap = QPixmap()
-                if pixmap.loadFromData(data):
-                    cached = self._cover_cache_path(orig)
-                    try:
-                        if not self._cover_cache_dir.exists():
-                            self._cover_cache_dir.mkdir(parents=True, exist_ok=True)
-                        if not cached.exists():
-                            cached.write_bytes(data)
-                    except OSError:
-                        pass
-                    self._continue_frame.set_entries(self._continue_frame.entries)
-            reply.deleteLater()
-            return
         elif orig in self._match_icon_pending:
             # "Did you mean?" candidate button.
             self._match_icon_fetching.discard(orig)
@@ -5814,8 +4774,6 @@ class MainWindow(QMainWindow):
                         pass
                     if item.listWidget() is not None:
                         item.setIcon(QIcon(str(cached)))
-                    self._history_modern.list.viewport().update()
-                    self._continue_frame.set_entries(self._continue_frame.entries)
             reply.deleteLater()
             return
 
@@ -5863,22 +4821,14 @@ class MainWindow(QMainWindow):
             sp.move((w - size.width()) // 2, (h - size.height()) // 2)
 
     def _update_cover_size(self):
-        """Size the cover so the stacked buttons beside it never collide.
-
-        The buttons sit in a ~132px column to the right, so the cover can grow
-        much wider than before (capped by the pane width minus that column).
-        """
+        """Keep room for the playback metadata beside the poster."""
         pane = self._left_pane
         if pane is None:
             return
         avail = pane.width()
         if avail <= 0:
             return
-        base = 210 if self.cfg.data.compact else 260
-        reserve = 165 if self.cfg.data.compact else 165
-        width = min(base, max(70, avail - reserve))
-        if self.cfg.data.ui_layout == "modern":
-            width = max(90, min(190 if not self.cfg.data.compact else 150, avail // 3))
+        width = max(90, min(190 if not self.cfg.data.compact else 150, avail // 3))
         height = round(width * 7 / 5)
         if self.cover_label.width() == width:
             return
@@ -6149,7 +5099,7 @@ class MainWindow(QMainWindow):
         self._notify("Share", f"Public link copied:\n{public}")
 
     def _on_stats(self):
-        self.tabbar.setCurrentIndex(self._stats_tab_index)
+        self._navigate(self._stats_tab_index)
 
     # ------------------------------------------------------------ backdrop
     def _apply_backdrop(self):
@@ -6251,8 +5201,7 @@ class MainWindow(QMainWindow):
         self._progress_animation.stop()
         self._current_payload = None
         self._raw_detection_payload = None
-        if hasattr(self,"_cinema_overview") and self.cfg.data.ui_layout == "cinema":
-            self._cinema_overview.refresh()
+        self._cinema_overview.refresh()
         self._load_banner("")
         self.anime_title.setText("No anime detected")
         self._refresh_overview_logo()
@@ -6317,6 +5266,9 @@ class MainWindow(QMainWindow):
         self._unregister_hotkey()
         if self._extensions:
             self._extensions.shutdown()
+        self.marketplace.invalidate()
+        if self._assistant:
+            self._assistant.shutdown()
         self._stop_tunnel()
         if self._login_flow:
             self._login_flow.cancel()

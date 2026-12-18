@@ -1,0 +1,16 @@
+{
+  "name": "anipresence-marketplace",
+  "version": "4.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "catalogue": "python catalogue.py",
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir .wrangler/build",
+    "deploy": "wrangler deploy --keep-vars",
+    "test": "node --test",
+    "db:local": "wrangler d1 migrations apply anipresence-marketplace --local",
+    "db:remote": "wrangler d1 migrations apply anipresence-marketplace --remote"
+  },
+  "devDependencies": {"wrangler": "4.166.0", "miniflare": "5.20261119.0-beta"}
+}

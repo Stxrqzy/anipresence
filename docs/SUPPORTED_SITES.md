@@ -1,11 +1,11 @@
-# Supported sites and detection audit · 4.1.0
+# Supported sites and detection audit · 4.2.0
 
 This is the bundled inventory introduced in 4.0.1, independent of [community
 downloads](community/SETUP.md). [Report a bundled detector issue](https://github.com/Stxrqzy/anipresence/issues/new)
 or [request website support](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=extension-request.yml).
 
-Checked 12 December 2026. **22 → 17 default Extensions**: 16 compiled
-adapters (including the custom-site adapter) and one declarative package.
+**16 default Extensions**: 15 compiled adapters and one declarative package.
+The website evidence below is from the 12 December 2026 audit.
 There are 16 named services, two of them legacy. The secondary GoGoAnime
 fallback shares its primary adapter's switch. Versions of the same package
 are not separate services. AniPresence tracks playback; it does not supply it.
@@ -24,7 +24,7 @@ hosts can be inspected for an open-ended family.
 |---|---|---|
 | Crunchyroll · `crunchyroll.com` | One Piece series and watch pages challenged (403). | CDP selects the structured episode matching the watch ID, including season and episode name when available. Avoids using adjacent recommendations. Bridge uses page title. |
 | HIDIVE · `hidive.com` | `/season/24567` identified Oshi No Ko season 2. `/video/626053` returned a shell. | Skip season listings. Parse `/stream/…/season-N/E` or numeric season and episode; use title on other routes. Opaque video IDs are not episode numbers. |
-| Netflix · `netflix.com` | Public listings and previews; Bridge 2.1.0 and CDP tested with sanitized snapshots. Authenticated playback pending. | Adapter 1.1.0 reads `/watch/…` player labels, Media Session, matching JSON-LD and page title. No title-page autoplay or inferred episode offsets. [Troubleshooting and acceptance](v4/NETFLIX.md). |
+| Netflix · `netflix.com` | Public listings and previews; Bridge and CDP tested with sanitized snapshots. Authenticated playback pending. | Adapter 1.1.0 reads `/watch/…` player labels, Media Session, matching JSON-LD and page title. No title-page autoplay or inferred episode offsets. [Troubleshooting and acceptance](v4/NETFLIX.md). |
 | Hulu · `hulu.com` | `/hub/anime` returned a catalogue; `/genre/anime` returned 404. | Ignore hub previews. Remove Watch/Streaming/Online wrappers and split explicit episodes from the title. |
 | GoGoAnime · `gogoanime`, `gogo-stream`, `gogoplay` with optional digits and one suffix | **Legacy, unverified.** `gogoanime3.co` redirected to a parking-style host, `.cl` failed. `anitaku.to` and `.bz` failed; `.io/browse/` had listings but continuity was unconfirmed. [Reporting on stalled updates](https://torrentfreak.com/animefenix-shuts-down-gogoanime-anitaku-freezes-in-time-241202/). | Tighten host boundaries. Parse `-episode-N`, then title, then the original low-priority generic fallback. No Anitaku mapping added. |
 | AnimePahe · `animepahe.ru`, `.su`, `.com`, `.org`, `.pw` | `.ru` redirected to `.su`; `.com` and `.org` to `.pw`. Destination connection failed or was challenged. `.net` redirected to `ww547.animepahe.net`. | Include observed redirect targets, exclude parked `.net`. `/an/` and `/a/` slugs or page title for opaque `/play/` links. Redirects alone do not certify the player. |
@@ -37,7 +37,6 @@ hosts can be inspected for an open-ended family.
 | WatchCartoonOnline · `watchcartoononline.*` | `.com/detail/4178` exposed Attack on Titan, a video tag and selected Episode 1; `.io` timed out. | Bridge 2.0.1 and CDP read `#youarewatching` only on the exact `.com` and `www` hosts. Remove the site prefix and preserve “on Titan”. Else title/slug only. |
 | AnimeTwist · `animetwist.*` | **Legacy, unverified.** `animetwist.net` and `twist.moe` failed to connect. Insufficient evidence of permanent closure or a successor. | Tighten hostname boundaries; retain generic title/slug rules. No `twist.moe` alias added. |
 | KickAssAnime · `kaa.*` | `kaa.to` redirected to `kaa.lt`, which returned an anime-branded shell. `kickassanime.mx` timed out. | Anchor the existing `kaa` family, including both observed hosts; clean branded episode titles. No unrelated prefix matches. |
-| Custom sites · account's configured names and domains | User-defined; tested with a synthetic host and a deliberate overlap. | Existing escaped host and subdomain matching; shared title and slug fixes. Exact-host preferences and priority overrides resolve conflicts. |
 | RetroCrush 1.2.0 · `retrocrush.tv`, `www.retrocrush.tv` | Public front end returned a JavaScript shell; no server-rendered episode. | Existing reviewed HTTPS `/watch/` rules require an explicit episode. No inferred ordinal for movies. |
 
 The shared parser keeps internal “on” and “at”, ignores common service-only and
@@ -61,7 +60,7 @@ See [profile migration](v4/MIGRATION.md) for exact-pin retirement and backup han
 ## Reproducing the checks
 
 - `tests/test_controller_extension.py::test_extension_matrix_player_and_anilist_matching`
-  passes all 17 adapters through the controller with generated video position
+  passes the bundled adapters through the controller with generated video position
   and duration, a common series/episode and a mocked AniList client. This is
   controlled test input, not a claim that every catalogue carries that series.
 - `tests/test_official_extensions.py` covers host variants, structural selection,
@@ -75,8 +74,8 @@ See [profile migration](v4/MIGRATION.md) for exact-pin retirement and backup han
 
 ## Artwork
 
-The 17 local SVG tiles in `assets/integrations/icons` use four glyphs from
+The 16 local SVG tiles in `assets/integrations/icons` use four glyphs from
 [Simple Icons 13.21.0](https://www.npmjs.com/package/simple-icons/v/13.21.0)
-(Crunchyroll, Netflix, Prime Video and Bilibili; CC0) and 13 original illustrations.
+(Crunchyroll, Netflix, Prime Video and Bilibili; CC0) and 12 original illustrations.
 These identify adapters, not publisher endorsements. See the [asset notice](../assets/integrations/LICENSE.txt).
 Community and development packages supply their own bounded `icon.png`.

@@ -1,5 +1,21 @@
 # Profile migrations
 
+## The Ecosystem Update in 4.2.0
+
+Exit from the tray, back up `%APPDATA%\AniPresence` privately and run Setup.
+Reload Bridge 2.2.0 and refresh open tabs. Previous Classic and Modern layout
+choices now open the Cinema workspace. The compatibility value `ui_layout`
+is normalized on load. The dashboard layout controls section order and
+visibility; it does not switch the application shell.
+
+The old Custom Detection Sites list is copied first to
+`legacy/custom-sites-v1.json` (or a hash-suffixed file when needed). Check
+Notifications for the import and skip counts. Eligible entries become
+per-account local extensions matching an exact HTTPS host and episode page
+title. Check **Extensions → Installed** for disabled entries. Recover skipped
+hosts, subdomains or more complex rules from the archive in Developer Studio.
+The archive is private. Keep it out of submission folders.
+
 ## Connected Experience in 4.1.0
 
 Exit from the tray, back up `%APPDATA%\AniPresence` privately, then install
@@ -128,10 +144,10 @@ schema-5 database with a 3.x installation.
 Deterministic tests cover multiple accounts, exact labels, mixed records,
 predicate semantics, pending deletes, rollback checkpoints, tampering, keyset
 batches, source-version/session-column variants and new-destination recovery.
-Additional tests start the real source entry point in isolated Classic, Modern
-and Cinema profiles, assert archival before worker start, capture the window and
-shut down cleanly. External HTTP is disabled in these smoke tests. This is not
-packaged installer certification.
+Additional tests start the real source entry point with isolated Classic, Modern
+and Cinema preferences, check that all three open Cinema, assert archival before
+worker start, capture the window and shut down cleanly. External HTTP is
+disabled in these smoke tests. For installer checks see [verification](STATUS.md).
 
 ## Configuration preferences
 

@@ -152,7 +152,7 @@ class PosterDelegate(QStyledItemDelegate):
         if pixmap.isNull() and cover:
             window._request_library_poster(cover)
         key = (tuple(entry.get(field) for field in ("title", "title_english", "cover", "progress", "episodes", "mean_score", "status", "library_section","relation","season_year","suggestion_reason")),
-               option.rect.width(),option.rect.height(),dpr,pixmap.cacheKey(),window._applied_theme,window.cfg.data.ui_layout,window.cfg.data.accent,option.font.key())
+               option.rect.width(),option.rect.height(),dpr,pixmap.cacheKey(),window._applied_theme,window.cfg.data.accent,option.font.key())
         if key not in self.frames:
             frame = QPixmap(math.ceil(option.rect.width()*dpr),math.ceil(option.rect.height()*dpr))
             frame.setDevicePixelRatio(dpr);frame.fill(Qt.transparent)
@@ -166,7 +166,7 @@ class PosterDelegate(QStyledItemDelegate):
             self.frames[key]=frame;self.frame_bytes+=cost
         self.frames.move_to_end(key)
         painter.save()
-        if window.cfg.data.ui_layout=="cinema" and window.cfg.data.smooth_animations and not pixmap.isNull():
+        if window.cfg.data.smooth_animations and not pixmap.isNull():
             reveal=(cover,pixmap.cacheKey())
             if reveal not in self.reveals:
                 self.reveals[reveal]=time.monotonic()
@@ -184,13 +184,12 @@ class PosterDelegate(QStyledItemDelegate):
         window = self.parent().window()
         area = QRectF(option.rect).adjusted(7, 5, -7, -33)
         light = window._applied_theme == "light"
-        cinema = window.cfg.data.ui_layout == "cinema"
         accent = QColor(window.cfg.data.accent)
         p = painter; p.save(); p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen); p.setBrush(QColor("#ded8eb" if light else "#202020")); p.drawRoundedRect(area, 20, 20)
         if not pixmap.isNull():
             draw_filled_pixmap(p, area, pixmap, 20)
-        elif cinema:
+        else:
             from .details import artwork_placeholder
             artwork_placeholder(p,area,light)
         clip = QPainterPath(); clip.addRoundedRect(area, 20, 20)
@@ -207,7 +206,7 @@ class PosterDelegate(QStyledItemDelegate):
         count = entry.get("episodes")
         score = entry.get("mean_score")
         text = f"{count} eps" if count else "Episodes TBA"
-        if cinema and entry.get("genres"):
+        if entry.get("genres"):
             text = f"{entry['genres'][0][:9]} · {count or '—'} eps"
         p.setPen(QColor("#f5d976") if score else QColor("#dad6e1"))
         meta = area.adjusted(8, area.height()-34, -8, -10)
@@ -241,7 +240,7 @@ class PosterDelegate(QStyledItemDelegate):
         p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255,255,255,150),1)); p.drawRoundedRect(badge,12,12)
         p.setPen(QPen(QColor("#20232d"), 1.8,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
         status = entry.get("library_section")
-        if cinema and (entry.get("status") in ("CURRENT","REPEATING") or status=="Watching"):
+        if entry.get("status") in ("CURRENT","REPEATING") or status=="Watching":
             c=badge.center();eye=QPainterPath()
             eye.moveTo(c.x()-9,c.y());eye.quadTo(c.x(),c.y()-10,c.x()+9,c.y());eye.quadTo(c.x(),c.y()+10,c.x()-9,c.y())
             p.drawPath(eye);p.drawEllipse(c,3,3)
@@ -256,11 +255,11 @@ class PosterDelegate(QStyledItemDelegate):
             p.setPen(QColor("#71657e" if light else "#aeaeae"))
             text = f"{progress:,}/{count:,} watched" if count else f"{progress:,} watched"
             p.drawText(QRectF(area.left()+2,area.bottom()+7,area.width()-4,22),Qt.AlignLeft|Qt.AlignVCenter,text)
-        elif cinema and entry.get("relation"):
+        elif entry.get("relation"):
             p.setPen(QColor("#666666" if light else "#bbbbbb"))
             label=entry["relation"]+(f" · {entry['season_year']}" if entry.get("season_year") else "")
             p.drawText(QRectF(area.left()+2,area.bottom()+7,area.width()-4,22),Qt.AlignLeft|Qt.AlignVCenter,label)
-        elif cinema and entry.get("suggestion_reason"):
+        elif entry.get("suggestion_reason"):
             p.setPen(QColor("#666666" if light else "#bbbbbb"))
             label=p.fontMetrics().elidedText(entry["suggestion_reason"],Qt.ElideRight,int(area.width()-4))
             p.drawText(QRectF(area.left()+2,area.bottom()+7,area.width()-4,22),Qt.AlignLeft|Qt.AlignVCenter,label)
@@ -331,8 +330,7 @@ class PosterGrid(QListWidget):
         self.reflow()
 
     def reflow(self):
-        cinema = hasattr(self.window(),"cfg") and self.window().cfg.data.ui_layout == "cinema"
-        columns = max(1, min(8, self.viewport().width()//(210 if cinema else 175)))
+        columns = max(1, min(8, self.viewport().width()//210))
         # Leave room for Qt's icon-mode wrapping/scrollbar layout margins.
         width = max(140, (self.viewport().width()-24)//columns)
         self.setGridSize(QSize(width, int((width-14)*1.5)+38))
@@ -460,7 +458,7 @@ class LibraryPanel(QWidget):
             self.empty.setText(message)
 
     def refresh(self, *_):
-        if self.window().cfg.data.ui_layout=="cinema" and not self.isVisible():
+        if not self.isVisible():
             self._grid_dirty=True
             return
         self._grid_dirty=False
