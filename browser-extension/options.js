@@ -10,7 +10,7 @@ async function loadDefaults() {
   // The desktop app pre-fills settings.json in the extension folder when it
   // starts, so typically nothing needs typing at all.
   try {
-    const res = await fetch(chrome.runtime.getURL("settings.json"));
+    const res = await fetch(chrome.runtime.getURL("settings.json"), { cache: "no-store" });
     if (res.ok) {
       const s = await res.json();
       return {

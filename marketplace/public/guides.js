@@ -18,7 +18,7 @@ export const developers = `<div class="wrap page guide">
   </div>
   <section>
     <h2>Create an extension</h2>
-    <p>In AniPresence, choose <strong>Extensions → Developer → Open Developer Studio</strong>. The <a href="${repo}/blob/main/docs/sdk/1.0.0/BUILDER.md">Visual builder guide</a> walks you through selecting a title, episode and player with Bridge 2.2.1. You can also use the CLI with Python 3.11+ and Git.</p>
+    <p>In AniPresence, choose <strong>Extensions → Developer → Open Developer Studio</strong>. The <a href="${repo}/blob/main/docs/sdk/1.0.0/BUILDER.md">Visual builder guide</a> walks you through selecting a title, episode and player with Bridge 2.2.2. You can also use the CLI with Python 3.11+ and Git.</p>
     <div class="panel"><div class="row spread"><strong>PowerShell</strong><button class="quiet" data-copy="${esc(commands)}">${icon('copy', 16)}Copy commands</button></div>
     <pre tabindex="0"><code>${esc(commands)}</code></pre></div>
     <p>Replace the example domain, rules, icon and author before submitting. The CLI writes a local review folder. Nothing is uploaded.</p>

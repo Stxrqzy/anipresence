@@ -1,4 +1,4 @@
-# AniPresence 4.2.1
+# AniPresence 4.2.2
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -6,7 +6,7 @@ installation once. The former default feed migrates to the main repository.
 
 ## First steps in 4.2
 
-- Exit from the tray before upgrading. Reload Bridge 2.2.1 and refresh open
+- Exit from the tray before upgrading. Reload Bridge 2.2.2 and refresh open
   tabs. All profiles now open in Cinema. Check [migration and recovery](MIGRATION.md)
   if you used Custom Detection Sites.
 - Browse the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)
@@ -34,7 +34,7 @@ window. Right-click opens the native menu.
   section, inspect its explanation and give feedback. **Anime Universe →
   Taste DNA → Explore For you** opens the same results. See [weights, Gemini
   and troubleshooting](GEMINI.md). A Gemini key is optional.
-- Reload **Bridge 2.2.1** and refresh open tabs. If Netflix says “Video
+- Reload **Bridge 2.2.2** and refresh open tabs. If Netflix says “Video
   found · title not recognized”, see [Netflix detection](NETFLIX.md).
 - In **Settings → Cloud companion**, choose **Connect**, then **Pair device**.
   Open the private link in your browser. Switch desktop profiles and repeat in
@@ -69,6 +69,13 @@ For Chrome or Edge, start the desktop bridge, enable Developer mode on the
 browser's extensions page and **Load unpacked** from the installed `extension`
 folder. For a source run use `browser-extension`. Choose **Options → Test
 connection**. A running desktop writes the local pairing settings to that folder.
+
+If Windows reserves the saved port or another app is using it, AniPresence
+tries port 8793 and then a free local port. It saves the working port and
+updates the installed extension automatically. If you paired a separate copy
+manually, update its port in **Options** and test again. **Bridge connected ·
+waiting for video** means the connection works. Start an episode or refresh
+the player tab. An idle connection alone never counts as watched time.
 
 The separate Chromium ZIP and Firefox XPI are unsigned and contain no pairing
 file. For Firefox development, use **about:debugging → This Firefox → Load

@@ -14,7 +14,7 @@
 ; %APPDATA%\AniPresence and is intentionally left untouched on uninstall.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "4.2.1"
+  #define MyAppVersion "4.2.2"
 #endif
 
 #define MyAppName "AniPresence"

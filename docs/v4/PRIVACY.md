@@ -7,6 +7,11 @@
   for deduplication and rate limits. GitHub gist verification is for community
   interactions. Ratings, reviews and GitHub profile information are public.
   [Service details](../../marketplace/API.md).
+- **Browser connection:** Bridge sends tab reports to the local desktop
+  over loopback. These can include page URLs, titles and playback position.
+  When there are no tabs to report, Bridge checks the connection with an
+  authenticated local ping containing no page data. Keep `settings.json`
+  private.
 - **Extension health:** [Run Health Check](HEALTH.md) visits selected public
   episode pages in a separate temporary browser profile. These sites receive
   ordinary web requests, including your IP address. Checks use no saved sign-ins,

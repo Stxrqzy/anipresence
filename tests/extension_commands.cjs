@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
-let receive, afterCommand = null, validPage = true, desktopReady = true, activeTab = 7;
+let receive, heartbeat, startup, afterCommand = null, validPage = true, desktopReady = true, activeTab = 7;
+let pairing;
 const playerMessages = [], requests = [];
 const sourceURL = "https://ani.nz/anime/example/episode-1";
 const state = {session: "session-one", url: sourceURL, document: "top-one", media: "anilist:ANIME:20"};
@@ -13,10 +14,11 @@ const context = vm.createContext({
   setTimeout: () => 1,
   chrome: {
     runtime: {id: "test-extension", onMessage: {addListener: fn => receive = fn},
+      onStartup: {addListener: fn => startup = fn},
       getURL: name => `chrome-extension://test-extension/${name}`,
       getManifest: () => ({version: "2.0.0"})},
     storage: {local: {get: async () => ({bridgePort: 8793, bridgeToken: "private-token"})}},
-    alarms: {create() {}, onAlarm: {addListener() {}}},
+    alarms: {create() {}, onAlarm: {addListener: fn => heartbeat = fn}},
     tabs: {query: async () => [{id: activeTab, windowId: 1}],
       onRemoved: {addListener() {}}, sendMessage: async (tab, message, target) => {
       if (["validate-overlay", "validate-document"].includes(message.type)) return {valid: validPage};
@@ -25,8 +27,12 @@ const context = vm.createContext({
     }},
   },
   fetch: async (url, options) => {
-    if (url.endsWith("/settings.json")) return {ok: false};
+    if (url.endsWith("/settings.json")) return {ok: !!pairing, json: async () => pairing};
     assert.equal(options.headers["X-AniPresence-Token"], "private-token");
+    if (url.endsWith("/ping")) {
+      requests.push({url, body: options.body});
+      return {ok: true};
+    }
     requests.push({url, body: JSON.parse(options.body)});
     if (url.endsWith("/report")) return {ok: true, json: async () => ({overlays: {"7": state}})};
     if (afterCommand) afterCommand();
@@ -53,6 +59,13 @@ function command(sender = top, overrides = {}) {
   });
 }
 (async () => {
+  await startup();
+  assert.deepEqual(requests.pop(), {url: "http://127.0.0.1:8793/ping", body: undefined});
+  pairing = {bridgePort: 51814, bridgeToken: "private-token"};
+  await heartbeat({name: "anipresence-heartbeat"});
+  assert.deepEqual(requests.pop(), {url: "http://127.0.0.1:51814/ping", body: undefined});
+  assert.equal(vm.runInContext("bridgeStatus", context), "connected");
+  pairing = null;
   report();
   await vm.runInContext("flush()", context);
   const forwarded = requests.find(row => row.url.endsWith("/report")).body.tabs[0];

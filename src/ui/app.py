@@ -2889,9 +2889,11 @@ class MainWindow(QMainWindow):
                  f"Extension: {'connected' if d['connected'] else 'not reporting'} · Last report: {last}",
                  f"Installed/worker version: {d['version'] or 'unknown'} · Required: {d['expected']}",
                  f"Open-tab readers: {', '.join(d['readers']) or 'none'}"]
-        if d['rejected']:
+        if not d['running'] and self.cfg.data.extension_enabled:
+            lines.append('If Bridge stays stopped, check the technical log for port errors and restart AniPresence.')
+        elif d['rejected']:
             lines.append('Token mismatch: reload the extension or check its Options page.')
-        elif d['connected'] and d['version'] != d['expected']:
+        elif d['connected'] and d['version'] and d['version'] != d['expected']:
             lines.append('Reload/update AniPresence Bridge in your browser’s extensions page, then refresh watching tabs.')
         elif d['connected'] and any(v != d['expected'] for v in d['readers']):
             lines.append('Old content script detected: refresh your watching tabs.')
@@ -3962,7 +3964,8 @@ class MainWindow(QMainWindow):
         browser = BROWSER_NAMES.get(self.cfg.data.browser, "Chrome")
         connected = self._prev_chrome_ok if self._prev_chrome_ok is not None else False
         text = self._last_chrome_status or "…"
-        self.chrome_chip.setText(f"{browser} · {text}")
+        # The selected debug browser can differ from the one running Bridge.
+        self.chrome_chip.setText(text if text.startswith("Bridge · ") else f"{browser} · {text}")
         self.chrome_chip.setObjectName("chipOk" if connected else "chipBad")
         self.chrome_chip.style().unpolish(self.chrome_chip)
         self.chrome_chip.style().polish(self.chrome_chip)

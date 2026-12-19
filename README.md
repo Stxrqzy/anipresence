@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.2.1](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.2.2](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -72,7 +72,7 @@ per profile, tune the weights, hide tags or tell a recommendation why it
 missed. Click the tray icon for playback, account switching and quick
 controls. Right-click for the native menu.
 
-Use **Bridge 2.2.1** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
+Use **Bridge 2.2.2** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
 explains how to check the detected episode and resolve uncertain matches.
 
 Browse anime, search and filter titles, explore recommendations, characters,

@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.2.2
+
+- Recover automatically when Windows reserves the saved Bridge port or
+  another application is using it. AniPresence saves the working port and
+  updates the installed extension's pairing file.
+- Bridge 2.2.2 checks the connection even when only a new tab is open. The
+  desktop shows when Bridge is connected and waiting for a video. Idle
+  checks send no page data and do not advance playback.
+- Reload Bridge and refresh watching tabs after upgrading. For separately
+  paired copies, see [Browser playback](docs/v4/GUIDE.md#browser-playback).
+
 ## [4.2.1](docs/RELEASE_4.2.1.md)
 
 - Open anime details for a full-width banner, library status menu, episode

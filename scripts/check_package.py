@@ -69,7 +69,7 @@ def verify_files(folder):
     ecosystem = {"src.ui.assistant", "src.anime.assistant", "src.anime.assistant_history",
                  "src.ui.assistant_widgets", "src.ui.details_widgets", "src.ui.details_episodes",
                  "src.ui.cinema_cast", "src.anime.people", "src.ui.library", "src.ui.companion",
-                 "src.browser.episode_health", "src.core.episode_health",
+                 "src.browser.episode_health", "src.core.episode_health", "src.core.diagnostics",
                  "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
                  "src.ui.creative", "src.core.creative", "src.ui.extension_health",
                  "src.ui.extension_builder", "anipresence_sdk.builder", "src.core.migrations.custom_sites"}

@@ -979,6 +979,13 @@ def test_diagnostics_panel_updates_without_probing_network(make_window, monkeypa
     panel = window._detection_diagnostics
     assert panel.heading.text() == "No readable video"
     assert panel.fields["Detection source"].text() == "Extension · 2 tab(s)"
+    window.controller.extension.note_activity()
+    window._on_chrome_status("Bridge · Connected", True)
+    window._refresh_extension_diagnostics()
+    assert window.chrome_chip.text() == "Bridge · Connected"
+    assert window.chrome_chip.objectName() == "chipOk"
+    assert "Extension: connected" in window.extension_diagnostics.text()
+    assert "Reload/update" not in window.extension_diagnostics.text()
     window.cfg.set(detection_enabled=False)
     window._refresh_extension_diagnostics()
     assert "paused" in panel.heading.text()

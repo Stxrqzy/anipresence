@@ -9,14 +9,17 @@ Not thread-safety-critical: only the bridge's internal dict is shared between
 the HTTP handler threads and the controller poll loop, and it is guarded by a
 lock. The server thread is a daemon so a late hang can't block shutdown.
 """
+import errno
 import json
 import logging
 import secrets
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 logger = logging.getLogger("anipresence.extension")
+DEFAULT_PORT = 8793
 
 # A single report window for a tab stops being "live" after this many seconds.
 # Longer than the extension's 30s heartbeat so a hidden/background tab (whose
@@ -302,19 +305,29 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
         self.wfile.write(body)
 
 
+class _BridgeServer(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR can take over another active listener's port.
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class ExtensionBridge:
     """Keeps the latest per-tab playback state sent by the browser extension."""
 
-    def __init__(self, port=8793, token=""):
+    def __init__(self, port=DEFAULT_PORT, token=""):
         # Keep 0 usable so tests can bind an OS-assigned ephemeral port
         # (0 or "" mean "unset" only in the config sense, not here).
-        self._port = int(port) if port not in (None, "") else 8793
+        self._port = int(port) if port not in (None, "") else DEFAULT_PORT
         self._token = token or ""
         self._lock = threading.Lock()
         self._tabs = {}       # tab_key -> {"at": float, "payload": dict}
         self._server = None
         self._thread = None
-        self._notified_activity = False
+        self._last_activity = 0.0
         self._notified_reject = 0.0
         self._last_report = 0.0
         self._extension_version = ""
@@ -329,7 +342,7 @@ class ExtensionBridge:
 
     @property
     def bound_port(self):
-        """Configured port, or the actual OS-assigned one when it was 0."""
+        """The actual listener port, including after automatic recovery."""
         if self._server is not None:
             return self._server.server_address[1]
         return self._port
@@ -342,14 +355,26 @@ class ExtensionBridge:
     def running(self):
         return self._server is not None
 
+    @property
+    def connected(self):
+        return bool(self._last_activity and time.time() - self._last_activity <= 90)
+
     # ---------------------------------------------------------------- server
     def start(self):
         if self._server is not None:
             return
-        try:
-            server = ThreadingHTTPServer(("127.0.0.1", self._port), _Handler)
-        except OSError as exc:
-            logger.warning("extension bridge could not bind 127.0.0.1:%s (%s)", self._port, exc)
+        # Windows can reserve a previously working port between boots. Bind
+        # directly so there's no gap between testing a port and owning it.
+        ports = dict.fromkeys((self._port, DEFAULT_PORT, 0)) if self._port else (0,)
+        for port in ports:
+            try:
+                server = _BridgeServer(("127.0.0.1", port), _Handler)
+                break
+            except OSError as exc:
+                logger.warning("extension bridge could not bind 127.0.0.1:%s (%s)", port, exc)
+                if exc.errno not in (errno.EACCES, errno.EADDRINUSE):
+                    return
+        else:
             return
         server.bridge = self
         self._server = server
@@ -364,6 +389,10 @@ class ExtensionBridge:
         self._thread = None
         if server is not None:
             server.shutdown()
+            server.server_close()
+        with self._lock:
+            self._last_activity = 0.0
+            self._tabs.clear()
 
     # ---------------------------------------------------------------- ingest
     def report(self, body):
@@ -424,18 +453,19 @@ class ExtensionBridge:
                               for e in self._tabs.values() if now - e['at'] <= TAB_TTL})
             return {
                 'running': self.running, 'port': self.bound_port,
-                'connected': bool(self._last_report and now - self._last_report <= 90),
+                'connected': self.connected,
                 'last_report': self._last_report, 'version': self._extension_version,
                 'expected': BRIDGE_VERSION, 'readers': readers,
-                'rejected': self._notified_reject > self._last_report,
+                'rejected': self._notified_reject > self._last_activity,
             }
 
     def note_activity(self):
-        """Log once per run when the extension successfully connects."""
-        if self._notified_activity:
-            return
-        self._notified_activity = True
-        logger.info("browser extension connected (token accepted)")
+        """Authenticated pings prove connectivity without refreshing any video."""
+        with self._lock:
+            first = not self._last_activity
+            self._last_activity = time.time()
+        if first:
+            logger.info("browser extension connected (token accepted)")
 
     def note_rejected(self, peer):
         """Throttled log when a request arrives with a wrong/missing token."""

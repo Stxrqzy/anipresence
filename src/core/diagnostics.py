@@ -7,6 +7,7 @@ STAGES = {
     "waiting": ("Waiting for the first poll", "Start an anime video in your browser."),
     "starting": ("Checking connections", "The next detection poll is in progress."),
     "browser": ("Browser not connected", "Enable AniPresence Bridge and refresh the watching tab, or launch the configured browser with remote debugging."),
+    "bridge_idle": ("Bridge connected · waiting for video", "Play an episode in a browser tab. If it is already playing, refresh the tab and check Bridge site access."),
     "no_tabs": ("Browser connected · no tabs", "Open an anime episode in this browser."),
     "no_video": ("No readable video", "Start the player and refresh the tab. If it uses an embedded player, allow the extension on the player site too."),
     "unsupported": ("Video found · title not recognized", "Open an episode page on a supported site, or add its host under Settings → Custom detection sites."),

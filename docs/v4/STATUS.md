@@ -1,5 +1,22 @@
 # 4.x implementation and verification ledger
 
+## 4.2.2 · Browser connection recovery
+
+- Reproduced Windows denying the saved loopback port and confirmed recovery
+  with the default port also occupied. Tests cover saving the replacement
+  port, keeping the pairing token, rejecting unauthorized requests and
+  distinguishing idle connections from fresh video samples.
+- Passed 221 targeted Python tests and 10 Marketplace tests. Chrome and Edge
+  exercised iframe playback, overlay controls, the popup, the side panel and
+  desktop seeking. Firefox 162 sent an authenticated media report from a
+  temporary add-on. Both Bridge 2.2.2 archives matched fresh builds and
+  excluded pairing data.
+- Checked the installer digest, all 319 application files, six fresh and
+  upgrade launches and profile retention from 4.2.0. With the extracted
+  desktop and an isolated Chrome profile, the packaged Bridge authenticated
+  with only a blank tab open, recovered a changed port on its next heartbeat
+  and sent a video report.
+
 ## 4.2.1 · Desktop and Bridge
 
 See the [release notes](../RELEASE_4.2.1.md), [upgrade guide](MIGRATION.md)

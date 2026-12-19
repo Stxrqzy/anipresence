@@ -1,6 +1,7 @@
 """Extension bridge: token generation, in-memory tab store and HTTP serving."""
 import http.client
 import json
+import socket
 
 from src.browser.extension import ExtensionBridge, NOW_PAGE_HTML, ensure_token
 
@@ -97,6 +98,38 @@ def _post(port, path, body, token=None):
         headers["X-AniPresence-Token"] = token
     conn.request("POST", path, body=json.dumps(body), headers=headers)
     return conn.getresponse()
+
+
+def test_busy_configured_and_default_ports_use_loopback_without_taking_over(monkeypatch):
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        port = occupied.getsockname()[1]
+        monkeypatch.setattr("src.browser.extension.DEFAULT_PORT", port)
+        bridge = ExtensionBridge(port, "secret")
+        bridge.start()
+        try:
+            assert bridge.running and bridge.bound_port not in (0, port)
+            assert bridge._server.server_address == ("127.0.0.1", bridge.bound_port)
+            with _post(bridge.bound_port, "/ping", {}, token="secret") as response:
+                assert response.status == 200
+        finally:
+            bridge.stop()
+        assert not bridge.connected
+
+
+def test_all_ports_denied_leave_bridge_stopped(monkeypatch):
+    attempts = []
+
+    def denied(address, handler):
+        attempts.append(address)
+        raise PermissionError(13, "access denied")
+
+    monkeypatch.setattr("src.browser.extension._BridgeServer", denied)
+    bridge = ExtensionBridge(54741, "secret")
+    bridge.start()
+    assert not bridge.running
+    assert attempts == [("127.0.0.1", port) for port in (54741, 8793, 0)]
 
 
 def test_unauthorized_post_rejected():
@@ -200,10 +233,13 @@ def test_ping_endpoint():
         wrong = _post(port, "/ping", {"ping": True}, token="nope")
         assert wrong.status == 403
         wrong.close()
+        assert not bridge.connected
 
         ok = _post(port, "/ping", {"ping": True}, token="secret")
         assert ok.status == 200
         assert json.loads(ok.read().decode()) == {"ok": True}
         ok.close()
+        assert bridge.connected and not bridge.diagnostics()["rejected"]
+        assert not bridge.diagnostics()["last_report"] and not bridge.live_tabs()
     finally:
         bridge.stop()

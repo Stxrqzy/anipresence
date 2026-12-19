@@ -170,11 +170,14 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Heartbeat: Chrome throttles setInterval in hidden/background tabs to about
 // once a minute, which would let their 45s TTL expire and make the app flap
 // between "connected" and "nothing" when you focus another window. A 30s alarm
-// re-sends the last known state, so a tab you're still playing stays live.
+// re-sends the last known state, or pings without page data when there are
+// no reportable tabs (for example, when Chrome opens on the New Tab page).
 chrome.alarms.create("anipresence-heartbeat", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "anipresence-heartbeat") flush();
+  if (alarm.name === "anipresence-heartbeat") return flush(true);
 });
+chrome.runtime.onStartup?.addListener(() => flush(true));
+chrome.runtime.onInstalled?.addListener(() => flush(true));
 
 function scheduleSend() {
   if (sendTimer) return;
@@ -234,12 +237,12 @@ async function flush(checkIdle = false) {
     }
   }
    if (!live.length) {
-     if (!checkIdle) return;
+     if (!checkIdle || !config.bridgeToken) return;
      const ping = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/ping`, {
        method: "POST", headers: {"X-AniPresence-Token": config.bridgeToken || ""},
        signal: AbortSignal.timeout(3000),
      });
-     bridgeStatus = ping.ok ? "connected" : "unauthorized";
+     bridgeStatus = ping.ok ? "connected" : ping.status === 403 ? "unauthorized" : "disconnected";
      overlayStates.clear();
      return;
    }

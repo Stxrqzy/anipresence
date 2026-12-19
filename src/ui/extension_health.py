@@ -76,7 +76,7 @@ def bridge_health(bridge):
         hint = "Token mismatch. Reload Bridge or check its Options page."
     elif not bridge["connected"]:
         hint = "Not reporting. Enable Bridge and refresh a watching tab."
-    elif worker != required:
+    elif bridge["version"] and worker != required:
         hint = "Update or reload Bridge, then refresh watching tabs."
     elif any(v != required for v in readers):
         hint = "Refresh watching tabs to load the current reader."

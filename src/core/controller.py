@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from pypresence import ActivityType, StatusDisplayType
 
 from ..config import APP_DIR
+from ..credentials import CredentialError
 from .. import __version__
 from ..anime.anilist import AniListClient, AniListError, Media
 from ..anime.cache import AniCache
@@ -278,22 +279,7 @@ class Controller:
             f"{self.cfg.data.chrome_debugging_port}..."
         )
         if self.cfg.data.extension_enabled:
-            self.extension.start()
-            if self.extension.running:
-                # A configured port of 0 means "OS-assigned ephemeral", so the
-                # bridge actually listens on the bound_port. Persist that real
-                # port so restarts reuse it and settings.json stays stable.
-                bound = self.extension.bound_port
-                if self.cfg.data.extension_port in (0, None, "") and bound:
-                    self.cfg.set(extension_port=bound)
-                self.bridge.log.emit(
-                    f"Browser-extension bridge listening on 127.0.0.1:{bound}."
-                )
-                self._provision_extension_config()
-            else:
-                self.bridge.log.emit(
-                    f"Browser-extension bridge could not open port {self.extension.port}."
-                )
+            self._start_extension()
         # Keep the Stats tab and Library in sync with the user's AniList list on
         # every launch (idempotent: re-syncing replaces, never double-adds). With
         # a token set this pulls the authenticated account's own (possibly
@@ -313,6 +299,20 @@ class Controller:
             self.stop_event.wait(self.cfg.data.poll_interval_seconds)
         self._shutdown()
 
+    def _start_extension(self):
+        self.extension.start()
+        if not self.extension.running:
+            self.bridge.log.emit("Browser-extension bridge could not open a local port.")
+            return
+        bound = self.extension.bound_port
+        if self.cfg.data.extension_port != bound:
+            try:
+                self.cfg.set(extension_port=bound)
+            except (OSError, CredentialError):
+                logger.warning("Could not save bridge port %s. Using it for this session.", bound)
+        self.bridge.log.emit(f"Browser-extension bridge listening on 127.0.0.1:{bound}.")
+        self._provision_extension_config()
+
     def _provision_extension_config(self):
         """Pre-fill the extension's settings.json with port + token so loading
         it unpacked needs zero manual setup. Writes to every location the
@@ -320,6 +320,7 @@ class Controller:
         no matter which copy is loaded it gets the current token."""
         import sys
         from pathlib import Path
+        from anipresence_sdk.packages import atomic_write
 
         candidates = []
         if getattr(sys, "frozen", False):
@@ -337,8 +338,7 @@ class Controller:
         written = []
         for folder in candidates:
             try:
-                folder.mkdir(parents=True, exist_ok=True)
-                (folder / "settings.json").write_text(payload, encoding="utf-8")
+                atomic_write(folder / "settings.json", payload.encode("utf-8"))
                 written.append(str(folder))
             except OSError as exc:
                 logger.warning("could not write extension settings into %s: %s", folder, exc)
@@ -624,12 +624,12 @@ class Controller:
             self._trace("manual", title=self._manual.get("title", ""), episode=self._manual.get("episode"))
             # Manual mode: broadcast whatever the user typed and skip detection.
             self._sync_manual()
-            self._set_chrome_status(self.chrome.is_available(), "Manual presence")
+            self._set_chrome_status(self.extension.connected or self.chrome.is_available(), "Manual presence")
             return
 
         if not self.cfg.data.detection_enabled:
             self._trace("paused")
-            self._set_chrome_status(self.chrome.is_available(), "Detection paused")
+            self._set_chrome_status(self.extension.connected or self.chrome.is_available(), "Detection paused")
             return
 
         # Prefer the browser extension: it works with a normally-launched
@@ -648,13 +648,21 @@ class Controller:
             return
 
         if not self._ensure_chrome():
-            self._trace("browser", source="CDP")
+            # Authenticated heartbeats and stale video samples establish a
+            # connection, but must never advance playback or keep it alive.
+            if self.extension.connected:
+                self._set_chrome_status(True, "Bridge · Connected")
+                self._trace("bridge_idle", source="Extension")
+            else:
+                self._set_chrome_status(False, "Not connected")
+                self._trace("browser", source="CDP")
+            self._no_video()
             return
 
         targets = self.chrome.discover()
         if not targets:
             self._trace("no_tabs", source="CDP")
-            self._set_chrome_status(False, "Chrome connected but no tabs")
+            self._set_chrome_status(True, "Connected · No tabs")
             self._no_video()
             return
 
@@ -725,7 +733,7 @@ class Controller:
                 )
             )
 
-        self._set_chrome_status(True, f"Extension · {len(candidates)} tab(s)")
+        self._set_chrome_status(True, f"Bridge · {len(candidates)} tab(s)")
         best = self._choose_best(candidates)
         self._diagnose_candidate(best, "Extension", len(candidates), generation)
         if best is None:
@@ -762,9 +770,7 @@ class Controller:
             self._chrome_was_up = True
             self._last_chrome_launch = 0.0
             return True
-        self._set_chrome_status(False, "Chrome not connected")
-        self._no_video()
-        if not self.cfg.data.chrome_auto_launch:
+        if self.extension.connected or not self.cfg.data.chrome_auto_launch:
             return False
         # First launch (or manual "Launch Chrome") happens immediately; after
         # that, only relaunch when the browser was actually up and has dropped,

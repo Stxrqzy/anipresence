@@ -41,6 +41,56 @@ def make_controller(tmp_path):
     return ctrl
 
 
+def test_reserved_bridge_port_repaired_and_provisioned(tmp_path, app, monkeypatch):
+    from src.browser import extension
+
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(extension_port=54741)
+    ctrl.extension = ExtensionBridge(54741, ctrl.cfg.data.extension_token)
+    monkeypatch.setattr("src.core.controller.__file__", str(tmp_path/"src/core/controller.py"))
+    server = extension._BridgeServer
+
+    attempts = []
+
+    def bind(address, handler):
+        attempts.append(address[1])
+        if address[1] == 54741:
+            raise PermissionError(13, "Windows reserved this port")
+        # Never reserve the real desktop's default port during tests.
+        return server((address[0], 0), handler)
+
+    monkeypatch.setattr(extension, "_BridgeServer", bind)
+    try:
+        ctrl._start_extension()
+        fallback = ctrl.extension.bound_port
+        assert attempts == [54741, 8793] and ctrl.extension.running and fallback
+        assert ConfigManager(ctrl.cfg.path).data.extension_port == fallback
+        settings = json.loads((tmp_path/"browser-extension/settings.json").read_bytes())
+        assert settings == {"bridgePort": fallback, "bridgeToken": ctrl.cfg.data.extension_token}
+    finally:
+        ctrl.extension.stop()
+
+
+def test_idle_bridge_keeps_connection_but_never_reuses_stale_video(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(chrome_auto_launch=True)
+    monkeypatch.setattr(ctrl.chrome, "is_available", lambda: False)
+    monkeypatch.setattr(ctrl.chrome, "launch", lambda: pytest.fail("unexpected browser launch"))
+    ctrl.extension.report(dict(_payload(), tab="old", sampleAgeMs=15000))
+    ctrl._tick()
+    assert ctrl._last_chrome_state == (True, "Bridge · Connected")
+    assert "waiting for video" in ctrl.detection_diagnostics()["title"]
+    assert not ctrl.extension.live_tabs() and ctrl._current is None
+    ctrl.cfg.set(detection_enabled=False)
+    ctrl._tick()
+    assert ctrl._last_chrome_state == (True, "Detection paused")
+    ctrl.cfg.set(detection_enabled=True, chrome_auto_launch=False)
+    ctrl.extension._last_activity -= 91
+    ctrl._tick()
+    assert ctrl._last_chrome_state[0] is False
+    assert ctrl.detection_diagnostics()["title"] == "Browser not connected"
+
+
 def test_account_switch_selects_own_token_and_removal_forgets_session(tmp_path, app):
     ctrl = make_controller(tmp_path)
     ctrl.cfg.set(anilist_access_token="alice-test", anilist_sync_account="Alice",
