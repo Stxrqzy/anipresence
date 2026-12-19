@@ -1,7 +1,7 @@
 """Cached glass backdrop and lightweight navigation feedback."""
-from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPropertyAnimation, Qt, Property
-from PySide6.QtGui import QColor, QPainter, QRadialGradient, QPixmap
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, Property
+from PySide6.QtGui import QColor, QPainter, QRadialGradient, QPixmap, QLinearGradient
+from PySide6.QtWidgets import QWidget
 
 
 class GlassBackground(QWidget):
@@ -61,25 +61,21 @@ class GlassBackground(QWidget):
         painter.drawPixmap(0, 0, self._background)
 
 
-class PageTransition(QLabel):
-    """A small accent transition, without capturing or compositing whole pages."""
-    def __init__(self, parent, accent="#9955ff"):
+class PageTransition(QWidget):
+    """Reveal the new page without retaining snapshots of private page content."""
+    def __init__(self, parent):
         super().__init__(parent)
+        from .sidebar import colors
+        palette = colors(parent.window())
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.accent = QColor(accent)
-        self.setGeometry(0, 0, parent.width(), 3)
-        self.setStyleSheet("background: transparent; border: none;")
+        self.base = palette["background"]
+        self.setGeometry(parent.rect())
         self._opacity = 1.0
-        self.animation = QParallelAnimationGroup(self)
-        for target, prop, start, end in (
-            (self, b"opacity", 1.0, 0.0),
-        ):
-            animation = QPropertyAnimation(target, prop, self.animation)
-            animation.setDuration(180)
-            animation.setStartValue(start)
-            animation.setEndValue(end)
-            animation.setEasingCurve(QEasingCurve.OutCubic)
-            self.animation.addAnimation(animation)
+        self.animation = QPropertyAnimation(self, b"opacity", self)
+        self.animation.setDuration(210)
+        self.animation.setStartValue(1.)
+        self.animation.setEndValue(0.)
+        self.animation.setEasingCurve(QEasingCurve.OutQuad)
         self.show()
         self.raise_()
 
@@ -91,8 +87,13 @@ class PageTransition(QLabel):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setOpacity(self._opacity)
-        painter.fillRect(self.rect(), self.accent)
+        fade = QLinearGradient(0, 0, 0, self.height())
+        for stop, power in ((0., 1.45), (1., .85)):
+            color = QColor(self.base)
+            color.setAlphaF(self._opacity**power)
+            fade.setColorAt(stop, color)
+        painter.fillRect(self.rect(), fade)
+        painter.end()
 
 
 def glass_qss(theme, accent):

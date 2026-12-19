@@ -201,7 +201,7 @@ class AssistantPage(QWidget):
         title.addWidget(self.spark)
         labels = QVBoxLayout()
         labels.setSpacing(1)
-        labels.addWidget(text("AI Assistant", "chatTitle"))
+        labels.addWidget(text("AI Assistant", "pageTitle"))
         self.profile = text("", "chatSubtitle")
         self.profile.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         labels.addWidget(self.profile)
@@ -259,10 +259,13 @@ class AssistantPage(QWidget):
         paint_background(self, self.theme)
 
     def apply_theme(self):
-        if self.theme == self.owner._applied_theme:
+        from .frost import enabled
+        glass = enabled(self.owner)
+        if self.theme == self.owner._applied_theme and getattr(self, "_glass", None) == glass:
             return
         self.theme = self.owner._applied_theme
-        self.setStyleSheet(stylesheet(self.theme))
+        self._glass = glass
+        self.setStyleSheet(stylesheet(self.theme, glass))
         self.rail.light = self.theme == "light"
         self.spark.setPixmap(icon("sparkles", "#935cff").pixmap(32, 32))
         self.rail.search_icon.setIcon(icon(1, "#877d9a"))
@@ -387,6 +390,7 @@ class AssistantPage(QWidget):
 
     def _settings(self):
         self.owner._navigate(self.owner._settings_tab_index)
+        self.owner._settings_page.reset()
         self.owner.settings_search.setText("AI Recommendations")
 
     def _temporary(self, *_):

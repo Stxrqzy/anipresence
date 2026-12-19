@@ -34,10 +34,12 @@ class IconButton(QAbstractButton):
             p.drawLine(44, 24, 48, 20)
         else:
             lookup = self.symbol == "search"
-            if lookup or self.hasFocus():
+            if lookup or (self.hasFocus() and not self.isCheckable()):
                 p.setBrush(c["surface"])
                 p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 4, -1, -4), 11, 11)
             ink = c["text"] if self.isChecked() or self.underMouse() else c["muted"]
+            if self.isCheckable() and self.hasFocus() and not self.isChecked():
+                ink = c["accent"]
             key = (self.symbol, ink.name())
             if key != getattr(self, "_icon_key", None):
                 self.setIcon(navigation_icon(1 if lookup else self.symbol, ink.name()))
@@ -154,7 +156,10 @@ class Navigation(QWidget):
         p.setPen(c["edge"])
         for x in (0, self.width()-1):
             p.drawLine(x, 9, x, 38)
-        for key, x in self.lines.items():
+        for key in ("hover", "active"):
+            if key not in self.lines or (key == "hover" and self.hover == self.active):
+                continue
+            x = self.lines[key]
             ink = c["accent"] if key == "active" else c["text"]
             ink.setAlpha(255 if key == "active" else 104)
             p.setPen(Qt.NoPen)

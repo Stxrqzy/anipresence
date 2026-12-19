@@ -1069,6 +1069,157 @@ def test_presence_designer_save(make_window):
     designer.close();designer.deleteLater()
 
 
+def test_shared_poster_layout_hover_and_topbar_titles(make_window, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    app, window = make_window(navigation_layout="top", smooth_animations=True)
+    window.resize(1680, 840)
+    window.show()
+    browse, library = window._browse, window._library_modern
+    monkeypatch.setattr(browse.task, "submit", lambda *args: None)
+    rows = [{"title": f"Anime {i}", "anilist_id": i, "status": "CURRENT",
+             "episodes": 12, "progress": 2} for i in range(1, 24)]
+    window._on_library_loaded({"username": "", "sections": {"Watching": rows}})
+    window._navigate(3)
+    app.processEvents()
+    size = library.grid.gridSize()
+    badge = library.grid.badge_rect(library.grid.item(0))
+    library_corner = library.grid.viewport().grab(badge.toRect()).toImage()
+    window._topbar.nav.buttons[1].click()
+    browse.receive(browse.generation, 1, {"entries": rows})
+    app.processEvents()
+    grid = browse.grid
+    assert window._topbar.logo.x() >= 24
+    assert window.library_title.font() == browse.heading.font()
+    assert window.library_title.foregroundRole() == browse.heading.foregroundRole()
+    assert browse.sort.palette().button().color() == browse.controls["genre"].palette().button().color()
+    assert size == grid.gridSize()
+    item = grid.item(0)
+    assert badge == grid.badge_rect(item)
+    window._tab_anim_stop()
+    assert grid.viewport().grab(badge.toRect()).toImage() == library_corner
+    QTest.mouseMove(grid.viewport(), grid.visualItemRect(grid.item(1)).center())
+    QTest.mouseMove(grid.viewport(), grid.visualItemRect(item).center())
+    QTest.qWait(250)
+    assert grid.badge_rect(item).top() == badge.top()-4
+    assert not grid.hover_timer.isActive()
+    window.animations_check.setChecked(False)
+    assert grid.badge_rect(item) == badge and not grid._lifts
+    QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=badge.center().toPoint())
+    assert library._status_menu.isVisible()
+    library._status_menu.close()
+
+
+def test_dynamic_backdrop_tracks_current_playback_and_incognito(make_window):
+    from PySide6.QtGui import QPixmap, QColor
+    app, window = make_window(theme="dark", auto_accent=False, smooth_animations=False)
+    window.show()
+    window._cover_cache_dir.mkdir(exist_ok=True, parents=True)
+    source = QPixmap(450, 260)
+    for name, color in (("banner", "#ed6029"), ("cover", "#009dd0")):
+        source.fill(QColor(color))
+        assert source.save(str(window._cover_cache_path(name)))
+    window._on_detection({"title": "One", "banner_url": "banner", "cover_url": "cover"})
+    app.processEvents()
+    assert window._ambient.isVisible()
+    first = window._ambient.pixmap().toImage()
+    assert max(first.width(), first.height()) <= 768
+    pixel = first.pixelColor(10, 10)
+    assert pixel.red() > pixel.blue() and 0 < pixel.alpha() < 100
+    window._on_detection({"title": "Two", "cover_url": "cover"})
+    pixel = window._ambient.pixmap().toImage().pixelColor(10, 10)
+    assert pixel.blue() > pixel.red()
+    window.controller.set_incognito(True)
+    app.processEvents()
+    assert window._ambient.isHidden() and window._ambient.pixmap().isNull()
+    window.controller.set_incognito(False)
+    window._on_detection({"title": "Three"})
+    assert not window._cover_url and window._ambient.isHidden()
+    window._on_detection({"title": "One", "cover_url": "cover"})
+    assert window._ambient.isVisible()
+    window.show_placeholder()
+    assert not window._cover_url and window._ambient.isHidden()
+
+
+def test_settings_pinned_search_matches_and_shortcuts(make_window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    app, window = make_window(navigation_layout="top", smooth_animations=False)
+    window.resize(600, 700)
+    window.show()
+    window._topbar.nav.buttons[5].click()
+    app.processEvents()
+    page = window._settings_page
+    page.verticalScrollBar().setValue(400)
+    assert page.bar.y() == 0 and page.scroll.y() >= page.bar.height()
+    assert page.bar.parentWidget() is page and not page.scroll.isAncestorOf(page.search)
+    QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)
+    assert page.search.hasFocus()
+    page.category.setCurrentText("Interface")
+    page.search.setText("top bar")
+    QTest.qWait(50)
+    assert page.matches[0][1] is window.experience.navigation
+    assert page.marker.isVisible() and page.marker.parentWidget() is window.experience.navigation
+    window.anilist_secret_edit.setText("NeverIndexThis")
+    page.category.setCurrentIndex(0)
+    page.search.setText("NeverIndexThis")
+    assert page.empty.isVisible() and not page.matches
+    page.search.setText("discord")
+    assert len(page.matches) > 1
+    QTest.keyClick(page.search, Qt.Key_Return)
+    assert page.position == 1
+    page.category.setCurrentText("Account")
+    window._show_discord_settings()
+    app.processEvents()
+    assert window.discord_card.isVisible() and page.category.currentIndex() == 0
+    assert not page.search.text() and not page.marker.isVisible()
+    for open_settings, control in ((window._show_account_settings, window.anilist_combo),
+                                   (window._show_update_settings, window.update_status_label),
+                                   (window._show_discord_settings, window.discord_card)):
+        page.search.setText("no matching controls")
+        app.processEvents()
+        open_settings()
+        QTest.qWait(50)
+        assert not control.visibleRegion().isEmpty()
+
+
+def test_dashboard_inline_edits_save_cancel_and_switch_accounts(make_window):
+    from src.core.dashboard import layout_for
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice",
+                              navigation_layout="top", smooth_animations=False)
+    window.show()
+    app.processEvents()
+    home = window._cinema_overview
+    tools = home.tools
+    assert tools.parentWidget() is home and not home.scroll.isAncestorOf(tools.edit)
+    before = layout_for(window.cfg, "Alice")
+    tools.edit.click()
+    tools.change("hero", "Hide")
+    assert home.hero.isHidden() and tools.add.findData("hero") > 0
+    tools.add_section(tools.add.findData("hero"))
+    assert not home.hero.isHidden()
+    tools.change("watching", "Pin")
+    assert home.body.indexOf(home.sections["watching"]) < home.body.indexOf(home.hero)
+    assert "Pinned" in tools.tools["watching"].title.text()
+    tools.cancel.click()
+    assert home.dashboard_profile == before == layout_for(window.cfg, "Alice")
+    tools.begin()
+    tools.tools["hero"].down.click()
+    tools.change("hero", "sizes", "small")
+    assert home.hero.minimumHeight() == 240
+    assert layout_for(window.cfg, "Alice") == before
+    tools.save.click()
+    saved = layout_for(window.cfg, "Alice")
+    assert saved["order"][1] == "hero" and saved["sizes"]["hero"] == "small"
+    tools.begin()
+    tools.change("hero", "Hide")
+    window.controller.switch_anilist_account("Bob")
+    tools.finish(True)
+    assert tools.draft is None and not home.hero.isHidden()
+    assert layout_for(window.cfg, "Alice") == saved
+    assert "hero" not in layout_for(window.cfg, "Bob")["hidden"]
+
+
 def test_top_navigation_and_catalogue_reflow_without_rebuilding(make_window, monkeypatch):
     from PySide6.QtTest import QTest
     from PySide6.QtCore import Qt

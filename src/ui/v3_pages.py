@@ -55,6 +55,7 @@ class ActivityPanel(QWidget):
         self.page = 0
         self.filtered = []
         layout = QVBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(14)
+        layout.addWidget(label("Activity log", "pageTitle"))
         top=QGridLayout();self.top=top
         self.summary=label("Your activity at a glance","cardHeading");top.addWidget(self.summary,0,0)
         self.pause=button("Pause feed",self.toggle_pause);self.pause.setCheckable(True);top.addWidget(self.pause,0,1)

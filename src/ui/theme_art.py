@@ -89,6 +89,11 @@ def surface_color(theme, accent, level=0):
     return QColor(*(round(a*(1-amount)+b*amount) for a, b in zip(base.getRgb()[:3], tint.getRgb()[:3])))
 
 
+def page_title_style(theme, muted=None):
+    ink = muted or ("#6b7280" if theme == "light" else "#969caf")
+    return f"color:{ink};font-size:14px;font-weight:700;letter-spacing:1.2px;background:transparent;"
+
+
 def atmospheric_qss(theme, accent, definition=None):
     """Quiet tinted panels, with the illustration carrying the theme's identity."""
     options = style_options(definition or {})
@@ -113,7 +118,8 @@ def atmospheric_qss(theme, accent, definition=None):
     ROOT QPushButton#navButton:hover {{background:{raised};color:{ink};}}
     ROOT QPushButton#navButton:checked {{background:{panel};color:{ink};border:1px solid {accent};border-left:3px solid {accent};}}
     ROOT QPushButton#profileButton {{background:{panel};border:1px solid {edge};}}
-    ROOT QLabel#pageTitle, ROOT QLabel#pageDescription {{color:{ink};background:transparent;}}
+    ROOT QLabel#pageTitle {{{page_title_style(theme, colors.get("muted"))}}}
+    ROOT QLabel#pageDescription {{color:{ink};background:transparent;}}
     """
     if "text" in colors:
         rules += f"""

@@ -66,7 +66,7 @@ class BrowsePanel(QWidget):
         self.header_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         root.addWidget(self.header_scroll)
         self.heading = QLabel("Browse anime")
-        self.heading.setObjectName("cinemaHeading")
+        self.heading.setObjectName("pageTitle")
         title = QHBoxLayout()
         title.setSpacing(18)
         title.addWidget(self.heading)
@@ -218,23 +218,23 @@ class BrowsePanel(QWidget):
     def apply_theme(self):
         from .sidebar import colors
         from .modern import navigation_icon
+        from .frost import enabled, translucent
         c = colors(self.window())
+        fill = translucent(c["surface"], 190) if enabled(self.window()) else c["surface"].name()
         accent = c["accent"]
-        text = "#171323" if accent.green() > 160 else "white"
         if not hasattr(self, "search_icon"):
             self.search_icon = self.search.addAction(navigation_icon(1, c["muted"].name()), QLineEdit.LeadingPosition)
         self.search_icon.setIcon(navigation_icon(1, c["muted"].name()))
         self.filters_button.setIcon(navigation_icon(16, c["text"].name()))
         self.filter_bar.setStyleSheet(f"""
             QLineEdit#catalogueSearch, QComboBox, QPushButton {{
-                background: {c['surface'].name()}; color: {c['text'].name()};
+                background: {fill}; color: {c['text'].name()};
                 border: 1px solid {c['edge'].name()}; border-radius: 19px;
                 min-height: 22px; padding: 8px 12px; font-weight: 600; font-size: 14px; }}
             QLineEdit#catalogueSearch {{ font-weight: 400; font-size: 15px; }}
             QComboBox {{padding: 8px 3px 8px 12px; combobox-popup: 0;}}
             QComboBox::drop-down {{ width: 25px; border: none; }}
             QComboBox QLineEdit {{ background:transparent; padding:0; border:none; color:{c['text'].name()}; }}
-            QComboBox#catalogueOrder {{ background: {accent.name()}; color: {text}; border-color:{accent.lighter(120).name()}; }}
             QComboBox:hover, QComboBox:focus, QLineEdit#catalogueSearch:focus, QPushButton:hover,
             QPushButton:focus {{ border-color:{accent.name()}; }}
         """)

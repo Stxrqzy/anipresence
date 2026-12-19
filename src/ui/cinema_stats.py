@@ -214,7 +214,7 @@ class Heatmap(QFrame):
 class Statistics(Page):
     def __init__(self):
         super().__init__();self.days=30
-        self.body.addWidget(text("Watch time","cinemaHeading"))
+        self.body.addWidget(text("Watch time","pageTitle"))
         self.body.addWidget(action("Anime insights & Wrapped", lambda: self.window()._open_insights()))
         row=QGridLayout();self.toolbar=row;self.periods={}
         for days,caption in ((30,"Last 30 days"),(90,"Last 90 days"),(365,"Last year"),(None,"All time")):

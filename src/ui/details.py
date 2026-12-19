@@ -46,20 +46,15 @@ def artwork_placeholder(painter, rect, light=False, caption=""):
 
 def watched_badge(painter, rect):
     """Frosted completed check, shared by episode stills and history artwork."""
-    painter.save();painter.setOpacity(1);painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(QColor(255,255,255,170),1));painter.setBrush(QColor(245,248,252,220))
-    painter.drawRoundedRect(rect,10,10)
-    c=rect.center();path=QPainterPath()
-    path.moveTo(c.x()-7,c.y());path.lineTo(c.x()-2,c.y()+5);path.lineTo(c.x()+8,c.y()-6)
-    painter.setPen(QPen(QColor("#20232d"),2.4,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
-    painter.setBrush(Qt.NoBrush);painter.drawPath(path);painter.restore()
+    from .library import draw_corner
+    draw_corner(painter, rect, "COMPLETED")
 
 
 class EpisodeToggle(QAbstractButton):
     """Keyboard-accessible artwork control with a font-independent check."""
     def __init__(self, art, watched, callback, number):
         super().__init__(art)
-        self.setFixedSize(32,32);self.setCheckable(True);self.setChecked(watched)
+        self.setFixedSize(34,34);self.setCheckable(True);self.setChecked(watched)
         self.setFocusPolicy(Qt.StrongFocus);self.setCursor(Qt.PointingHandCursor)
         label=f"Mark episode {number} "+("unwatched" if watched else "watched")
         self.setAccessibleName(label)
@@ -74,13 +69,10 @@ class EpisodeToggle(QAbstractButton):
     def paintEvent(self,event):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
         rect=QRectF(self.rect().adjusted(1,1,-1,-1))
-        if self.isChecked():watched_badge(p,rect)
-        else:
-            p.setBrush(QColor(12,12,12,210));p.setPen(QPen(QColor("#dddddd"),1))
-            p.drawRoundedRect(rect,9,9)
-            p.drawLine(10,16,22,16);p.drawLine(16,10,16,22)
+        from .library import draw_corner
+        draw_corner(p, rect, "COMPLETED" if self.isChecked() else None)
         if self.hasFocus() or self.underMouse():
-            p.setBrush(Qt.NoBrush);p.setPen(QPen(QColor(self.window().cfg.data.accent),2));p.drawRoundedRect(rect,9,9)
+            p.setBrush(Qt.NoBrush);p.setPen(QPen(QColor(self.window().cfg.data.accent),2));p.drawRoundedRect(rect,11,11)
         if not self.isEnabled():p.fillRect(self.rect(),QColor(0,0,0,100))
 
 

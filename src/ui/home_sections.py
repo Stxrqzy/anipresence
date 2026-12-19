@@ -1,7 +1,7 @@
 """Lazy, account-bound Home modules sharing local workspace and catalogue services."""
 import time
 from PySide6.QtCore import QObject, Qt
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem
+from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel, QListWidget, QListWidgetItem
 
 from .tasks import LatestTask
 from .quick_search import SearchResultDelegate
@@ -11,13 +11,14 @@ from ..core.workspace import build_workspace
 from ..core.collections import collection_entries
 
 
-class HomeSection(QWidget):
+class HomeSection(QFrame):
     def __init__(self, overview, key):
         super().__init__(overview)
+        self.setObjectName("homePanel")
         self.overview, self.key = overview, key
         self.row_height = 96
-        body = QVBoxLayout(self); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(12)
-        heading = QLabel(SECTIONS[key]); heading.setObjectName("cinemaSection"); body.addWidget(heading)
+        body = QVBoxLayout(self); body.setContentsMargins(16, 14, 16, 14); body.setSpacing(12)
+        heading = QLabel(SECTIONS[key]); heading.setObjectName("pageTitle"); body.addWidget(heading)
         self.notice = QLabel("Your workspace is ready when you are.")
         self.notice.setWordWrap(True); self.notice.setObjectName("cinemaMuted"); body.addWidget(self.notice)
         self.results = QListWidget(); self.results.setUniformItemSizes(True)

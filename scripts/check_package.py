@@ -72,6 +72,8 @@ def verify_files(folder):
                  "src.browser.episode_health", "src.core.episode_health", "src.core.diagnostics",
                  "src.ui.browser_connection", "src.ui.diagnostics", "src.ui.onboarding",
                  "src.ui.cinema", "src.ui.topbar", "src.ui.frost", "src.ui.experience",
+                 "src.ui.effects", "src.ui.settings", "src.ui.dashboard", "src.ui.home_sections",
+                 "src.ui.modern", "src.ui.theme_art", "src.ui.dialogs", "src.ui.cinema_stats", "src.ui.v3_pages",
                  "src.discord.rpc", "src.discord.connection", "src.discord.vencord",
                  "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
                  "src.ui.creative", "src.core.creative", "src.ui.extension_health",
@@ -342,6 +344,9 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
         "ui_layout": "modern" if version == "4.1.3" else "cinema", "navigation_version": 3, "current_tab": 7,
         "custom_sites": sites if version == "4.1.3" else [],
+        **({"navigation_layout": "top", "cinematic_style": "diagonal",
+            "dashboard_order": ["watching", "hero"], "dashboard_hidden": ["upcoming"]}
+           if version == "4.2.4" else {}),
     }), encoding="utf-8")
     old = run_application(previous, profile, version)
     before = json.loads(config.read_bytes())
@@ -358,7 +363,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
                 WHERE collection='integrations' ORDER BY identity""").fetchall()
 
     records = inventory()
-    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3")
+    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3", "4.2.4")
     assert len(records) == (16 if preserve_private else 17)
     if preserve_private:
         from src.core.private_store import PrivateStore
@@ -388,6 +393,10 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         assert upgraded_secrets.pop("gemini_keys", {}) == {}
         assert upgraded_secrets == secrets
         assert after["ui_layout"] == "cinema"
+        if version == "4.2.4":
+            assert before["navigation_layout"] == after["navigation_layout"] == "top"
+            assert before["cinematic_style"] == after["cinematic_style"] == "diagonal"
+            assert before["dashboard_layouts"] and before["dashboard_layouts"] == after["dashboard_layouts"]
         rows = inventory()
         assert [(key, rev, json.loads(raw)) for key, rev, raw in rows if not key.startswith("local-site-")] == target
         if preserve_private:
@@ -414,6 +423,7 @@ def main():
     parser.add_argument("--v420-directory", type=Path, help="Extracted 4.2.0 application for private data retention")
     parser.add_argument("--v422-directory", type=Path, help="Extracted 4.2.2 application for Bridge upgrade")
     parser.add_argument("--v423-directory", type=Path, help="Extracted 4.2.3 application for navigation upgrade")
+    parser.add_argument("--v424-directory", type=Path, help="Extracted 4.2.4 application for dashboard upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -441,6 +451,8 @@ def main():
             report["bridge_upgrade"] = check_release_feed_profile(args.v422_directory.resolve(), folder, output, "4.2.2")
         if args.v423_directory:
             report["navigation_upgrade"] = check_release_feed_profile(args.v423_directory.resolve(), folder, output, "4.2.3")
+        if args.v424_directory:
+            report["dashboard_upgrade"] = check_release_feed_profile(args.v424_directory.resolve(), folder, output, "4.2.4")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

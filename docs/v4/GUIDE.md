@@ -1,4 +1,4 @@
-# AniPresence 4.2.4
+# AniPresence 4.2.5
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -34,6 +34,27 @@ Bridge target. **Clear presence** clears once; turn off **Presence** for a
 lasting change. **Incognito** hides the card's playback details. Escape or
 click outside to dismiss. Double-click or middle-click toggles the desktop
 window. Right-click opens the native menu.
+
+## Personalize your workspace
+
+- Open **Overview → Edit widgets**. Use the arrows to reorder widgets or
+  choose **Hide**. **Add widget** restores a hidden section. **Options**
+  lets you pin a section to the top and change its size or density where
+  supported. Pinned widgets move within their own group. Choose **Save**
+  to keep this layout for the current account, or **Cancel** to discard
+  edits. Switching accounts discards unfinished edits. **Customize dashboard**
+  (shown as **Layouts** in narrow windows) also offers presets and drag-and-drop.
+- In **Settings**, press **Ctrl+F** to search. **Enter** cycles through matches.
+  The category menu narrows the search. Press **Esc** in the search box to
+  clear both filters and restore the sections you had open.
+- In **Appearance & fonts**, **Dynamic anime background** uses the current
+  banner, falling back to cover art. Choose a blur, gradient, vignette or
+  tint under **Backdrop style**. The background clears when playback clears
+  and stays off in Incognito, OLED and Low resource mode. **Frosted glass**
+  and **Smooth transitions** control panels and movement separately.
+- Browse, Library, Related and More Like This use the same poster controls.
+  Click the frosted corner button or press **Space** on a focused poster
+  to change its list status.
 
 ## Discord connection
 

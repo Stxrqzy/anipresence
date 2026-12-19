@@ -1,5 +1,27 @@
 # 4.x implementation and verification ledger
 
+## 4.2.5 · Dashboard editing, Settings search and anime backgrounds
+
+- Compared Browse and Library at 13 widths from 600 to 1770 px. At 1680 px
+  both displayed seven columns with 232 × 365 cells. The 34 × 34 corner
+  controls matched pixel for pixel on all seven sample posters. Checked
+  the four-pixel hover lift, hit testing and cancellation with motion disabled.
+- Inspected both navigation layouts using disposable profiles and checked all
+  six backdrop styles in dark, light and OLED. Tested banner and cover changes,
+  Incognito clearing and clearing the artwork at the end of playback.
+- Checked pinned Settings search, category filtering, keyboard navigation
+  and links to Discord, AniList, Assistant and Updates after filtering. Confirmed
+  that an active search and unsaved widget edits survived a compact layout
+  rebuild. Tested saving, cancelling and switching accounts mid-edit.
+- Used Windows UI Automation on the packaged app to hide and save a widget,
+  search for the background setting and open Library. Verified the saved
+  layout in the disposable profile after a clean exit.
+- Matched 319 installer files and checked 130 required frozen modules.
+  All six startup scenarios passed. An upgrade and restart from 4.2.4
+  retained navigation, dashboard layout, backdrop style, credentials,
+  private records and all 16 integrations. Both Bridge 2.2.3 archives
+  matched clean builds.
+
 ## 4.2.4 · Top bar, Browse and Discord recovery
 
 - Verified the navigation switch without recreating the current page. Checked

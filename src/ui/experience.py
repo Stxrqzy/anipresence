@@ -158,7 +158,7 @@ class ExperienceSettings(QWidget):
                       "XInput: D-pad/stick moves, A accepts, B closes dialogs; shoulders move focus. "
                       "Input is handled only while AniPresence is the active window.")
         hint.setWordWrap(True); body.addWidget(hint)
-        dashboard = QPushButton("Customize V3 dashboard…")
+        dashboard = QPushButton("Customize dashboard…")
         dashboard.clicked.connect(lambda: owner._cinema_overview.customize())
         body.addWidget(dashboard)
         mini = QPushButton("Open floating mini companion"); mini.clicked.connect(owner._open_mini_companion)
@@ -188,6 +188,7 @@ class ExperienceSettings(QWidget):
         if key == "low":
             w.cfg.set(smooth_animations=False, glass_effects=False, cinematic_backdrop=False, mica_backdrop=False)
             w._on_animations_changed(False)
+            w._load_toggles_from_config()
             for name in ("animations_check", "glass_check"):
                 widget = getattr(w, name, None)
                 if widget:

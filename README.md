@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.2.4](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.2.5](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -61,6 +61,11 @@ without page banners. The sidebar remains the default. Use **More actions**
 in the top bar to customize the dashboard or switch back to the sidebar.
 In **Browse**, open **Advanced** for recommendations, seasonal picks, the
 airing schedule, minimum score and story search.
+
+Choose **Overview → Edit widgets** to rearrange your dashboard, then **Save**
+to keep the layout for the current account. In **Settings**, press **Ctrl+F**
+to find a control. Search for **Dynamic anime background** to change how
+the current anime’s artwork appears behind the interface.
 
 ## AniList and watch history
 

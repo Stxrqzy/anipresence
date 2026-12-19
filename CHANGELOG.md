@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.2.5
+
+- **Overview → Edit widgets** previews changes to the current account’s
+  dashboard. Add, hide, move, pin and resize widgets, then save or cancel.
+- Settings keeps search and category filters visible while you scroll.
+  Press **Ctrl+F** to search and **Enter** to jump to the next match.
+- The current anime’s banner or cover provides a soft background in dark
+  and light modes. Turn off artwork, glass or motion independently.
+- Browse and Library now use the same poster sizes, hover animations and
+  frosted status buttons. The sort filter matches the other controls.
+- Page titles use compact, muted lettering. The top bar has more space
+  before the wordmark, a centered Settings gear and a single accent line
+  for the selected page.
+
 ## 4.2.4
 
 - Discord reconnects after a restart, including while idle. Click the status

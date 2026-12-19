@@ -109,7 +109,7 @@ class ExtensionsPage(QWidget):
         header.addWidget(self.symbol)
         titles = QVBoxLayout()
         titles.setSpacing(2)
-        titles.addWidget(label("Extensions", "pageName"))
+        titles.addWidget(label("Extensions", "pageTitle"))
         self.subtitle = label("Manage detection for this profile.", "muted")
         self.subtitle.setWordWrap(True)
         titles.addWidget(self.subtitle)
@@ -306,8 +306,11 @@ class ExtensionsPage(QWidget):
         self.refresh()
 
     def apply_theme(self):
+        from .frost import enabled, surface
+        from .theme_art import page_title_style
         self.ink = palette(self.owner)
         c = {key: color.name() for key, color in self.ink.items()}
+        panel = surface(c["surface"], self.owner._applied_theme == "light") if enabled(self.owner) else c["surface"]
         self.symbol.setPixmap(navigation_icon(9, c["highlight"]).pixmap(38, 38))
         self.install_local.setIcon(navigation_icon(8, c["highlight"]))
         self.restore_button.setIcon(navigation_icon(2, c["muted"]))
@@ -319,7 +322,7 @@ class ExtensionsPage(QWidget):
         self.search_icon.setPixmap(navigation_icon(1, c["muted"]).pixmap(17, 17))
         self.setStyleSheet(f"""
             QWidget#extensionsPage QLabel {{ color:{c['text']}; background:transparent; border:none; padding:0; }}
-            QWidget#extensionsPage QLabel#pageName {{ font-size:29px; font-weight:700; }}
+            QWidget#extensionsPage QLabel#pageTitle {{{page_title_style(self.owner._applied_theme)}}}
             QWidget#extensionsPage QLabel#sectionName {{ font-size:18px; font-weight:650; }}
             QWidget#extensionsPage QLabel#muted {{ color:{c['muted']}; font-size:14px; }}
             QWidget#extensionsPage QTabBar {{ background:transparent; border:none; }}
@@ -330,7 +333,7 @@ class ExtensionsPage(QWidget):
             QWidget#extensionsPage QTabBar::tab:selected {{ color:{c['highlight']}; background:{c['surface']}; }}
             QWidget#extensionsPage QTabBar::tab:selected:focus {{ border-color:{c['highlight']}; }}
             QWidget#extensionsPage QFrame#panel, QWidget#extensionsPage QTableView {{
-                background:{c['surface']}; border:none; border-radius:{PANEL_RADIUS}px; outline:0; }}
+                background:{panel}; border:none; border-radius:{PANEL_RADIUS}px; outline:0; }}
             QWidget#extensionsPage QHeaderView {{ background:{c['surface']}; border:none; }}
             QWidget#extensionsPage QHeaderView::section {{ background:{c['surface']}; color:{c['muted']};
                 font-weight:600; padding:11px 12px; border:none; }}

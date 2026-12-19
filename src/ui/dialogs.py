@@ -10,12 +10,16 @@ from ..logo import logo_pixmap
 
 class DialogBackdrop(QWidget):
     def __init__(self, owner):
-        snapshot = owner.grab()
+        from .frost import enabled
+        snapshot = owner.grab() if enabled(owner) else None
         super().__init__(owner)
         self.setObjectName("dialogBackdrop")
-        self.image = QLabel(self); self.image.setPixmap(snapshot); self.image.setScaledContents(True)
-        blur = QGraphicsBlurEffect(self.image); blur.setBlurRadius(12)
-        self.image.setGraphicsEffect(blur)
+        self.image = QLabel(self)
+        if snapshot is not None:
+            self.image.setPixmap(snapshot)
+            self.image.setScaledContents(True)
+            blur = QGraphicsBlurEffect(self.image); blur.setBlurRadius(12)
+            self.image.setGraphicsEffect(blur)
         self.veil = QWidget(self)
         self.veil.setStyleSheet("background:rgba(5,4,14,145);")
         self.setGeometry(owner.rect())
@@ -102,7 +106,10 @@ class ReferenceDialog(QDialog):
         super().hideEvent(event)
 
     def paintEvent(self, event):
+        from .frost import enabled
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         c = colors(self.owner)
-        p.setBrush(c["background"]); p.setPen(QPen(c["accent"].lighter(130),1.2))
+        if enabled(self.owner):
+            c["background"].setAlpha(230 if self.owner._applied_theme == "light" else 222)
+        p.setBrush(c["background"]); p.setPen(QPen(c["edge"].lighter(125),1.2))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1,1,-1,-1),22,22)

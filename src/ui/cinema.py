@@ -36,6 +36,28 @@ class Page(QScrollArea):
         self.setWidget(host)
 
 
+class PinnedPage(QWidget):
+    """Place fixed controls next to the scroll area so screen readers can reach them."""
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.scroll = Page()
+        self.body = self.scroll.body
+        self.body.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.scroll, 1)
+
+    def widget(self):
+        return self.scroll.widget()
+
+    def viewport(self):
+        return self.scroll.viewport()
+
+    def verticalScrollBar(self):
+        return self.scroll.verticalScrollBar()
+
+
 class LandscapeCard(QAbstractButton):
     removed = Signal(object)
 
@@ -46,15 +68,16 @@ class LandscapeCard(QAbstractButton):
         self.setMinimumWidth(160); self.setFixedHeight(210)
         self.setCursor(Qt.PointingHandCursor); self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName(f"{entry.get('title')} · Episode {entry.get('episode') or '—'}")
-        self.close = action("×", lambda: self.removed.emit(self.entry))
-        self.close.setParent(self); self.close.setFixedSize(32, 32)
+        from .library import RemoveCorner
+        self.close = RemoveCorner(self)
+        self.close.clicked.connect(lambda: self.removed.emit(self.entry))
         self.close.setAccessibleName("Remove history entry" if history else "Remove from Continue Watching")
-        self.close.setStyleSheet("QPushButton {background:rgba(0,0,0,175);color:white;border:0;border-radius:16px;font-size:22px;padding:0;min-height:0;}")
+        self.close.setToolTip(self.close.accessibleName())
         self.close.show()
         self.clicked.connect(lambda: self.window()._open_anime(self.entry))
 
     def resizeEvent(self, event):
-        self.close.move(self.width()-44, 12)
+        self.close.move(self.width()-46, 12)
         super().resizeEvent(event)
 
     def paintEvent(self, event):
@@ -107,7 +130,7 @@ class LandscapeCard(QAbstractButton):
             p.setClipping(False); p.setBrush(Qt.NoBrush); p.setPen(QPen(Qt.white, 2)); p.drawRoundedRect(rect,22,22)
 
 
-class Overview(Page):
+class Overview(PinnedPage):
     def __init__(self):
         super().__init__()
         self.hero = Hero(); self.hero.setMinimumHeight(350)
@@ -123,18 +146,16 @@ class Overview(Page):
         body.addWidget(self.button, 0, Qt.AlignLeft)
         body.addStretch()
         self.sections = {"hero": self.hero}
-        self.customize_button = action("Customize dashboard", self.customize, "ghost")
-        self.customize_button.setAccessibleName("Customize dashboard")
         watching = QWidget(); watch_body = QVBoxLayout(watching); watch_body.setContentsMargins(0, 0, 0, 0)
         self.sections["watching"] = watching
-        row = QHBoxLayout(); row.addWidget(text("Continue Watching", "cinemaHeading"), 1)
+        row = QHBoxLayout(); row.addWidget(text("Continue Watching", "pageTitle"), 1)
         row.addWidget(action("View all ›", lambda: self.window()._navigate(self.window()._history_tab_index), "ghost"))
         watch_body.addLayout(row)
         self.grid = QGridLayout(); self.grid.setSpacing(14); watch_body.addLayout(self.grid)
         self.empty = text("Your next episode will be waiting here.", "cinemaMuted"); watch_body.addWidget(self.empty)
         shortcuts = QWidget(); shortcut_body = QVBoxLayout(shortcuts); shortcut_body.setContentsMargins(0, 0, 0, 0)
         self.sections["shortcuts"] = shortcuts
-        shortcut_body.addWidget(text("Your space", "cinemaHeading"))
+        shortcut_body.addWidget(text("Your space", "pageTitle"))
         links = QGridLayout()
         for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3))):
             links.addWidget(action(caption, lambda checked=False, i=index: self.window()._navigate(i)), position//2, position%2)
@@ -151,26 +172,56 @@ class Overview(Page):
         from .home_sections import HomeSections
         self.dashboard_profile = {"hidden": [], "sizes": {}, "densities": {}}
         self.workspace = HomeSections(self)
+        from .dashboard import DashboardTools
+        self.tools = DashboardTools(self)
+        self.layout().insertWidget(0, self.tools)
+        self.empty_layout = text("Your dashboard is empty. Choose Edit widgets to add a section.", "cinemaMuted")
+        self.body.insertWidget(self.body.count()-1, self.empty_layout)
+        self.empty_layout.hide()
 
     def customize(self):
         from .dashboard import DashboardEditor
+        if self.tools.draft is not None:
+            self.window()._navigate(0)
+            self.tools.save.setFocus()
+            return
         dialog = DashboardEditor(self.window())
         if dialog.exec():
             self.refresh()
         dialog.deleteLater()
 
     def apply_sections(self):
-        from ..core.dashboard import layout_for
-        owner = self.window()
-        profile = layout_for(owner.cfg, owner.controller.active_anilist_account)
+        profile = self.tools.profile()
+        editing = self.tools.draft is not None
+        signature = (editing, repr(profile))
+        if signature == getattr(self, "_layout_signature", None):
+            return
+        self._layout_signature = signature
         self.dashboard_profile = profile
         order = [key for key in profile["order"] if key in profile["pinned"]]+[
             key for key in profile["order"] if key not in profile["pinned"]]
-        for index, key in enumerate(order):
+        if editing:
+            self.tools.prepare(order)
+        index = 0
+        for key in order:
             section = self.sections[key]
-            self.body.removeWidget(section); self.body.insertWidget(index, section)
-            section.setVisible(key not in profile["hidden"])
+            if key in profile["hidden"]:
+                section.hide()
+                continue
+            if editing:
+                strip = self.tools.tools[key]
+                self.body.insertWidget(index, strip)
+                strip.show()
+                index += 1
+            self.body.insertWidget(index, section)
+            section.show()
+            index += 1
+        self.empty_layout.setVisible(index == 0)
+        if index == 0:
+            self.empty_layout.setText("Choose Add widget to restore a section." if editing else
+                                      "Your dashboard is empty. Choose Edit widgets to add a section.")
         self.hero.setMinimumHeight({"small": 240, "medium": 350, "large": 440}[profile["sizes"].get("hero", "medium")])
+        self.reflow()
 
     def activate(self):
         if self.payload:
@@ -187,7 +238,8 @@ class Overview(Page):
             return
         self.hero.url = e.get("backdrop") or e.get("banner_url") or e.get("cover_url") or e.get("cover") or ""
         self.logo.url = e.get("title_logo") or ""
-        show_logo = bool(w.cfg.data.overview_title_logo and self.logo.url) and not self.logo.pixmap().isNull()
+        show_logo = (not self.hero.isHidden() and bool(w.cfg.data.overview_title_logo and self.logo.url)
+                     and not self.logo.pixmap().isNull())
         self.logo.setVisible(show_logo); self.title.setVisible(not show_logo)
         self.title.setText(e.get("title") or "Find your next anime")
         self.eyebrow.setText("PAUSED" if e.get("paused") else "NOW WATCHING" if e else "DISCOVER")
@@ -237,10 +289,13 @@ class Overview(Page):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "tools"):
+            self.tools.arrange()
         self.reflow()
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.tools.arrange()
         self.refresh()
 
     def hideEvent(self, event):
@@ -254,7 +309,7 @@ class History(Page):
         super().__init__()
         self.entries = []; self.limit = 48; self.cards = []; self.groups = []
         self.heading_row = QHBoxLayout()
-        self.heading_row.addWidget(text("Watch history", "cinemaHeading"), 1)
+        self.heading_row.addWidget(text("Watch history", "pageTitle"), 1)
         self.body.addLayout(self.heading_row)
         toolbar = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("Search watch history…")
@@ -345,7 +400,6 @@ def stylesheet(theme):
     QWidget#cinemaRoot QPushButton#winMin, QWidget#cinemaRoot QPushButton#winMax,
     QWidget#cinemaRoot QPushButton#winClose {{padding:0;min-height:0;border-radius:4px;background:transparent;}}
     QWidget#cinemaRoot QFrame#detailHero {{background:transparent;}}
-    QWidget#cinemaRoot QLabel#pageTitle {{font-size:28px;font-weight:750;color:{ink};}}
     QWidget#cinemaRoot QLabel#pageDescription {{font-size:14px;color:{muted};}}
     QWidget#cinemaRoot QFrame#sidebar {{background:{panel};border:0;border-radius:18px;}}
     QWidget#cinemaRoot QPushButton#navButton {{background:transparent;color:{muted};text-align:left;padding:14px 12px;border-radius:12px;}}

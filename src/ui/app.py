@@ -28,7 +28,7 @@ from .v3_widgets import IllustratedHeader, IllustratedSidebar, Toggle
 from .v3_pages import ActivityPanel
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
-    QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
+    QFormLayout, QFrame, QGridLayout, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QScrollArea, QSpinBox, QStackedWidget, QSystemTrayIcon, QTabBar, QToolButton,
@@ -791,8 +791,6 @@ class MainWindow(QMainWindow):
         self._cover_requested = False
         self._cover_pixmap = None
         self._ambient = None          # cinematic backdrop QLabel (full-window)
-        self._ambient_src_version = 0  # bumps whenever the backdrop source changes
-        self._ambient_cache_key = None
         self._left_pane = None
         self._splitter = None
         self._tray = None
@@ -1192,6 +1190,8 @@ class MainWindow(QMainWindow):
             self._extensions_host.layout().addWidget(self._extensions)
 
     def _refresh_incognito(self, *_):
+        if hasattr(self, "_page_heading") and not getattr(self, "_rebuilding", False):
+            self._update_ambient()
         if getattr(self, "_match_panel_url", None) and self.controller.privacy.active():
             self._hide_match_chooser()
         if hasattr(self, "_browse") and self._browse.discovery_mode == "personal":
@@ -1277,13 +1277,10 @@ class MainWindow(QMainWindow):
         # visible when the base window fills are translucent (see
         # _apply_stylesheet) and a cover is loaded.
         self._ambient = QLabel(central)
+        self._ambient_cache_key = None
         self._ambient.setObjectName("ambient")
         self._ambient.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self._ambient_effect = QGraphicsOpacityEffect(self._ambient)
-        self._ambient_effect.setOpacity(
-            0.6 if self._applied_theme == "light" else 0.45
-        )
-        self._ambient.setGraphicsEffect(self._ambient_effect)
+        self._ambient.setScaledContents(True)
         self._ambient.hide()
         self._ambient.lower()
 
@@ -1397,7 +1394,7 @@ class MainWindow(QMainWindow):
         self._activity_sync_timer.timeout.connect(self._poll_activity)
         self._activity_sync_timer.start(300_000)
 
-        self._build_settings_page(m, compact)
+        self._build_settings_page()
         self.stack.addWidget(self._settings_page)
 
         self._activity_panel = ActivityPanel(self._activity)
@@ -1611,10 +1608,10 @@ class MainWindow(QMainWindow):
         self.idle_check.setToolTip("Show a 'Browsing anime' presence instead of clearing it when no video is detected.")
         self.mica_check = Toggle("Mica backdrop (Windows 11)")
         self.mica_check.setToolTip("Draw the Mica material behind the window (applies on next start; falls back to acrylic).")
-        self.cinematic_check = Toggle("Cinematic backdrop")
+        self.cinematic_check = Toggle("Dynamic anime background")
         self.cinematic_check.setToolTip(
-            "Dim the current cover art behind the whole window for a cinematic look. "
-            "The base window fills become translucent so the backdrop shows through."
+            "Use the current anime banner or cover as a cinematic backdrop. "
+            "Incognito, OLED and Low resource mode turn this off."
         )
         self.auto_accent_check = Toggle("Auto accent from cover art")
         self.auto_accent_check.setToolTip(
@@ -1626,13 +1623,11 @@ class MainWindow(QMainWindow):
             "Don't broadcast animes that are 18+ or ecchi/NSFW-adjacent to Discord. "
             "They still appear in the app's own history and stats."
         )
-        boxes = [
-            self.rpc_check, self.detection_check,
-            self.tray_check, self.startup_check, self.privacy_check,
-            self.compact_check, self.idle_check, self.mica_check,
-            self.cinematic_check, self.hide_adult_check,
-            self.auto_accent_check,
-        ]
+        boxes = [self.tray_check, self.startup_check, self.privacy_check, self.hide_adult_check]
+        connections = self._connection_settings.layout()
+        connections.insertWidget(connections.indexOf(self.connection_card), self.detection_check)
+        connections.insertWidget(connections.indexOf(self.discord_card), self.rpc_check)
+        connections.insertWidget(connections.indexOf(self.discord_card)+1, self.idle_check)
         self._control_boxes = boxes
         grid = QGridLayout()
         self._controls_grid = grid
@@ -1664,7 +1659,11 @@ class MainWindow(QMainWindow):
         )
         style_row.addWidget(self.cinematic_style_combo)
         style_row.addStretch(1)
-        c_layout.addLayout(style_row)
+        self._background_options.addWidget(self.cinematic_check)
+        self._background_options.addLayout(style_row)
+        self._background_options.addWidget(self.auto_accent_check)
+        self._background_options.addWidget(self.mica_check)
+        self._background_options.addWidget(self.compact_check)
 
         self._account_card = QFrame()
         self._account_card.setObjectName("card")
@@ -1793,7 +1792,6 @@ class MainWindow(QMainWindow):
         captions.addWidget(self._page_title)
         captions.addWidget(self._page_description)
         heading.addLayout(captions, 1)
-        heading.addWidget(self._cinema_overview.customize_button)
         content.addWidget(self._page_heading)
         content.addWidget(self.stack, 1)
         body.addLayout(content, 1)
@@ -1812,7 +1810,6 @@ class MainWindow(QMainWindow):
             icon = {self._extensions_tab_index: 9, self._assistant_tab_index: 13}.get(i, i)
             button.setIcon(navigation_icon(icon, color))
         self._page_title.setText(self._page_names[index])
-        self._cinema_overview.customize_button.setVisible(index == 0)
         self._page_description.setText(self._page_descriptions[index])
         if self.stack.currentWidget() is self._details:
             self._page_title.setText("Anime details")
@@ -1906,8 +1903,7 @@ class MainWindow(QMainWindow):
         if not self.isVisible():
             self._animated_restore()
         self._navigate(self._settings_tab_index)
-        self._account_section.expand()
-        self._settings_page.ensureWidgetVisible(self.anilist_combo)
+        self._settings_page.open_control(self._account_section, self.anilist_combo)
 
     def _update_layout_spacing(self):
         if not hasattr(self, "_body_layout"):
@@ -1920,9 +1916,9 @@ class MainWindow(QMainWindow):
         self._content_layout.setContentsMargins(0, 0, 0, 0)
         self._content_layout.setSpacing(16)
         self._page_heading.layout().setContentsMargins(gutter, 16, gutter, 16)
-        self._header_layout.setContentsMargins(inset, 8, inset, 0)
+        logo_gap = (16 if self.width() >= 1000 else 8) if self.cfg.data.navigation_layout == "top" else 0
+        self._header_layout.setContentsMargins(inset + logo_gap, 8, inset, 0)
         self._page_heading.setFixedHeight(94 if self.height() < 700 else 112)
-        self._cinema_overview.customize_button.setText("Customize" if self.width() < 900 else "Customize dashboard")
         self._brand.setFixedHeight(52 if self.height() < 800 else 80)
         self.theme_combo.setFixedWidth(120)
         self.accent_combo.setFixedWidth(180)
@@ -2040,7 +2036,9 @@ class MainWindow(QMainWindow):
 
         header = QHBoxLayout()
         header.setSpacing(8)
-        header.addWidget(self._field_label("Library"))
+        self.library_title = QLabel("Library")
+        self.library_title.setObjectName("pageTitle")
+        header.addWidget(self.library_title)
         header.addStretch(1)
         self.library_account_label = QLabel("")
         self.library_account_label.setObjectName("subLabel")
@@ -2158,20 +2156,14 @@ class MainWindow(QMainWindow):
             self._airing_reminders.ingest(account, self.controller.watchlog.anilist_sections())
             self._render_airing()
 
-    def _build_settings_page(self, margin, compact):
+    def _build_settings_page(self):
         """Assemble the "Settings" tab: global-hotkey recorder rows plus the
         less-common knobs that don't belong on the main dashboard."""
-        page = QScrollArea()
-        page.setObjectName("scroller")
-        page.setWidgetResizable(True)
-        page.setFrameShape(QFrame.NoFrame)
-        page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        page.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(margin, (6 if not compact else 4), margin, margin)
+        from .settings import SettingsPage, SettingsSection
+        page = SettingsPage()
+        page.scroll.setObjectName("scroller")
+        layout = page.body
         layout.setSpacing(self._gap)
-        page.setWidget(host)
         self._settings_page = page
 
         appearance = QFrame()
@@ -2179,12 +2171,13 @@ class MainWindow(QMainWindow):
         appearance_layout = QVBoxLayout(appearance)
         appearance_layout.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
         appearance_layout.setSpacing(10)
-        appearance_layout.addWidget(self._field_label("APPEARANCE"))
-        self.glass_check = QCheckBox("Glass panels && soft accent lighting")
+        self._background_options = QVBoxLayout()
+        appearance_layout.addLayout(self._background_options)
+        self.glass_check = Toggle("Frosted glass panels && menus")
         self.glass_check.setChecked(self.cfg.data.glass_effects)
         self.glass_check.toggled.connect(self._on_glass_changed)
         appearance_layout.addWidget(self.glass_check)
-        self.animations_check = QCheckBox("Smooth page transitions && playback progress")
+        self.animations_check = Toggle("Smooth transitions, poster hover && progress")
         self.animations_check.setChecked(self.cfg.data.smooth_animations)
         self.animations_check.toggled.connect(self._on_animations_changed)
         appearance_layout.addWidget(self.animations_check)
@@ -2216,7 +2209,8 @@ class MainWindow(QMainWindow):
         font_reset = QPushButton("Reset"); font_reset.clicked.connect(lambda: self._set_font_family("Figtree", reset=True))
         font_row.addWidget(font_file); font_row.addWidget(font_reset)
         appearance_layout.addLayout(font_row)
-        self.overview_logo_check = QCheckBox("Use the TMDB anime logo instead of the Overview title")
+        self.overview_logo_check = Toggle("Use anime logos on Overview")
+        self.overview_logo_check.setToolTip("Show the TMDB anime logo when available")
         self.overview_logo_check.setChecked(self.cfg.data.overview_title_logo)
         self.overview_logo_check.toggled.connect(self._set_overview_logo)
         appearance_layout.addWidget(self.overview_logo_check)
@@ -2641,48 +2635,41 @@ class MainWindow(QMainWindow):
         companion=QFrame();companion.setObjectName("card")
         companion_layout=QVBoxLayout(companion);companion_layout.setContentsMargins(self._pad,self._pad,self._pad,self._pad)
         self._companion=CompanionPanel(self);companion_layout.addWidget(self._companion)
-        from .settings import SettingsSection
         from .experience import ExperienceSettings
         experience = self.experience = ExperienceSettings(self)
         from .ai_settings import AISettings
         self.ai_settings = AISettings(self)
-        sections = [(appearance, "Appearance & fonts", True), (streaming, "Streaming destination", True),
-                    (experience, "Experience · Navigation, performance & TV", False),
-                    (self._general_settings, "General & privacy", False), (misc, "AniList account & sync", True),
-                     (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
-                     (self.ai_settings, "AI Recommendations · Taste DNA 2.0", False),
-                     (companion, "Cloud companion · Phone & web", False),
-                     (hotkeys, "Keyboard shortcuts", False),
-                     (updates, "Updates", False), (diagnostics, "Detection diagnostics", False)]
-        for content, _, _ in sections: layout.removeWidget(content)
-        self.settings_search = QLineEdit()
-        self.settings_search.setPlaceholderText("Search settings…")
-        self.settings_search.setAccessibleName("Search settings")
-        self.settings_search.setClearButtonEnabled(True)
-        layout.insertWidget(0, self.settings_search)
-        self._settings_sections = []
-        for content, title, expanded in sections:
+        sections = [
+            (appearance, "Appearance & fonts", True, "Interface"),
+            (experience, "Experience · Navigation, performance & TV", False, "Interface"),
+            (hotkeys, "Keyboard shortcuts", False, "Interface"),
+            (self._general_settings, "General & privacy", False, "Account"),
+            (misc, "AniList account & sync", True, "Account"),
+            (companion, "Cloud companion · Phone & web", False, "Account"),
+            (conn, "Detection & Discord", False, "Playback"),
+            (streaming, "Streaming destination", True, "Playback"),
+            (artwork, "Artwork & metadata", False, "Playback"),
+            (self.ai_settings, "AI Recommendations · Taste DNA 2.0", False, "Playback"),
+            (updates, "Updates", False, "Maintenance"),
+            (diagnostics, "Detection diagnostics", False, "Maintenance"),
+        ]
+        for content, *_ in sections:
+            layout.removeWidget(content)
+        self.settings_search = page.search
+        self._settings_sections = page.sections
+        page.empty = QLabel("No matching settings. Try a shorter search or select All settings.")
+        page.empty.setWordWrap(True)
+        page.empty.setObjectName("cinemaMuted")
+        page.empty.hide()
+        layout.addWidget(page.empty)
+        for content, title, expanded, category in sections:
             section = SettingsSection(title, content, expanded)
-            self._settings_sections.append(section); layout.addWidget(section)
+            page.add_section(section, category)
+            layout.addWidget(section)
             if content is misc: self._account_section = section
             if content is conn: self._discord_section = section
             if content is updates: self._updates_section = section
-        self.settings_search.textChanged.connect(self._filter_settings)
         layout.addStretch(1)
-
-    def _filter_settings(self, query):
-        words = query.casefold().split()
-        if words and not hasattr(self, "_settings_expanded_before_search"):
-            self._settings_expanded_before_search = [s.toggle.isChecked() for s in self._settings_sections]
-        for section in self._settings_sections:
-            visible = all(word in section.search_text() for word in words)
-            section.setVisible(visible)
-            if words and visible:
-                section.expand()
-        if not words and hasattr(self, "_settings_expanded_before_search"):
-            for section, expanded in zip(self._settings_sections, self._settings_expanded_before_search):
-                section.toggle.setChecked(expanded)
-            del self._settings_expanded_before_search
 
     def _save_streaming_site(self, *_):
         from ..core.streaming import valid_search_template
@@ -2923,14 +2910,8 @@ class MainWindow(QMainWindow):
 
     def _show_discord_settings(self):
         self._navigate(self._settings_tab_index)
-        self.settings_search.clear()
-        self._discord_section.expand()
         self._refresh_extension_diagnostics()
-        def reveal():
-            page = self._settings_page
-            y = self.discord_card.mapTo(page.widget(), QPoint()).y()
-            page.verticalScrollBar().setValue(y-20)
-        QTimer.singleShot(0, self, reveal)
+        self._settings_page.open_control(self._discord_section, self.discord_card)
 
     def _open_detection_diagnostics(self):
         from .diagnostics import DiagnosticsDialog
@@ -3067,6 +3048,7 @@ class MainWindow(QMainWindow):
         self._page_title.setText("Anime details")
         self._page_description.setText(entry.get("title") or "")
         self._details.open(entry)
+        self._animate_tab_in(self._details)
         self._scrolling.install()
 
     def _open_insights(self):
@@ -3330,7 +3312,7 @@ class MainWindow(QMainWindow):
             self._extensions_account()
             self._extensions.refresh()
         self._tab_anim_stop()
-        snapshot = self.isVisible() and self.cfg.data.smooth_animations and self.stack.currentIndex() != index
+        changed = self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
         self._sync_page_heading(index)
         self._sync_navigation(index)
@@ -3351,13 +3333,15 @@ class MainWindow(QMainWindow):
             self._refresh_continue()
         if index == self._log_tab_index:
             self._activity_panel.refresh()
-        self._animate_tab_in(self.stack.currentWidget(), snapshot)
+        if changed:
+            self._animate_tab_in(self.stack.currentWidget())
 
-    def _animate_tab_in(self, widget, snapshot=None):
-        if not snapshot or not self.isVisible() or not self.cfg.data.smooth_animations:
+    def _animate_tab_in(self, widget):
+        if (not widget.isVisible() or self.isMinimized() or not self.cfg.data.smooth_animations
+                or self.cfg.data.performance_profile == "low"):
             return
         from .effects import PageTransition
-        overlay = PageTransition(self.stack, accent=self.cfg.data.accent)
+        overlay = PageTransition(self.stack)
         self._tab_overlay = overlay
         self._tab_anim = overlay.animation
         overlay.animation.finished.connect(self._tab_anim_stop)
@@ -3533,6 +3517,7 @@ class MainWindow(QMainWindow):
         self._tab_anim_stop()
         self._applied_theme = resolve_theme(self.cfg.data.theme)
         from .effects import glass_qss
+        from .frost import workspace_style, enabled, translucent
         self.centralWidget().configure(self.cfg.data.glass_effects, self._applied_theme, self.cfg.data.accent)
         from ..fonts import load_custom_font
         from PySide6.QtGui import QFontDatabase
@@ -3566,6 +3551,7 @@ class MainWindow(QMainWindow):
             + controls_qss(self._applied_theme,self.cfg.data.accent)
             + sidebar_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
             + atmospheric_qss(self._applied_theme, self.cfg.data.accent, theme_definition(self.cfg.data))
+            + workspace_style(self)
             + accessibility_qss(self.cfg.data.tv_mode)
         )
         self._page_heading.accent = self.cfg.data.accent
@@ -3577,9 +3563,10 @@ class MainWindow(QMainWindow):
         self._browse.apply_theme()
         from .sidebar import colors
         palette = colors(self)
+        button_surface = translucent(palette["surface"], 190) if enabled(self) else palette["surface"].name()
         for button in (self.library_refresh_btn, self._airing_button):
             button.setStyleSheet(f"""
-                QPushButton#libraryAction {{ background: {palette['surface'].name()}; color: {palette['text'].name()};
+                QPushButton#libraryAction {{ background: {button_surface}; color: {palette['text'].name()};
                     border: 1px solid {palette['edge'].name()}; border-radius: 11px; padding: 8px 15px; }}
                 QPushButton#libraryAction:hover, QPushButton#libraryAction:focus {{ border-color: {palette['accent'].name()}; }}
                 QPushButton#libraryAction:disabled {{ color: {palette['muted'].name()}; }}
@@ -3608,6 +3595,13 @@ class MainWindow(QMainWindow):
         self.cfg.set(smooth_animations=enabled)
         if not enabled:
             self._tab_anim_stop()
+            from .library import PosterGrid
+            for grid in self.stack.findChildren(PosterGrid):
+                grid.reset_hover()
+            nav = self._topbar.nav
+            if hasattr(nav, "order"):
+                nav.move_line("active", nav.active, False)
+                nav.move_line("hover", -1, False)
             if self._progress_animation.state() == QAbstractAnimation.Running:
                 target = self._progress_animation.endValue()
                 self._progress_animation.stop()
@@ -3635,7 +3629,6 @@ class MainWindow(QMainWindow):
         style = self.cinematic_style_combo.itemData(index) or "frosted"
         if self.cfg.data.cinematic_style != style:
             self.cfg.set(cinematic_style=style)
-        self._ambient_src_version += 1  # drop the cached render for the old style
         self._update_ambient()
 
     def _on_auto_accent_toggled(self, on):
@@ -3730,6 +3723,9 @@ class MainWindow(QMainWindow):
 
     def _do_rebuild(self):
         current_tab = self.tabbar.currentIndex()
+        settings_filter = self.settings_search.text(), self._settings_page.category.currentText()
+        tools = self._cinema_overview.tools
+        layout_draft = tools.draft if tools.draft is not None and tools.binding == tools.current() else None
         assistant = self._assistant
         if assistant:
             assistant.setParent(None)
@@ -3780,6 +3776,13 @@ class MainWindow(QMainWindow):
             chip.setObjectName(object_name)
             chip.style().unpolish(chip)
             chip.style().polish(chip)
+        if layout_draft is not None:
+            tools = self._cinema_overview.tools
+            tools.binding = tools.current()
+            tools.draft = layout_draft
+            tools.set_editing(True)
+        self._settings_page.category.setCurrentText(settings_filter[1])
+        self.settings_search.setText(settings_filter[0])
         self.tabbar.setCurrentIndex(current_tab)
         if getattr(self, "_last_recent", None) is not None:
             self._on_recent(self._last_recent)
@@ -3833,6 +3836,7 @@ class MainWindow(QMainWindow):
         if self._assistant:
             self._assistant.account_changed()
         if hasattr(self, "ai_settings") and self.ai_settings.account != active.casefold():
+            self._settings_page.reset()
             self._hide_match_chooser()
             previous = self.ai_settings.account
             self.ai_settings.load()
@@ -4046,7 +4050,17 @@ class MainWindow(QMainWindow):
         payload = self._artwork.enrich(payload, episode=True, priority=0)
         previous = self._current_payload or {}
         self._current_payload = payload
-        self._load_banner(payload.get("banner_url") or "")
+        cover = payload.get("cover_url") or payload.get("cover") or ""
+        banner = payload.get("backdrop") or payload.get("banner_url") or ""
+        if cover != self._cover_url:
+            self._cover_url = cover
+            self._cover_pixmap = None
+            self.cover_label.clear()
+            self._cover_spinner.hide()
+            if cover:
+                self._request_cover(cover)
+            self._update_ambient()
+        self._load_banner(banner if banner != cover else "")
         key = (payload.get("url"),payload.get("title"),payload.get("episode"),bool(payload.get("paused")))
         if key != self._activity_playback_key:
             self._activity_playback_key = key
@@ -4123,11 +4137,7 @@ class MainWindow(QMainWindow):
                 tip += f" · {format_seconds(current)} / {format_seconds(duration)}"
             self._tray.setToolTip(tip)
 
-        cover = payload.get("cover_url") or ""
-        if cover and cover != self._cover_url:
-            self._cover_url = cover
-            self._request_cover(cover)
-        elif self._cover_pixmap and cover:
+        if self._cover_pixmap and cover:
             self.cover_label.setPixmap(self._cover_pixmap)
 
         self._maybe_auto_accent()
@@ -4248,7 +4258,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- ambient
     def _maybe_auto_accent(self):
         """Sample the current cover art for an accent color (when enabled)."""
-        if not self.cfg.data.auto_accent:
+        if not self.cfg.data.auto_accent or self.controller.privacy.active():
             return
         if not self._cover_pixmap or self._cover_pixmap.isNull():
             return
@@ -4269,37 +4279,52 @@ class MainWindow(QMainWindow):
         self._apply_stylesheet()
 
     def _update_ambient(self):
-        """Fill the window behind the UI with the cover (cinematic backdrop).
-
-        Either style blurs the cover into a frosted full-bleed wall, or paints
-        a color gradient sampled from it; both run under the title bar so the
-        top of the window is never a flat black slab. Renders are cached per
-        window size and style so resizing is cheap.
-        """
+        """Render the current banner or cover behind the desktop and title bar."""
         self._sidebar.update()
         self._page_heading.update()
         ambient = self._ambient
         if ambient is None:
             return
-        if not self.cfg.data.cinematic_backdrop or self._applied_theme != "light":
+        cfg = self.cfg.data
+        source = self._page_heading.art
+        if source.isNull():
+            source = self._cover_pixmap
+        payload = self._current_payload or {}
+        if (not payload or not cfg.cinematic_backdrop or self._applied_theme == "oled"
+                or cfg.performance_profile == "low" or self.controller.privacy.active()
+                or payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation
+                or payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch
+                or source is None or source.isNull()):
             ambient.hide()
-            return
-        source = self._cover_pixmap
-        if source is None or source.isNull():
-            ambient.hide()
+            ambient.clear()
+            self._ambient_cache_key = None
             return
         w = self.width()
         h = self.height()
         if w <= 0 or h <= 0:
             ambient.hide()
             return
-        dpr = self.devicePixelRatio() or 1.0
-        style = self.cfg.data.cinematic_style
-        key = (w, h, dpr, self._ambient_src_version, style)
+        # Keep a bounded, softly sampled backdrop even on high-DPI displays.
+        # Only the aspect ratio affects the crop, not the physical pixel count.
+        scale = min(1., 768 / max(w, h))
+        tw, th = max(1, round(w*scale)), max(1, round(h*scale))
+        style = cfg.cinematic_style
+        key = (tw, th, source.cacheKey(), style, self._applied_theme, cfg.accent)
         if key != getattr(self, "_ambient_cache_key", None):
             self._ambient_cache_key = key
-            tw, th = int(w * dpr), int(h * dpr)
-            ambient.setPixmap(self._render_ambient(source, tw, th, style))
+            image = self._render_ambient(source, tw, th, style)
+            layer = QPixmap(tw, th)
+            layer.fill(Qt.transparent)
+            painter = QPainter(layer)
+            painter.drawPixmap(0, 0, image)
+            painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            fade = QLinearGradient(0, 0, tw*.25, th)
+            light = self._applied_theme == "light"
+            for stop, strength in ((0, 64), (.32, 90), (1, 18)):
+                fade.setColorAt(stop, QColor(0, 0, 0, strength if light else int(strength*.68)))
+            painter.fillRect(layer.rect(), fade)
+            painter.end()
+            ambient.setPixmap(layer)
         ambient.setGeometry(0, 0, w, h)
         ambient.lower()
         ambient.show()
@@ -4318,8 +4343,7 @@ class MainWindow(QMainWindow):
         * ``duotone``   — blurred monochrome cover tinted with the accent color.
 
         The blurred variants collapse then re-expand the source (a cheap
-        gaussian-style blur) so a small portrait never looks jagged. The layer
-        is dimmed further by the ambient opacity effect, keeping text legible.
+        gaussian-style blur) so a small portrait never looks jagged.
         """
         if style == "gradient":
             return self._flat_gradient(tw, th, _ambient_gradient_colors(source))
@@ -4607,8 +4631,7 @@ class MainWindow(QMainWindow):
 
     def _show_update_settings(self):
         self._navigate(self._settings_tab_index)
-        self._updates_section.expand()
-        self._settings_page.ensureWidgetVisible(self.update_status_label, 0, 50)
+        self._settings_page.open_control(self._updates_section, self.update_status_label)
 
     def _download_update(self):
         import threading
@@ -4660,19 +4683,21 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ cover art
     def _load_banner(self, url):
-        if url == self._banner_url and not self._page_heading.art.isNull():return
+        if url == self._banner_url and (not url or not self._page_heading.art.isNull()
+                                        or url in self._banner_requests):
+            return
         self._banner_url = url
         self._page_heading.art = QPixmap()
-        self._page_heading.update()
-        self._sidebar.update()
         if not url:
-            self._page_heading.art = QPixmap(); self._page_heading.update(); return
+            self._update_ambient()
+            return
         path=self._cover_cache_path(url)
         if path.exists():
-            self._page_heading.art=QPixmap(str(path));self._page_heading.update();self._sidebar.update()
+            self._page_heading.art = QPixmap(str(path))
         elif url not in self._banner_requests:
             self._banner_requests.add(url)
             self._nam.get(QNetworkRequest(QUrl(url)))
+        self._update_ambient()
 
     def _cover_cache_path(self, url):
         if url in self._cover_paths:
@@ -4691,7 +4716,6 @@ class MainWindow(QMainWindow):
             pixmap = QPixmap(str(cached))
             if not pixmap.isNull():
                 self._cover_pixmap = pixmap
-                self._ambient_src_version += 1
                 self.cover_label.setPixmap(pixmap)
                 self._cover_spinner.hide()
                 self._maybe_auto_accent()
@@ -4743,7 +4767,8 @@ class MainWindow(QMainWindow):
                         self._cover_cache_path(orig).write_bytes(data)
                     except OSError: pass
                     if orig == self._banner_url:
-                        self._page_heading.art=pixmap; self._page_heading.update(); self._sidebar.update()
+                        self._page_heading.art = pixmap
+                        self._update_ambient()
             reply.deleteLater()
             return
         pending = None
@@ -4828,8 +4853,6 @@ class MainWindow(QMainWindow):
         if not pixmap.loadFromData(data):
             return
         self._cover_pixmap = pixmap
-        self._ambient_src_version += 1
-        size = self.cover_label.size()
         self.cover_label.setPixmap(pixmap)
         self._maybe_auto_accent()
         self._update_ambient()
@@ -5246,8 +5269,8 @@ class MainWindow(QMainWindow):
         self.time_total.setText("00:00")
         self.cover_label.clear()
         self.cover_label.setText("Cover")
+        self._cover_url = ""
         self._cover_pixmap = None
-        self._ambient_src_version += 1
         self._cover_spinner.hide()
         self.open_site_btn.setEnabled(False)
         self.open_pwa_btn.setEnabled(False)

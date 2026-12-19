@@ -13,7 +13,7 @@ def navigation_icon(index, color):
         '<path d="M3 4v6h6M3 10a9 9 0 1 1 0 5M12 7v5l3 2"/>',
         '<rect x="3" y="4" width="7" height="17" rx="1"/><path d="m14 4 5-1 4 17-5 1zM5 8h3M5 17h3"/>',
         '<path d="M4 20V12h4v8m2 0V7h4v13m2 0V3h4v17M2 21h20"/>',
-        '<path d="m9 3 1-2h4l1 2 2 1 2-1 2 3-1 2v3l2 2-2 3-2-1-2 1-1 3h-4l-1-3-2-1-2 1-2-3 2-2V8L3 6l2-3 2 1z" transform="translate(0 1)"/><circle cx="12" cy="11" r="3"/>',
+        '<path d="M10.3 2h3.4l.6 2.4 1.5.6 2.1-1.2 2.3 2.3L19 8.2l.6 1.5 2.4.6v3.4l-2.4.6-.6 1.5 1.2 2.1-2.3 2.3-2.1-1.2-1.5.6-.6 2.4h-3.4l-.6-2.4-1.5-.6-2.1 1.2-2.3-2.3L5 15.8l-.6-1.5-2.4-.6v-3.4l2.4-.6.6-1.5-1.2-2.1 2.3-2.3L8.2 5l1.5-.6Z"/><circle cx="12" cy="12" r="3.5"/>',
         '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 8 3 3-3 3m6 2h4"/>',
         '<path d="M12 5C8 2 4 3 2 4v16c3-2 7-2 10 0 3-2 7-2 10 0V4c-3-2-7-2-10 1v15"/>',
         '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 12h10M12 7v10"/>',
@@ -25,6 +25,8 @@ def navigation_icon(index, color):
         '<path d="M5 17h14l-1.5-3V9a5.5 5.5 0 0 0-11 0v5zM10 20q2 2 4 0"/>',
         '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
         '<path d="M3 7h18M3 17h18"/><path d="M8 4v6M16 14v6" stroke-width="3"/>',
+        '<path d="m5 9 7 7 7-7"/>',
+        '<path d="m9 5 7 7-7 7"/>',
     ]
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{paths[index]}</g></svg>'
     pixmap = QPixmap(48, 48)

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from .details import text
 from .modern import navigation_icon
+from .theme_art import page_title_style
 
 
 _ICONS = {
@@ -91,7 +92,8 @@ def day_title(day, *, group=False):
 def paint_background(widget, theme):
     painter = QPainter(widget)
     light = theme == "light"
-    painter.fillRect(widget.rect(), QColor("#f8f7fc" if light else "#000000" if theme == "oled" else "#0e0d16"))
+    if not getattr(widget, "_glass", False):
+        painter.fillRect(widget.rect(), QColor("#f8f7fc" if light else "#000000" if theme == "oled" else "#0e0d16"))
     if theme == "oled":
         return
     painter.setRenderHint(QPainter.Antialiasing)
@@ -253,12 +255,15 @@ class ChatRail(QFrame):
             self.empty.setText("No matching chats" if query else "Your saved chats will appear here.")
 
 
-def stylesheet(theme):
+def stylesheet(theme, glass=False):
     light = theme == "light"
     ink, muted, accent = ("#251e35", "#6c617f", "#6b38c7") if light else ("#f6f4ff", "#aaa5bf", "#ba9aff")
     panel, rail, edge = ("#ffffff", "#fefeff", "#ded9e9") if light else ("#1a1926", "#151420", "#302e40")
     if theme == "oled":
         panel, rail = "#0e0e14", "#08080d"
+    if glass:
+        from .frost import surface
+        panel, rail = surface(panel, light), surface(rail, light)
     hover, selected = ("#f2edfa", "#ebe2ff") if light else ("#262337", "#352652")
     return f"""
     QWidget {{ background: transparent; color: {ink}; font-size: 14px; }}
@@ -273,7 +278,7 @@ def stylesheet(theme):
     QLabel#chatBubble {{ padding: 11px 15px; border-radius: 15px; border-top-right-radius: 5px; }}
     QFrame#chatComposer {{ background: {panel}; border: 1px solid {'#b8a6d8' if light else '#50416d'}; border-radius: 18px; }}
     QFrame#chatDivider {{ background: {edge}; border: none; }}
-    QLabel#chatTitle {{ font-weight: 700; font-size: 25px; }}
+    QLabel#pageTitle {{{page_title_style(theme)}}}
     QLabel#chatHeading {{ font-weight: 700; font-size: 19px; padding-left: 4px; }}
     QLabel#chatName {{ font-weight: 650; font-size: 15px; }}
     QLabel#chatMeta, QLabel#chatGroup, QLabel#chatSubtitle {{ color: {muted}; font-size: 13px; }}

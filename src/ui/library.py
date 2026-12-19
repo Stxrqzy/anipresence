@@ -2,7 +2,7 @@
 import math
 import time
 from collections import OrderedDict
-from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QTimer
+from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QTimer, QEvent, QPersistentModelIndex
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QListView,
@@ -99,6 +99,48 @@ def draw_status(p, c, status):
         p.drawLine(c+QPointF(-6,0),c+QPointF(6,0)); p.drawLine(c+QPointF(0,-6),c+QPointF(0,6))
 
 
+def draw_corner(p, badge, status, pixmap=None, area=None):
+    """One frosted surface and glyph treatment for actions over artwork."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    radius = badge.width() * .35
+    clip = QPainterPath()
+    clip.addRoundedRect(badge, radius, radius)
+    if pixmap is not None and not pixmap.isNull():
+        p.save()
+        p.setClipPath(clip, Qt.IntersectClip)
+        blurred = pixmap.scaled(18, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        draw_filled_pixmap(p, area, blurred, 20)
+        p.restore()
+    sheen = QLinearGradient(badge.topLeft(), badge.bottomRight())
+    sheen.setColorAt(0, QColor(255, 255, 255, 215))
+    sheen.setColorAt(1, QColor(235, 240, 247, 175))
+    p.fillPath(clip, sheen)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(255, 255, 255, 150), 1))
+    p.drawPath(clip)
+    p.setPen(QPen(QColor("#20232d"), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    draw_status(p, badge.center(), status)
+    p.restore()
+
+
+class RemoveCorner(QPushButton):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        draw_corner(p, rect, "DROPPED")
+        if self.hasFocus() or self.underMouse():
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(self.window().cfg.data.accent), 2))
+            p.drawRoundedRect(rect, 11, 11)
+        p.end()
+
+
 def status_icon(status, light):
     pixmap = QPixmap(40,40);pixmap.fill(Qt.transparent);pixmap.setDevicePixelRatio(2)
     p=QPainter(pixmap);p.setRenderHint(QPainter.Antialiasing)
@@ -122,6 +164,7 @@ class StatusMenu(QMenu):
             QMenu::item {{padding:10px 32px 10px 10px;border-radius:9px;}}
             QMenu::item:selected {{background:rgba(130,125,150,60);}}
             QMenu::item:disabled {{color:#9797a2;}}
+            QMenu::indicator {{width:0px;height:0px;}}
             QMenu::separator {{height:1px;background:rgba(130,125,150,80);margin:5px;}}
         """)
 
@@ -199,7 +242,7 @@ class PosterDelegate(QStyledItemDelegate):
             self.frames[key]=frame;self.frame_bytes+=cost
         self.frames.move_to_end(key)
         painter.save()
-        if window.cfg.data.smooth_animations and not pixmap.isNull():
+        if self.parent().motion_enabled() and not pixmap.isNull():
             reveal=(cover,pixmap.cacheKey())
             if reveal not in self.reveals:
                 self.reveals[reveal]=time.monotonic()
@@ -207,18 +250,25 @@ class PosterDelegate(QStyledItemDelegate):
                 self.reveal_timer.start()
             opacity=min(1,(time.monotonic()-self.reveals[reveal])/.2)
             painter.setOpacity(opacity)
-        painter.drawPixmap(option.rect.topLeft(),self.frames[key]);painter.restore()
-        if option.state & (QStyle.State_Selected|QStyle.State_MouseOver):
-            painter.save();painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QPen(QColor(window.cfg.data.accent).lighter(125),2));painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(area,20,20);painter.restore()
+        lift = self.parent().lift(index)
+        painter.translate(0, -round(4 * lift))
+        painter.drawPixmap(option.rect.topLeft(), self.frames[key])
+        selected = bool(option.state & QStyle.State_Selected)
+        if selected or lift or option.state & QStyle.State_MouseOver:
+            painter.setRenderHint(QPainter.Antialiasing)
+            edge = QColor(window.cfg.data.accent).lighter(125)
+            if not selected and self.parent().motion_enabled():
+                edge.setAlphaF(lift)
+            painter.setPen(QPen(edge, 2))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(area, 20, 20)
+        painter.restore()
 
     def _paint_card(self, painter, option, entry, pixmap):
         window = self.parent().window()
         area = self.parent().poster_rect(option.rect)
         catalogue = self.parent().catalogue
         light = window._applied_theme == "light"
-        accent = QColor(window.cfg.data.accent)
         p = painter; p.save(); p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen); p.setBrush(QColor("#ded8eb" if light else "#202020")); p.drawRoundedRect(area, 20, 20)
         if not pixmap.isNull():
@@ -274,30 +324,11 @@ class PosterDelegate(QStyledItemDelegate):
             p.drawText(QRectF(x+width+29,meta.top(),40,meta.height()),Qt.AlignVCenter,rating)
         else:
             p.drawText(meta, Qt.AlignCenter, text)
-        badge = QRectF(area.right()-46, area.top()+12, 34,34)
-        p.save()
-        radius = 17 if catalogue else 12
-        frost_clip = QPainterPath(); frost_clip.addRoundedRect(badge, radius, radius)
-        p.setClipPath(frost_clip, Qt.IntersectClip)
-        if not pixmap.isNull():
-            blurred = pixmap.scaled(18, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            draw_filled_pixmap(p, area, blurred, 20)
-        sheen = QLinearGradient(badge.topLeft(), badge.bottomRight())
-        sheen.setColorAt(0, QColor(255,255,255,215)); sheen.setColorAt(1, QColor(235,240,247,165))
-        if catalogue:
-            sheen.setColorAt(0, QColor(31,32,44,202)); sheen.setColorAt(1, QColor(10,10,17,215))
-        p.fillRect(badge, sheen); p.restore()
-        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255,255,255,85 if catalogue else 150),1)); p.drawRoundedRect(badge,radius,radius)
-        p.setPen(QPen(QColor("white" if catalogue else "#20232d"), 1.8,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
         status = entry.get("library_section")
-        draw_status(p, badge.center(), entry.get("status") or status)
+        draw_corner(p, self.parent().corner_rect(area), entry.get("status") or status, pixmap, area)
         p.setClipping(False)
-        if catalogue:
-            p.restore()
-            return
-        from PySide6.QtWidgets import QStyle
-        if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
-            p.setPen(QPen(accent.lighter(125),2));p.setBrush(Qt.NoBrush);p.drawRoundedRect(area,20,20)
+        font.setBold(False)
+        p.setFont(font)
         progress = entry.get("progress") or 0
         if status and status != "Planning":
             p.setPen(QColor("#71657e" if light else "#aeaeae"))
@@ -334,6 +365,68 @@ class PosterGrid(QListWidget):
         self.setMinimumHeight(280)
         self.setGridSize(QSize(190, 302))
         self.loading=False
+        self._hover = QPersistentModelIndex()
+        self._lifts = {}
+        self.hover_timer = QTimer(self, interval=16)
+        self.hover_timer.timeout.connect(self._advance_hover)
+        self.entered.connect(self._hover_item)
+        self.viewportEntered.connect(self.reset_hover)
+        self.verticalScrollBar().valueChanged.connect(self.reset_hover)
+        self.model().modelAboutToBeReset.connect(self.reset_hover)
+
+    def motion_enabled(self):
+        cfg = self.window().cfg.data
+        return cfg.smooth_animations and cfg.performance_profile != "low"
+
+    def lift(self, index):
+        return self._lifts.get(QPersistentModelIndex(index), 0) if self._lifts else 0
+
+    def _hover_item(self, index):
+        if not self.motion_enabled():
+            return
+        self._hover = QPersistentModelIndex(index)
+        if index.isValid():
+            self._lifts.setdefault(self._hover, 0.)
+        if self._lifts and not self.hover_timer.isActive():
+            self._last_tick = time.monotonic()
+            self.hover_timer.start()
+
+    def _advance_hover(self):
+        if not self.motion_enabled():
+            self.reset_hover()
+            return
+        now = time.monotonic()
+        step = min(1., (now - self._last_tick) / .15)
+        self._last_tick = now
+        moving = False
+        for index, value in list(self._lifts.items()):
+            target = 1. if index == self._hover and index.isValid() else 0.
+            value = min(1., value + step) if target else max(0., value - step)
+            if value:
+                self._lifts[index] = value
+            else:
+                del self._lifts[index]
+            if index.isValid():
+                self.viewport().update(self.visualRect(index))
+            moving |= value != target
+        if not moving:
+            self.hover_timer.stop()
+
+    def reset_hover(self):
+        if self._lifts:
+            self.hover_timer.stop()
+            self._lifts.clear()
+            self._hover = QPersistentModelIndex()
+            self.viewport().update()
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.Leave and getattr(self, "_lifts", None):
+            self._hover_item(QPersistentModelIndex())
+        return super().viewportEvent(event)
+
+    def hideEvent(self, event):
+        self.reset_hover()
+        super().hideEvent(event)
 
     def paintEvent(self,event):
         super().paintEvent(event)
@@ -349,11 +442,15 @@ class PosterGrid(QListWidget):
         p.end()
 
     def poster_rect(self, rect):
-        return QRectF(rect).adjusted(7, 5, -7, -15 if self.catalogue else -33)
+        return QRectF(rect).adjusted(7, 5, -7, -33)
+
+    @staticmethod
+    def corner_rect(area):
+        return QRectF(area.right()-46, area.top()+12, 34, 34)
 
     def badge_rect(self, item):
         area = self.poster_rect(self.visualItemRect(item))
-        return QRectF(area.right()-46,area.top()+12,34,34)
+        return self.corner_rect(area).translated(0, -round(4 * self.lift(self.indexFromItem(item))))
 
     def mousePressEvent(self, event):
         item = self.itemAt(event.position().toPoint())
@@ -382,10 +479,10 @@ class PosterGrid(QListWidget):
         self.reflow()
 
     def reflow(self):
-        columns = max(1, min(10, round(self.viewport().width()/225))) if self.catalogue else max(1, min(8, self.viewport().width()//210))
+        columns = max(1, min(8, self.viewport().width()//210))
         # Leave room for Qt's icon-mode wrapping/scrollbar layout margins.
-        width = max(140, (self.viewport().width()-(4 if self.catalogue else 24))//columns)
-        height = int((width-14)*1.27)+20 if self.catalogue else int((width-14)*1.5)+38
+        width = max(140, (self.viewport().width()-24)//columns)
+        height = int((width-14)*1.5)+38
         self.setGridSize(QSize(width, height))
         self.doItemsLayout()
 

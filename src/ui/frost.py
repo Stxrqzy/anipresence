@@ -4,11 +4,68 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QComboBox, QMenu, QStyledItemDelegate
 
 
+def enabled(owner):
+    cfg = getattr(getattr(owner, "cfg", None), "data", None)
+    return cfg is None or (cfg.glass_effects and cfg.performance_profile != "low")
+
+
+def translucent(color, alpha):
+    c = QColor(color)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
+
+
+def surface(color, light):
+    """A translucent material over the already blurred artwork layer."""
+    base = QColor(color)
+    top = base.lighter(129) if not light else base.lighter(105)
+    return (f"qlineargradient(x1:0,y1:0,x2:0.38,y2:1,stop:0 {translucent(top, 212)},"
+            f"stop:1 {translucent(base, 171)})")
+
+
+def workspace_style(owner):
+    from .sidebar import colors
+    from .theme_art import theme_definition
+    c = colors(owner)
+    light = owner._applied_theme == "light"
+    panel = c["surface"].name()
+    edge, ink, accent = (c[k].name() for k in ("edge", "text", "accent"))
+    glass = enabled(owner)
+    rules = ""
+    if glass:
+        panel = surface(panel, light)
+        edge = translucent(c["edge"], 169)
+        if "panels" not in theme_definition(owner.cfg.data).get("transparency", {}):
+            rules += f"""
+            ROOT QFrame#card, ROOT QFrame#controls, ROOT QFrame#preview, ROOT QFrame#updateBanner {{
+                background:{panel}; border:1px solid {edge}; border-radius:16px;
+                border-top-color:{translucent(c['edge'].lighter(145), 192)}; }}
+            """
+        rules += f"""
+        ROOT QLineEdit, ROOT QComboBox, ROOT QSpinBox, ROOT QPushButton#libraryAction {{
+            background:{translucent(c['surface'], 190)}; }}
+        ROOT QWidget#titlebar {{background:{translucent(c['background'], 118)};}}
+        """
+    rules += f"""
+    ROOT QFrame#homePanel, ROOT QFrame#widgetTools {{
+        background:{panel}; border:1px solid {edge}; border-radius:15px; }}
+    ROOT QFrame#homePanel QListWidget {{background:transparent; border:none;}}
+    ROOT QPushButton#settingsToggle, ROOT QPushButton#settingsToggle:checked {{
+        background:{panel}; color:{ink}; text-align:left; padding:12px 14px;
+        border:1px solid {edge}; border-radius:12px; font-weight:600; }}
+    ROOT QPushButton#settingsToggle:hover, ROOT QPushButton#settingsToggle:focus {{
+        border-color:{accent}; }}
+    ROOT QLineEdit#settingsSearch {{border-radius:17px; padding:9px 12px;}}
+    """
+    return rules.replace("ROOT", "QWidget#cinemaRoot")
+
+
 def capture(popup):
     parent = popup.parentWidget()
     if not parent:
         return QPixmap()
     owner = parent.window()
+    if not enabled(owner):
+        return QPixmap()
     local = owner.mapFromGlobal(popup.mapToGlobal(QPoint()))
     background = owner.grab(popup.rect().translated(local))
     return background.scaled(16, 22, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
@@ -20,8 +77,12 @@ def draw(popup, frost, light):
     clip = QPainterPath()
     clip.addRoundedRect(QRectF(popup.rect()).adjusted(.5, .5, -.5, -.5), 16, 16)
     p.setClipPath(clip)
-    p.drawPixmap(popup.rect(), frost)
-    p.fillPath(clip, QColor(248, 248, 252, 222) if light else QColor(20, 21, 29, 207))
+    if not frost.isNull():
+        p.drawPixmap(popup.rect(), frost)
+    tint = QColor(248, 248, 252, 222) if light else QColor(20, 21, 29, 207)
+    if frost.isNull():
+        tint.setAlpha(255)
+    p.fillPath(clip, tint)
     p.setPen(QColor(125, 120, 140, 155) if light else QColor(255, 255, 255, 110))
     p.drawPath(clip)
     p.end()

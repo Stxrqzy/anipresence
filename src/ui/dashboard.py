@@ -1,13 +1,185 @@
 """Persisted dashboard section ordering with keyboard and drag reordering."""
-from PySide6.QtCore import Qt, QSize, QRectF, QPointF, QEvent
+from PySide6.QtCore import Qt, QSize, QRectF, QPointF, QEvent, QPoint, QTimer
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
                                QAbstractItemView, QDialogButtonBox, QPushButton, QLabel, QComboBox, QCheckBox,
-                               QStyledItemDelegate, QStyle, QWidget)
+                               QStyledItemDelegate, QStyle, QWidget, QFrame, QSizePolicy)
 from ..core.dashboard import SECTIONS, PRESETS, layout_for, save_layout, preset, validate_layout
 from .dialogs import ReferenceDialog
 from .sidebar import colors, font
 from .modern import navigation_icon
+
+
+class DashboardTools(QWidget):
+    """Edit a draft on Overview using the same account layout as the preset dialog."""
+    def __init__(self, home):
+        super().__init__(home)
+        self.home = home
+        self.draft = None
+        self.tools = {}
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 10)
+        self.title = QLabel("Dashboard")
+        self.title.setObjectName("pageTitle")
+        row.addWidget(self.title)
+        row.addStretch()
+        self.add = QComboBox()
+        self.add.setAccessibleName("Add dashboard widget")
+        self.add.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.add.setMinimumContentsLength(12)
+        self.add.view().setMinimumWidth(260)
+        self.add.activated.connect(self.add_section)
+        row.addWidget(self.add)
+        self.presets = QPushButton("Customize dashboard")
+        self.presets.setObjectName("ghost")
+        self.presets.clicked.connect(home.customize)
+        self.edit = QPushButton("Edit widgets")
+        self.edit.clicked.connect(self.begin)
+        self.cancel = QPushButton("Cancel")
+        self.cancel.clicked.connect(lambda: self.finish(False))
+        self.save = QPushButton("Save")
+        self.save.setObjectName("primaryAction")
+        self.save.clicked.connect(lambda: self.finish(True))
+        for button in (self.presets, self.edit, self.cancel, self.save):
+            row.addWidget(button)
+        self.set_editing(False)
+
+    def arrange(self):
+        width = self.home.width()
+        self.title.setVisible(width >= 540 or self.draft is None)
+        self.presets.setText("Layouts" if width < 580 else "Customize dashboard")
+
+    def set_editing(self, editing):
+        self.title.setText("Edit widgets" if editing else "Dashboard")
+        for widget in (self.cancel, self.save, self.add):
+            widget.setVisible(editing)
+        self.edit.setVisible(not editing)
+        self.presets.setVisible(not editing)
+        for strip in self.tools.values():
+            strip.hide()
+        self.arrange()
+
+    def current(self):
+        owner = self.home.window()
+        return (owner.controller._account_generation, owner.controller.active_anilist_account)
+
+    def begin(self):
+        self.binding = self.current()
+        self.draft = layout_for(self.home.window().cfg, self.binding[1])
+        self.set_editing(True)
+        self.home.refresh()
+
+    def finish(self, save):
+        if save and self.draft is not None and self.binding == self.current():
+            save_layout(self.home.window().cfg, self.binding[1], self.draft)
+        self.draft = None
+        self.set_editing(False)
+        self.home.refresh()
+
+    def profile(self):
+        if self.draft is not None:
+            if self.binding == self.current():
+                return self.draft
+            self.draft = None
+            self.set_editing(False)
+        return layout_for(self.home.window().cfg, self.current()[1])
+
+    def strip(self, key):
+        strip = QFrame()
+        strip.setObjectName("widgetTools")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(12, 5, 6, 5)
+        row.setSpacing(6)
+        title = QLabel(SECTIONS[key])
+        title.setWordWrap(True)
+        title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row.addWidget(title, 1)
+        strip.title = title
+        for label, command in (("↑", "Move up"), ("↓", "Move down"), ("Options", "Options"), ("Hide", "Hide")):
+            button = QPushButton(label)
+            button.setAccessibleName(f"{command} · {SECTIONS[key]}")
+            button.setToolTip(button.accessibleName())
+            button.clicked.connect(lambda _, cmd=command, b=button: self.change(key, cmd, b))
+            row.addWidget(button)
+            if command == "Move up":
+                strip.up = button
+            elif command == "Move down":
+                strip.down = button
+        self.tools[key] = strip
+        return strip
+
+    def group(self, key):
+        pinned = self.draft["pinned"]
+        return [k for k in self.draft["order"] if k not in self.draft["hidden"]
+                and (k in pinned) == (key in pinned)]
+
+    def prepare(self, order):
+        self.add.clear()
+        self.add.addItem("Add widget…")
+        for key in order:
+            if key in self.draft["hidden"]:
+                self.add.addItem(SECTIONS[key], key)
+                if key in self.tools:
+                    self.tools[key].hide()
+                continue
+            strip = self.tools.get(key) or self.strip(key)
+            strip.title.setText(SECTIONS[key] + (" · Pinned" if key in self.draft["pinned"] else ""))
+            group = self.group(key)
+            strip.up.setEnabled(key != group[0])
+            strip.down.setEnabled(key != group[-1])
+        self.add.setEnabled(self.add.count() > 1)
+
+    def add_section(self, index):
+        key = self.add.itemData(index)
+        if key:
+            self.change(key, "Show")
+
+    def change(self, key, command, source=None):
+        draft = self.draft
+        if draft is None or self.binding != self.current():
+            return
+        if command == "Options":
+            from .library import StatusMenu
+            menu = StatusMenu(source, self.home.window()._applied_theme == "light")
+            menu.setAttribute(Qt.WA_DeleteOnClose)
+            menu.addAction("Unpin" if key in draft["pinned"] else "Pin to top",
+                           lambda: self.change(key, "Pin"))
+            for field, choices in (("sizes", ("small", "medium", "large")),
+                                   ("densities", ("comfortable", "compact"))):
+                if key == "shortcuts" or (key == "hero" and field == "densities"):
+                    continue
+                menu.addSeparator()
+                for choice in choices:
+                    item = menu.addAction(choice.capitalize())
+                    item.setCheckable(True)
+                    item.setChecked(draft[field].get(key, "medium" if field == "sizes" else "comfortable") == choice)
+                    item.triggered.connect(lambda _, f=field, c=choice: self.change(key, f, c))
+            menu.popup(source.mapToGlobal(QPoint(0, source.height())))
+            return
+        if command in ("Move up", "Move down"):
+            group = self.group(key)
+            target = group.index(key) + (-1 if command == "Move up" else 1)
+            if not 0 <= target < len(group):
+                return
+            order = draft["order"]
+            a, b = order.index(key), order.index(group[target])
+            order[a], order[b] = order[b], order[a]
+        elif command == "Pin":
+            pins = draft["pinned"]
+            if key in pins:
+                pins.remove(key)
+            else:
+                pins.append(key)
+        elif command == "Hide":
+            draft["hidden"].append(key)
+        elif command == "Show":
+            draft["hidden"].remove(key)
+        else:
+            draft[command][key] = source
+        self.home.refresh()
+        if command != "Hide":
+            QTimer.singleShot(0, self, lambda: self.home.scroll.ensureWidgetVisible(self.tools[key])
+                              if self.draft is draft else None)
 
 
 class SectionDelegate(QStyledItemDelegate):
