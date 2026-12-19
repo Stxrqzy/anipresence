@@ -10,6 +10,7 @@ a file extension. We therefore send images optimistically and, if Discord
 complains about ``assets``, retry with progressively fewer image fields so the
 text/timestamps/buttons still display.
 """
+import asyncio
 import logging
 import threading
 
@@ -47,9 +48,32 @@ class DiscordClient:
         """Connect to Discord's local IPC pipe. Raises on failure."""
         with self._lock:
             self._close_locked()
-            client = Presence(str(application_id))
-            client.connect()          # raises if Discord is not running
+            client = Presence(str(application_id), connection_timeout=2, response_timeout=2)
+            # Presence.connect creates a second event loop and leaves the
+            # handshake read unbounded. Own one loop for the whole pipe.
+            try:
+                client.loop.run_until_complete(asyncio.wait_for(client.handshake(), 3))
+            except Exception:
+                self._dispose(client)
+                raise
             self._client = client
+
+    def alive(self):
+        """Drain pending pipe close events, even when no activity is playing."""
+        with self._lock:
+            client = self._client
+            if not client:
+                return False
+            try:
+                client.loop.run_until_complete(asyncio.sleep(0))
+                if not (client.sock_reader.at_eof() or client.sock_reader.exception()
+                        or client.sock_writer.is_closing()):
+                    return True
+            except (OSError, RuntimeError):
+                pass
+            self._dispose(client)
+            self._client = None
+            return False
 
     def update(self, current=lambda: True, **kwargs):
         """Push a rich presence payload (details, state, assets, timestamps...).
@@ -95,6 +119,28 @@ class DiscordClient:
                 self._client.clear()
             except Exception as exc:  # noqa: BLE001 - already disconnected
                 logger.debug("clear failed: %s", exc)
+                self._dispose(self._client)
+                self._client = None
+
+    @staticmethod
+    def _dispose(client):
+        try:
+            if client.sock_writer:
+                client.sock_writer.close()
+                if not client.loop.is_closed():
+                    client.loop.run_until_complete(asyncio.sleep(0))
+        except (OSError, RuntimeError):
+            pass
+        finally:
+            if not client.loop.is_closed():
+                client.loop.close()
+
+    def discard(self):
+        """Drop an unusable pipe without waiting for another acknowledgement."""
+        with self._lock:
+            if self._client:
+                self._dispose(self._client)
+                self._client = None
 
     def close(self):
         with self._lock:
@@ -107,7 +153,7 @@ class DiscordClient:
                     self._client.clear()
                 except Exception:
                     pass
-                self._client.close()
+                self._dispose(self._client)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("close failed: %s", exc)
         self._client = None

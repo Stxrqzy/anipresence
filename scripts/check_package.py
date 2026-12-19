@@ -71,7 +71,8 @@ def verify_files(folder):
                  "src.ui.cinema_cast", "src.anime.people", "src.ui.library", "src.ui.companion",
                  "src.browser.episode_health", "src.core.episode_health", "src.core.diagnostics",
                  "src.ui.browser_connection", "src.ui.diagnostics", "src.ui.onboarding",
-                 "src.ui.cinema",
+                 "src.ui.cinema", "src.ui.topbar", "src.ui.frost", "src.ui.experience",
+                 "src.discord.rpc", "src.discord.connection", "src.discord.vencord",
                  "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
                  "src.ui.creative", "src.core.creative", "src.ui.extension_health",
                  "src.ui.extension_builder", "anipresence_sdk.builder", "src.core.migrations.custom_sites"}
@@ -156,6 +157,7 @@ def launch(folder, output, layout, tab, *, upgrade=False):
         "auto_check_updates": False, "minimize_to_tray": False, "smooth_animations": False,
         "hotkey_toggle": "", "hotkey_pause": "", "hotkey_clear": "", "hotkey_next": "", "hotkey_bookmark": "", "hotkey_incognito": "",
         "ui_layout": layout, "current_tab": tab, "navigation_version": 2 if upgrade else 3,
+        "navigation_layout": "top" if layout == "modern" else "sidebar",
         **({"reading_measurement_enabled": True, "dashboard_order": ["hero", "reading", "watching"]} if upgrade else {}),
     }), encoding="utf-8")
     startup = run_application(folder, profile, __version__)
@@ -163,6 +165,7 @@ def launch(folder, output, layout, tab, *, upgrade=False):
     assert settings["ui_layout"] == "cinema" and "reading_measurement_enabled" not in settings
     assert settings["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     assert settings["navigation_version"] == 3 and settings["current_tab"] == (0 if upgrade and tab == 7 else tab)
+    assert settings["navigation_layout"] == ("top" if layout == "modern" else "sidebar")
     with closing(sqlite3.connect(data / "private.sqlite3")) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='reading_sessions'").fetchone()
@@ -355,7 +358,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
                 WHERE collection='integrations' ORDER BY identity""").fetchall()
 
     records = inventory()
-    preserve_private = version in ("4.2.0", "4.2.2")
+    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3")
     assert len(records) == (16 if preserve_private else 17)
     if preserve_private:
         from src.core.private_store import PrivateStore
@@ -410,6 +413,7 @@ def main():
     parser.add_argument("--v413-directory", type=Path, help="Extracted 4.1.3 application for Ecosystem migration")
     parser.add_argument("--v420-directory", type=Path, help="Extracted 4.2.0 application for private data retention")
     parser.add_argument("--v422-directory", type=Path, help="Extracted 4.2.2 application for Bridge upgrade")
+    parser.add_argument("--v423-directory", type=Path, help="Extracted 4.2.3 application for navigation upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -435,6 +439,8 @@ def main():
             report["private_records_upgrade"] = check_release_feed_profile(args.v420_directory.resolve(), folder, output, "4.2.0")
         if args.v422_directory:
             report["bridge_upgrade"] = check_release_feed_profile(args.v422_directory.resolve(), folder, output, "4.2.2")
+        if args.v423_directory:
+            report["navigation_upgrade"] = check_release_feed_profile(args.v423_directory.resolve(), folder, output, "4.2.3")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

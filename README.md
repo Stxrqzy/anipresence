@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.2.3](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.2.4](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -45,10 +45,22 @@ Run the Discord desktop client. Create an application in the
 **Application ID** into **Settings → Detection & Discord** and enable presence.
 Check Discord's activity privacy settings if others cannot see it.
 
+Click the Discord indicator to check delivery and **Repair connection**.
+AniPresence reconnects when Discord restarts. If you use both Discord and
+Vencord, each reports its own connection and last successful delivery.
+
 Customize title and episode text, artwork, timers, buttons, next-airing dates
 and paused playback with the presence designer and preview. Use Incognito
 to pause sharing. The [Vencord userplugin](vencord-plugin/anipresence/README.md)
 is an optional alternative for users who already run Vencord.
+
+## Navigation and Browse
+
+Choose **Settings → Experience → Navigation → Top bar** for icon navigation
+without page banners. The sidebar remains the default. Use **More actions**
+in the top bar to customize the dashboard or switch back to the sidebar.
+In **Browse**, open **Advanced** for recommendations, seasonal picks, the
+airing schedule, minimum score and story search.
 
 ## AniList and watch history
 

@@ -348,6 +348,9 @@ class AccountPopup(QFrame):
             x = anchor.mapToGlobal(QPoint(0,0)).x()-self.width()-8
         x = max(available.left(), min(x, available.right()-self.width()+1))
         y = max(available.top(), min(origin.y()-self.height(), available.bottom()-self.height()+1))
+        if self.owner.cfg.data.navigation_layout == "top":
+            x = max(available.left(), min(origin.x()-self.width()-8, available.right()-self.width()+1))
+            y = min(origin.y()+6, available.bottom()-self.height()+1)
         self.move(x,y); self.show()
         if self.animated():
             self.animate(True)

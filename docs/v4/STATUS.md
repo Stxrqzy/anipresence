@@ -1,5 +1,24 @@
 # 4.x implementation and verification ledger
 
+## 4.2.4 · Top bar, Browse and Discord recovery
+
+- Verified the navigation switch without recreating the current page. Checked
+  the active and hover indicators, hidden page banners, compact controls,
+  poster grid and frosted filters across widths from 600 to 1770 pixels.
+  Inspected light and dark layouts, History and Library.
+- Established two connections to Discord desktop without posting activity.
+  A disposable Windows named pipe verified activity, idle disconnect detection,
+  reconnect and clear. Controller tests cover separate acknowledgements,
+  retry delays, manual presence, invalid IDs and Incognito.
+- Exercised the plugin's HTTP listener with a simulated Vencord dispatcher.
+  Used Windows UI Automation to repair the packaged app's connection to an
+  isolated local endpoint and open History, Browse and Advanced. Visibility
+  on another user's Discord profile was not tested.
+- Verified 319 installer files, 124 required frozen modules, six startup
+  scenarios and an upgrade and restart from 4.2.3 retaining credentials,
+  private records and 16 integrations. Both Bridge 2.2.3 archives matched
+  clean rebuilds without pairing files.
+
 ## 4.2.3 · Bridge status and repair
 
 - Verified Chrome and Edge playback controls, including popup, side panel,

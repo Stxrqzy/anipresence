@@ -857,6 +857,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(600, 430)
         self.setWindowIcon(app_icon(64, cfg.data.accent))
         self._applied_theme = resolve_theme(cfg.data.theme)
+        from .frost import install
+        install(self)
         self._start_maximized = False
         self._system_refresh = QTimer(self)
         self._system_refresh.setInterval(10000)
@@ -1071,8 +1073,12 @@ class MainWindow(QMainWindow):
             self._reflow_controls()
             self._update_layout_spacing()
         self.chrome_chip.reflow()
-        self.discord_chip.setVisible(w >= 960)
-        self._header_layout.setSpacing(5 if w < 760 else 10)
+        top = self.cfg.data.navigation_layout == "top"
+        self.discord_chip.reflow()
+        self.discord_chip.setVisible(top or w >= 960)
+        self._header_layout.setSpacing((3 if w < 1120 else 6) if top else (5 if w < 760 else 10))
+        if hasattr(self, "_topbar"):
+            self._topbar.reflow()
         active = self.controller.active_anilist_account
         self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
         self._sidebar_account.setAccessibleName(f"{active or 'Default profile'} · Switch accounts")
@@ -1197,6 +1203,8 @@ class MainWindow(QMainWindow):
             active = self.controller.privacy.active()
             self.incognito_button.setText("Incognito · On" if active else "Incognito")
             self.incognito_button.setToolTip(self.controller.privacy.description())
+            if hasattr(self, "_topbar") and self._topbar.mode and not getattr(self, "_rebuilding", False):
+                self._topbar.update_actions()
 
     def _toggle_detection(self):
         """Flip the auto-detection toggle (used by the pause hotkey)."""
@@ -1321,12 +1329,9 @@ class MainWindow(QMainWindow):
         self.bridge.recent.connect(self._refresh_incognito)
         self._refresh_incognito()
 
-        from .browser_connection import ConnectionButton
+        from .browser_connection import ConnectionButton, DiscordButton
         self.chrome_chip = ConnectionButton(self)
-        self.discord_chip = QLabel("Discord · …")
-        self.discord_chip.setTextFormat(Qt.PlainText)
-        self.discord_chip.setObjectName("chipBad")
-        self.discord_chip.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.discord_chip = DiscordButton(self)
         header.addWidget(self.chrome_chip)
         header.addWidget(self.discord_chip)
 
@@ -1380,7 +1385,7 @@ class MainWindow(QMainWindow):
         self._cinema_history = History()
         self._history_refresh = QPushButton("Refresh AniList")
         self._history_refresh.clicked.connect(self._refresh_history_feed)
-        self._cinema_history.body.insertWidget(2, self._history_refresh, 0, Qt.AlignRight)
+        self._cinema_history.heading_row.addWidget(self._history_refresh)
         self.stack.addWidget(self._cinema_history)
 
         self._build_library_page(m, compact)
@@ -1793,10 +1798,13 @@ class MainWindow(QMainWindow):
         content.addWidget(self.stack, 1)
         body.addLayout(content, 1)
         outer.addLayout(body, 1)
+        from .topbar import TopBar
+        self._topbar = TopBar(self)
         self._sync_navigation(0)
 
     def _sync_navigation(self, index):
         from .modern import navigation_icon
+        self._topbar.nav.select(index)
         for i, button in enumerate(self._nav_buttons):
             button.setChecked(i == index)
             color = ("#504263" if self._applied_theme == "light" else "#ffffff") if i == index else (
@@ -1819,11 +1827,17 @@ class MainWindow(QMainWindow):
             self.tabbar.setCurrentIndex(index)
 
     def _toggle_sidebar(self):
+        if self.cfg.data.navigation_layout == "top":
+            self.experience.navigation.setCurrentIndex(0)
+            return
         self.cfg.set(sidebar_hidden=not self.cfg.data.sidebar_hidden)
         self._sync_sidebar(animate=True)
 
     def _sync_sidebar(self,animate=False):
-        visible = not self.cfg.data.sidebar_hidden
+        top = self.cfg.data.navigation_layout == "top"
+        visible = not top and not self.cfg.data.sidebar_hidden
+        self._topbar.reflow()
+        self._sync_page_heading(self.tabbar.currentIndex())
         animation=getattr(self,"_sidebar_animation",None)
         running=animation and animation.state()==QAbstractAnimation.Running
         if animation:animation.stop()
@@ -1870,7 +1884,8 @@ class MainWindow(QMainWindow):
         self._account_menu = menu
         menu.destroyed.connect(lambda: setattr(self, "_account_menu", None)
                                if getattr(self, "_account_menu", None) is menu else None)
-        menu.present(self._sidebar_account if self._sidebar_account.isVisible() else self.account_avatar)
+        anchor = self._sidebar_account if self._sidebar_account.isVisible() else self.account_avatar
+        menu.present(self._topbar.profile if self._topbar.mode else anchor)
 
     def _switch_account_menu(self, name):
         index = self.anilist_combo.findData(name)
@@ -2031,7 +2046,7 @@ class MainWindow(QMainWindow):
         self.library_account_label.setObjectName("subLabel")
         header.addWidget(self.library_account_label)
         self.library_refresh_btn = QPushButton("Refresh")
-        self.library_refresh_btn.setObjectName("ghost")
+        self.library_refresh_btn.setObjectName("libraryAction")
         self.library_refresh_btn.setToolTip(
             "Re-fetch the active AniList account's list. "
             "Requires a public list (username in Controls)."
@@ -2040,9 +2055,9 @@ class MainWindow(QMainWindow):
         header.addWidget(self.library_refresh_btn)
         layout.addLayout(header)
         self._airing_button = QPushButton("Next airing")
-        self._airing_button.setObjectName("ghost")
+        self._airing_button.setObjectName("libraryAction")
         self._airing_button.clicked.connect(self._show_next_airing)
-        layout.addWidget(self._airing_button)
+        header.insertWidget(header.indexOf(self.library_refresh_btn), self._airing_button)
         from .airing import AiringPanel
         self._airing_panel = AiringPanel()
         self._airing_panel.activated.connect(self._open_anime)
@@ -2278,6 +2293,9 @@ class MainWindow(QMainWindow):
         cc = QVBoxLayout(conn)
         cc.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
         cc.setSpacing(10)
+        from .browser_connection import DiscordCard
+        self.discord_card = DiscordCard(self)
+        cc.addWidget(self.discord_card)
         cc.addWidget(self._field_label("DISCORD APPLICATION ID"))
         id_row = QHBoxLayout()
         id_row.setSpacing(8)
@@ -2625,11 +2643,11 @@ class MainWindow(QMainWindow):
         self._companion=CompanionPanel(self);companion_layout.addWidget(self._companion)
         from .settings import SettingsSection
         from .experience import ExperienceSettings
-        experience = ExperienceSettings(self)
+        experience = self.experience = ExperienceSettings(self)
         from .ai_settings import AISettings
         self.ai_settings = AISettings(self)
         sections = [(appearance, "Appearance & fonts", True), (streaming, "Streaming destination", True),
-                    (experience, "Experience · Sidebar, performance & TV", False),
+                    (experience, "Experience · Navigation, performance & TV", False),
                     (self._general_settings, "General & privacy", False), (misc, "AniList account & sync", True),
                      (artwork, "Artwork & metadata", False), (conn, "Detection & Discord", False),
                      (self.ai_settings, "AI Recommendations · Taste DNA 2.0", False),
@@ -2647,6 +2665,7 @@ class MainWindow(QMainWindow):
             section = SettingsSection(title, content, expanded)
             self._settings_sections.append(section); layout.addWidget(section)
             if content is misc: self._account_section = section
+            if content is conn: self._discord_section = section
             if content is updates: self._updates_section = section
         self.settings_search.textChanged.connect(self._filter_settings)
         layout.addStretch(1)
@@ -2883,6 +2902,12 @@ class MainWindow(QMainWindow):
                                               and self.cfg.data.anilist_sync_enabled))
 
     def _refresh_extension_diagnostics(self):
+        presence = self.controller.discord_connection()
+        self.discord_chip.refresh(presence)
+        self.discord_card.refresh(presence)
+        if self._topbar.mode:
+            self._topbar.inbox.update()
+            self._topbar.inbox.setToolTip(self.notifications_button.toolTip() or "Notifications")
         info = self.controller.browser_connection()
         self.chrome_chip.refresh(info)
         self.connection_card.refresh(info)
@@ -2895,6 +2920,17 @@ class MainWindow(QMainWindow):
                  f"Open-tab readers: {', '.join(d['readers']) or 'none'}"]
         lines.append(info["hint"])
         self.extension_diagnostics.setText('\n'.join(lines))
+
+    def _show_discord_settings(self):
+        self._navigate(self._settings_tab_index)
+        self.settings_search.clear()
+        self._discord_section.expand()
+        self._refresh_extension_diagnostics()
+        def reveal():
+            page = self._settings_page
+            y = self.discord_card.mapTo(page.widget(), QPoint()).y()
+            page.verticalScrollBar().setValue(y-20)
+        QTimer.singleShot(0, self, reveal)
 
     def _open_detection_diagnostics(self):
         from .diagnostics import DiagnosticsDialog
@@ -3279,19 +3315,24 @@ class MainWindow(QMainWindow):
             self._cinema_stats.refresh()
             self._stats_state = (id(self.controller.watchlog), self.controller.watchlog.revision)
 
+    def _sync_page_heading(self, index):
+        self._page_heading.setVisible(self.cfg.data.navigation_layout != "top"
+                                      and index not in (self._extensions_tab_index, self._assistant_tab_index)
+                                      and self.stack.currentWidget() is not self._details)
+
     def _on_tab_changed(self, index):
         extensions = index == self._extensions_tab_index
         if index == self._assistant_tab_index and self._assistant is None:
             from .assistant import AssistantPage
             self._assistant = AssistantPage(self)
             self._assistant_host.layout().addWidget(self._assistant)
-        self._page_heading.setVisible(not extensions and index != self._assistant_tab_index)
         if extensions:
             self._extensions_account()
             self._extensions.refresh()
         self._tab_anim_stop()
         snapshot = self.isVisible() and self.cfg.data.smooth_animations and self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
+        self._sync_page_heading(index)
         self._sync_navigation(index)
         if index == self._stats_tab_index:
             state = (id(self.controller.watchlog), self.controller.watchlog.revision)
@@ -3532,6 +3573,17 @@ class MainWindow(QMainWindow):
         self._page_heading.scene = self.cfg.data.artwork_theme
         self._page_heading.update()
         self._sidebar.update()
+        self._topbar.reflow()
+        self._browse.apply_theme()
+        from .sidebar import colors
+        palette = colors(self)
+        for button in (self.library_refresh_btn, self._airing_button):
+            button.setStyleSheet(f"""
+                QPushButton#libraryAction {{ background: {palette['surface'].name()}; color: {palette['text'].name()};
+                    border: 1px solid {palette['edge'].name()}; border-radius: 11px; padding: 8px 15px; }}
+                QPushButton#libraryAction:hover, QPushButton#libraryAction:focus {{ border-color: {palette['accent'].name()}; }}
+                QPushButton#libraryAction:disabled {{ color: {palette['muted'].name()}; }}
+            """)
         self._theme_settings.refresh()
         self.connection_card.refresh(self.controller.browser_connection())
         self._render_browser_chip()
@@ -3747,25 +3799,23 @@ class MainWindow(QMainWindow):
 
     def _on_rpc_toggled(self, on):
         self.cfg.set(rpc_enabled=on)
-        if not on:
-            self.controller.clear_rpc()
+        self.controller.reconnect_discord()
 
     def _on_interval_changed(self, value):
         self.cfg.set(poll_interval_seconds=float(value))
 
     def _on_app_id_changed(self):
         app_id = self.app_id_edit.text().strip()
+        if app_id == self.cfg.data.discord_application_id:
+            return
         self.cfg.set(discord_application_id=app_id)
-        if app_id:
-            # Saved -> make the worker try to (re)connect right away.
-            self.controller.reconnect_discord()
+        self.controller.reconnect_discord()
 
     def _on_broadcast_changed(self, index):
         broadcast = BROADCAST_VALUE.get(index, "discord")
         self.cfg.set(rpc_broadcast=broadcast)
         self._log_line(f"Rich Presence broadcast set to '{broadcast}'.")
-        if broadcast != "vencord":
-            self.controller.reconnect_discord()
+        self.controller.reconnect_discord()
 
     def _creative_account(self, *_):
         from .creative import account_changed
@@ -3806,6 +3856,7 @@ class MainWindow(QMainWindow):
             idx = self.anilist_combo.findData(active)
             self.anilist_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._load_account_avatar()
+        self._topbar.update_actions()
         self._on_recent(self.controller.recent.items())
         if hasattr(self,"_sidebar_account"):
             self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
@@ -3832,6 +3883,7 @@ class MainWindow(QMainWindow):
         self.account_avatar.setPixmap(pixmap)
         if hasattr(self, "_sidebar_account"):
             self._sidebar_account.setIcon(QIcon(pixmap))
+            self._topbar.profile.update()
 
     def _on_account_avatar(self, username, url):
         if username != self.controller.active_anilist_account:
@@ -3872,6 +3924,7 @@ class MainWindow(QMainWindow):
         self.account_avatar.setPixmap(round_pm)
         if hasattr(self, "_sidebar_account"):
             self._sidebar_account.setIcon(QIcon(round_pm))
+            self._topbar.profile.update()
 
     def _on_anilist_account_switch(self, index):
         name = self.anilist_combo.itemData(index) or ""
@@ -3969,12 +4022,12 @@ class MainWindow(QMainWindow):
         self.chrome_chip.refresh(self.controller.browser_connection())
 
     def _on_discord_status(self, text, connected):
-        self.discord_chip.setToolTip(text)
-        status = text if len(text) <= 18 else ("Connected" if connected else "Offline")
-        self.discord_chip.setText(f"Discord · {status}")
-        self.discord_chip.setObjectName("chipOk" if connected else "chipBad")
-        self.discord_chip.style().unpolish(self.discord_chip)
-        self.discord_chip.style().polish(self.discord_chip)
+        info = self.controller.discord_connection()
+        self.discord_chip.refresh(info)
+        self.discord_card.refresh(info)
+        if text in ("Private", "Disabled", "Setup needed"):
+            self._prev_discord_ok = None
+            return
         if connected and self._prev_discord_ok is False:
             self._notify("AniPresence", "Connected to Discord Rich Presence.")
         elif not connected and self._prev_discord_ok is True:
@@ -4423,7 +4476,7 @@ class MainWindow(QMainWindow):
                 self._tab_anim_stop()
                 index = self.tabbar.currentIndex()
                 self.stack.setCurrentIndex(index)
-                self._page_heading.setVisible(index not in (self._extensions_tab_index, self._assistant_tab_index))
+                self._sync_page_heading(index)
                 self._sync_navigation(index)
         self._last_recent = entries
         state = (id(self.controller.watchlog), self.controller.watchlog.revision, entries)

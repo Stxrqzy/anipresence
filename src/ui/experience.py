@@ -10,11 +10,13 @@ PROFILES = {
 NAVIGATION_GROUPS = {"Explore": (0, 1, 8), "Activity": (2,), "Library": (3,), "Statistics": (4,)}
 
 
-def navigation_order(cfg):
+def navigation_order(cfg, top=False):
     defaults = [i for group in NAVIGATION_GROUPS.values() for i in group]
     saved = cfg.sidebar_order
     if saved in (list(range(8)), list(range(9)), [0,1,3,7,8,2,4,6,5]):
         saved = []
+    if top and not saved:
+        defaults.sort()
     return list(dict.fromkeys([*(i for i in saved if type(i) is int and i in defaults), *defaults]))
 
 
@@ -81,6 +83,13 @@ class ExperienceSettings(QWidget):
         self.owner = owner
         body = QVBoxLayout(self)
         body.setContentsMargins(0, 0, 0, 0)
+        self.navigation = QComboBox()
+        self.navigation.addItem("Navigation · Sidebar", "sidebar")
+        self.navigation.addItem("Navigation · Top bar", "top")
+        self.navigation.setAccessibleName("Navigation layout")
+        self.navigation.setCurrentIndex(max(0, self.navigation.findData(owner.cfg.data.navigation_layout)))
+        self.navigation.currentIndexChanged.connect(self.change_navigation)
+        body.addWidget(self.navigation)
         privacy = QPushButton("Incognito privacy controls…"); privacy.clicked.connect(owner._open_incognito)
         body.addWidget(privacy)
         marketplace = QPushButton("Extensions"); marketplace.clicked.connect(owner._open_extensions)
@@ -121,9 +130,10 @@ class ExperienceSettings(QWidget):
             self.sidebar.addItem(label, value)
         self.sidebar.setCurrentIndex(max(0, self.sidebar.findData(owner.cfg.data.sidebar_mode)))
         self.sidebar.setAccessibleName("Sidebar width")
+        self.sidebar.setVisible(self.navigation.currentData() == "sidebar")
         body.addWidget(self.sidebar)
         self.sidebar.currentIndexChanged.connect(self.sidebar_changed)
-        customize = QPushButton("Customize sidebar order…"); customize.clicked.connect(self.customize_sidebar)
+        customize = QPushButton("Customize navigation order…"); customize.clicked.connect(self.customize_sidebar)
         body.addWidget(customize)
         self.performance = QComboBox()
         for label, value in (("Balanced · 96 MB image cache", "balanced"),
@@ -155,6 +165,13 @@ class ExperienceSettings(QWidget):
         body.addWidget(mini)
         backup = QPushButton("Backup & Restore"); backup.clicked.connect(owner._open_backup)
         body.addWidget(backup)
+
+    def change_navigation(self):
+        layout = self.navigation.currentData()
+        self.owner.cfg.set(navigation_layout=layout)
+        self.sidebar.setVisible(layout == "sidebar")
+        self.owner._sync_sidebar()
+        self.owner._update_header_for_width()
 
     def sidebar_changed(self):
         self.owner.cfg.set(sidebar_mode=self.sidebar.currentData())

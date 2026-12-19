@@ -7,7 +7,7 @@
  * slot that the renderer (index.tsx) drains and turns into a
  * LOCAL_ACTIVITY_UPDATE.
  */
-import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 let server: ReturnType<typeof createServer> | null = null;
 let latestActivity: unknown = null;
@@ -20,9 +20,19 @@ function readBody(req: IncomingMessage): Promise<string> {
     });
 }
 
-export function openServer(port: number) {
+export function openServer(_event: unknown, port: number) {
     if (server) return;
-    server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Invalid bridge port");
+    const listener = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+        if (req.url !== "/activity" || req.headers.origin) {
+            res.writeHead(403).end();
+            return;
+        }
+        if (req.method === "GET") {
+            res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+            res.end(JSON.stringify({ bridge: "AniPresence" }));
+            return;
+        }
         if (req.method !== "POST") {
             res.statusCode = 405;
             res.end();
@@ -30,7 +40,10 @@ export function openServer(port: number) {
         }
         try {
             const raw = await readBody(req);
-            latestActivity = raw ? JSON.parse(raw) : null;
+            const payload = JSON.parse(raw);
+            if (payload?.clear === true) latestActivity = { clear: true };
+            else if (typeof payload?.activity?.details === "string") latestActivity = payload.activity;
+            else throw Error("Invalid activity");
             res.statusCode = 200;
             res.setHeader("Content-Type", "application/json");
             res.end(JSON.stringify({ ok: true }));
@@ -40,7 +53,14 @@ export function openServer(port: number) {
         }
     });
     // Only ever bind to the loopback interface.
-    server.listen(port, "127.0.0.1");
+    server = listener;
+    return new Promise<void>((resolve, reject) => {
+        listener.once("error", error => {
+            if (server === listener) server = null;
+            reject(error);
+        });
+        listener.listen(port, "127.0.0.1", resolve);
+    });
 }
 
 export function closeServer() {

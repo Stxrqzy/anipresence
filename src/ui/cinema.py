@@ -253,7 +253,9 @@ class History(Page):
     def __init__(self):
         super().__init__()
         self.entries = []; self.limit = 48; self.cards = []; self.groups = []
-        self.body.addWidget(text("Watch history", "cinemaHeading"))
+        self.heading_row = QHBoxLayout()
+        self.heading_row.addWidget(text("Watch history", "cinemaHeading"), 1)
+        self.body.addLayout(self.heading_row)
         toolbar = QHBoxLayout()
         self.search = QLineEdit(); self.search.setPlaceholderText("Search watch history…")
         self.order = QComboBox(); self.order.addItems(["Newest first", "Oldest first"])

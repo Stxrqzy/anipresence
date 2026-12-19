@@ -28,6 +28,16 @@ class VencordBridge:
         self._timeout = timeout
         self._lock = threading.RLock()
 
+    def health(self):
+        """Read-only check. Older plugins return 405 and need a real send."""
+        try:
+            response = requests.get(self._url, timeout=self._timeout, allow_redirects=False)
+            if response.status_code == 405:
+                return None
+            return response.status_code == 200 and response.json() == {"bridge": "AniPresence"}
+        except (requests.RequestException, ValueError):
+            return False
+
     def send(self, activity, signature=None, current=lambda: True):
         """POST an activity payload to the plugin.
 

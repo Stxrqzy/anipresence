@@ -1,4 +1,4 @@
-"""Shared, passive browser status and pairing controls."""
+"""Browser and Discord status shortcuts and connection controls."""
 import time
 
 from PySide6.QtCore import QRectF, QSize, Qt
@@ -17,7 +17,7 @@ def tone(owner, state):
         "Waiting for video": "#126293" if light else "#8ccfff",
         "Reconnecting": "#85520a" if light else "#ffcd80",
         "Disconnected": "#a92348" if light else "#ff91ab",
-    }[state])
+    }.get(state, "#6744b5" if light else "#beaaff"))
 
 
 def draw_browser(painter, ink, x, y, size):
@@ -33,7 +33,7 @@ def draw_browser(painter, ink, x, y, size):
     painter.restore()
 
 
-class ConnectionButton(QAbstractButton):
+class StatusButton(QAbstractButton):
     """Keep the connection shortcut accessible even at the smallest window size."""
     def __init__(self, owner):
         super().__init__()
@@ -42,24 +42,16 @@ class ConnectionButton(QAbstractButton):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFixedHeight(34)
         self.state = "Reconnecting"
-        self.clicked.connect(owner._open_detection_diagnostics)
-        self.refresh(owner.controller.browser_connection())
-
-    def refresh(self, info):
-        self.state = info["state"]
-        self.setObjectName("chipOk" if info["connected"] or info["fallback"] else "chipBad")
-        self.setText(f"{info['name']} · {self.state}")
-        self.setAccessibleName(f"Browser connection: {self.text()}. Open diagnostics")
-        self.setToolTip(f"{self.text()}\n{info['hint']}\nOpen detection diagnostics")
-        self.reflow()
-        self.update()
 
     def reflow(self):
         width = self.owner.width()
         from PySide6.QtGui import QFontMetrics
         metrics = QFontMetrics(font(self, 12, True))
         self.caption = self.state if width >= 760 else ""
-        if width >= 1020 and metrics.horizontalAdvance(self.text()) <= width - 850:
+        top = self.owner.cfg.data.navigation_layout == "top"
+        if top and width < 1510:
+            self.caption = self.state if width >= 1360 or 1220 <= width < 1300 else ""
+        elif width >= 1020 and metrics.horizontalAdvance(self.text()) <= width - 850:
             self.caption = self.text()
         self.setFixedWidth(metrics.horizontalAdvance(self.caption) + 45 if self.caption else 38)
 
@@ -74,7 +66,7 @@ class ConnectionButton(QAbstractButton):
         p.setPen(QPen(edge, 1.5 if self.hasFocus() else 1))
         p.setBrush(fill)
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 16, 16)
-        draw_browser(p, ink, 10, 8, 17)
+        self.draw_symbol(p, ink)
         p.setPen(Qt.NoPen)
         p.setBrush(ink)
         p.drawEllipse(QRectF(22, 20, 6, 6))
@@ -82,6 +74,107 @@ class ConnectionButton(QAbstractButton):
         p.setFont(font(self, 12, True))
         p.drawText(self.rect().adjusted(33, 0, -6, 0), Qt.AlignVCenter, self.caption)
         p.end()
+
+class ConnectionButton(StatusButton):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.clicked.connect(owner._open_detection_diagnostics)
+        self.refresh(owner.controller.browser_connection())
+
+    def refresh(self, info):
+        self.state = info["state"]
+        self.setObjectName("chipOk" if info["connected"] or info["fallback"] else "chipBad")
+        self.setText(f"{info['name']} · {self.state}")
+        self.setAccessibleName(f"Browser connection: {self.text()}. Open diagnostics")
+        self.setToolTip(f"{self.text()}\n{info['hint']}\nOpen detection diagnostics")
+        self.reflow()
+        self.update()
+
+    def draw_symbol(self, p, ink):
+        draw_browser(p, ink, 10, 8, 17)
+
+
+class DiscordButton(StatusButton):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.clicked.connect(owner._show_discord_settings)
+        self.refresh(owner.controller.discord_connection())
+
+    def refresh(self, info):
+        self.state = info["state"]
+        name = "Vencord" if list(info["channels"]) == ["vencord"] else "Discord"
+        self.setText(f"{name} · {self.state}")
+        self.setObjectName("chipOk" if self.state == "Connected" else "chipBad")
+        self.setAccessibleName(f"Discord connection: {self.state}. Open settings and repair")
+        self.setToolTip("\n".join(f"{key.title()} · {row['state']}\n{row['hint']}"
+                                  for key, row in info["channels"].items()))
+        self.reflow()
+        self.update()
+
+    def draw_symbol(self, p, ink):
+        from PySide6.QtGui import QPainterPath
+        path = QPainterPath()
+        path.moveTo(11, 12)
+        path.quadTo(18, 8, 26, 12)
+        path.lineTo(28, 21)
+        path.lineTo(24, 23)
+        path.lineTo(22, 21)
+        path.lineTo(15, 21)
+        path.lineTo(13, 23)
+        path.lineTo(9, 21)
+        path.closeSubpath()
+        for x in (14, 20):
+            path.addEllipse(QRectF(x, 15, 3, 3.5))
+        p.fillPath(path, colors(self.owner)["accent"].lighter(125))
+
+
+class DiscordCard(QFrame):
+    def __init__(self, owner):
+        super().__init__()
+        self.owner = owner
+        row = QVBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 8)
+        header = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setObjectName("cardHeading")
+        self.status.setWordWrap(True)
+        header.addWidget(self.status, 1)
+        self.repair = QPushButton("Repair connection")
+        self.repair.setAccessibleName("Repair Discord connection")
+        self.repair.setToolTip("Reconnect the selected Rich Presence channels and refresh current playback")
+        self.checking = False
+        self.repair.clicked.connect(self.retry)
+        header.addWidget(self.repair)
+        row.addLayout(header)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setObjectName("subLabel")
+        row.addWidget(self.note)
+        self.refresh(owner.controller.discord_connection())
+
+    def retry(self):
+        if not self.owner.cfg.data.rpc_enabled:
+            self.owner.rpc_check.setChecked(True)
+            return
+        self.checking = True
+        self.owner.controller.reconnect_discord()
+        self.refresh(self.owner.controller.discord_connection())
+
+    def refresh(self, info):
+        self.status.setText(f"Rich Presence · {info['state']}")
+        lines = []
+        if self.checking and not info["pending"] and info["state"] == "Connected":
+            lines.append("Connection verified.")
+        if info["state"] != "Connected" and not info["pending"]:
+            self.checking = False
+        for name, row in info["channels"].items():
+            when = time.strftime("%H:%M:%S", time.localtime(row["last_send"])) if row["last_send"] else ""
+            lines.append(f"{name.title()} · {row['state']}  {row['hint']}" +
+                         (f" Last delivery: {when}." if when else ""))
+        self.note.setText("\n".join(lines))
+        self.repair.setEnabled(not info["pending"] and info["state"] not in ("Private", "Setup needed"))
+        self.repair.setText("Checking…" if info["pending"] else
+                            "Enable presence" if info["state"] == "Disabled" else "Repair connection")
 
 
 class BrowserIcon(QWidget):

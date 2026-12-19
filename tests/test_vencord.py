@@ -4,6 +4,24 @@ import requests
 from src.discord.vencord import VencordBridge
 
 
+def test_health_is_read_only_and_distinguishes_legacy_plugins(monkeypatch):
+    class Response:
+        status_code = 405
+        def json(self):
+            return {"bridge": "AniPresence"}
+    response = Response()
+    def get(url, timeout, allow_redirects):
+        assert url == "http://127.0.0.1:6339/activity" and not allow_redirects
+        return response
+    monkeypatch.setattr(requests, "get", get)
+    bridge = VencordBridge()
+    assert bridge.health() is None
+    response.status_code = 200
+    assert bridge.health() is True
+    response.json = lambda: {}
+    assert bridge.health() is False
+
+
 def _ok_response():
     class R:
         ok = True

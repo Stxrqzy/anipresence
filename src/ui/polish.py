@@ -46,7 +46,7 @@ def controls_qss(theme,accent):
     ROOT QPushButton#cinemaNav:focus {{border-color:{accent};}}
     ROOT QLineEdit, ROOT QComboBox, ROOT QComboBox#cinemaFilter, ROOT QSpinBox {{
         background:{panel};color:{ink};border:1px solid {edge};border-radius:10px;padding:8px 12px;min-height:18px;selection-background-color:{accent};}}
-    ROOT QComboBox, ROOT QComboBox#cinemaFilter {{padding-right:30px;}}
+    ROOT QComboBox, ROOT QComboBox#cinemaFilter {{padding-right:12px;combobox-popup:0;}}
     ROOT QComboBox:hover, ROOT QComboBox#cinemaFilter:hover {{border-color:{muted};}}
     ROOT QComboBox#cinemaFilter:focus {{border-color:{accent};}}
     ROOT QComboBox::drop-down {{border:0;width:26px;background:transparent;}}

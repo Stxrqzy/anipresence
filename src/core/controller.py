@@ -40,6 +40,7 @@ from ..browser.sites import ANIPM_ALLOWED, BRIDGE_VERSION, REGISTRY, correction_
 from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
 from ..discord.rpc import DiscordClient
+from ..discord.connection import PresenceConnection, selected, valid_id
 from ..discord.vencord import VencordBridge
 from ..ui.bridge import QtLogHandler
 
@@ -244,13 +245,11 @@ class Controller:
         # internal state
         self._current = None                 # CurrentSession | None
         self._next_data_cache = {}           # target_id -> (url, json_str)
-        self._last_sent = None               # dict(sig, end, at)
+        self._last_sent = None               # acknowledgements per broadcast channel
         self._last_discord_state = (None, None)
         self._last_chrome_state = (None, None)
-        self._last_discord_attempt = 0.0
         self._last_recent_key = None
-        self._force_reconnect = False
-        self._discord_warned = False
+        self.presence_connection = PresenceConnection(self)
         self._launch_attempted = False
         self._chrome_was_up = False
         self._last_chrome_launch = 0.0
@@ -302,6 +301,8 @@ class Controller:
             while not self.stop_event.is_set():
                 repair = self._repair_requested.is_set()
                 self._maintain_extension()
+                if self.presence_connection.maintain():
+                    break
                 remaining = deadline - time.monotonic()
                 if repair or remaining <= 0:
                     break
@@ -426,6 +427,7 @@ class Controller:
 
     # ------------------------------------------------------------------ tick
     def _tick(self):
+        self.presence_connection.maintain()
         with self._history_lock:
             diagnostics = self.extension.diagnostics()
             reported_version = diagnostics["version"] or diagnostics["expected"]
@@ -639,8 +641,13 @@ class Controller:
         snapshot = dict(self._diagnostic)
         if snapshot.get("generation") != self._account_generation:
             snapshot = {"stage": "waiting"}
-        return detection_report(self.cfg.data, snapshot, self.extension.diagnostics(),
-                                dict(self._diagnostic_channels))
+        report = detection_report(self.cfg.data, snapshot, self.extension.diagnostics(),
+                                  dict(self._diagnostic_channels))
+        for channel, status in self.discord_connection()["channels"].items():
+            name = "Discord RPC" if channel == "discord" else "Vencord"
+            if status["state"] != "Connected":
+                report["rows"][name] = f"{status['state']} · {status['hint']}"
+        return report
 
     def _diagnose_candidate(self, best, source, count, generation):
         self._diagnostic = {"stage": "no_video", "at": time.time(), "source": source,
@@ -658,25 +665,6 @@ class Controller:
         generation = self._account_generation
         privacy_epoch = self.privacy.epoch
         self._retry_pending_episodes()
-        # Reconnect to Discord opportunistically (throttled) when enabled. A
-        # vencord-only broadcast never touches the local pipe.
-        if (
-            self.cfg.data.rpc_enabled
-            and self.cfg.data.discord_application_id
-            and self.cfg.data.rpc_broadcast != "vencord"
-        ):
-            if not self.discord.is_connected and time.time() - self._last_discord_attempt > 20:
-                self._last_discord_attempt = time.time()
-                try:
-                    self._connect_discord()
-                except Exception as exc:  # noqa: BLE001
-                    if not self._discord_warned:
-                        self.bridge.log.emit(f"Discord unavailable: {exc}")
-                        self._discord_warned = True
-                    self._set_discord_status(False, str(exc))
-                    self._diagnostic_channels = dict(self._diagnostic_channels,
-                        discord={"ok": False, "at": time.time()})
-
         if self._manual:
             self._trace("manual", title=self._manual.get("title", ""), episode=self._manual.get("episode"))
             # Manual mode: broadcast whatever the user typed and skip detection.
@@ -1078,18 +1066,7 @@ class Controller:
         if manual.get("url"):
             buttons.append({"label": "Watch Anime", "url": manual["url"]})
         payload = {"details": details, "state": state, "buttons": buttons, "large_image": None}
-        if not self._should_send(payload):
-            return
-        broadcast = self.cfg.data.rpc_broadcast
-        if broadcast in ("discord", "both"):
-            try:
-                self._send_rpc(details, state, None, title, None, None, buttons)
-                self._set_discord_status(True, "Connected")
-            except Exception as exc:  # noqa: BLE001
-                self._set_discord_status(False, str(exc))
-        if broadcast in ("vencord", "both"):
-            self._send_vencord(payload, details)
-        self._last_sent = {"sig": self._signature(payload), "end": None, "at": time.time()}
+        self._update_rpc(details, state, None, title, None, None, buttons, payload)
 
     def _send_idle_presence(self):
         if not self.cfg.data.rpc_enabled:
@@ -1098,18 +1075,7 @@ class Controller:
         state = "Nothing playing"
         buttons = []
         payload = {"details": details, "state": state, "buttons": buttons, "large_image": None}
-        if not self._should_send(payload):
-            return
-        broadcast = self.cfg.data.rpc_broadcast
-        if broadcast in ("discord", "both"):
-            try:
-                self._send_rpc(details, state, None, details, None, None, buttons)
-                self._set_discord_status(True, "Connected")
-            except Exception as exc:  # noqa: BLE001
-                self._set_discord_status(False, str(exc))
-        if broadcast in ("vencord", "both"):
-            self._send_vencord(payload, details)
-        self._last_sent = {"sig": self._signature(payload), "end": None, "at": time.time()}
+        self._update_rpc(details, state, None, details, None, None, buttons, payload)
 
     @history_locked
     def _accumulate_watch_time(self):
@@ -2331,16 +2297,12 @@ class Controller:
                 "No Discord Application ID configured - set it in the app "
                 "(Controls) or in config.json"
             )
-        if self.discord.is_connected and not self._force_reconnect:
-            return
         if self.discord.is_connected:
-            self.discord.close()
+            return
         self.discord.connect(app_id)
-        self._force_reconnect = False
-        self._discord_warned = False
-        self._set_discord_status(True, "Connected")
-        self._diagnostic_channels = dict(self._diagnostic_channels,
-            discord={"ok": True, "kind": "connection", "at": time.time()})
+        last = self._last_sent
+        if last:
+            last.pop("discord", None)
         self.bridge.log.emit("Connected to Discord Rich Presence")
 
     def _sync_presence(self):
@@ -2360,14 +2322,6 @@ class Controller:
             # 18+/ecchi content never appears on the Discord status when the
             # setting is on; the local dashboard still records and shows it.
             self._clear_rpc()
-            self._set_discord_status(False, "Adult content hidden")
-            return
-
-        if self.cfg.data.rpc_broadcast in ("discord", "both") and not self.cfg.data.discord_application_id:
-            # No App ID yet -> nothing to push down the pipe. A clear hint (once)
-            # beats a repeated error; the UI reconnects automatically once the ID
-            # is set. A vencord-only broadcast doesn't need it.
-            self._set_discord_status(False, "No Application ID set")
             return
 
         from .presence import build_presence
@@ -2383,11 +2337,8 @@ class Controller:
             data.update(self.arc_presence(data, request=requested))
         data["cover_url"] = self._preferred_cover(media)
         payload = build_presence(data, self.cfg.data)
-        if not self._should_send(payload):
-            return
         self._update_rpc(payload["details"], payload["state"], payload["large_image"], payload["large_text"],
                          payload["start"], payload["end"], payload["buttons"], payload)
-        self._last_sent = {"sig": self._signature(payload), "end": payload["end"], "at": time.time()}
 
     def arc_presence(self, data, *, request=False):
         """One history-aware arc context for broadcasting and the live designer."""
@@ -2473,24 +2424,28 @@ class Controller:
         local Vencord plugin bridge, or both. A failure on one channel never
         blocks the other.
         """
-        broadcast = self.cfg.data.rpc_broadcast
-        if broadcast in ("discord", "both"):
+        connection = self.presence_connection
+        binding = self._account_generation, self.privacy.epoch
+        for channel in selected(self.cfg.data):
+            if not self._presence_current(binding, channel):
+                return
+            if channel == "discord" and not valid_id(self.cfg.data.discord_application_id.strip()):
+                continue
+            if not connection.ready(channel) or not self._should_send(payload, channel):
+                continue
             try:
-                self._send_rpc(details, state, cover, title, start, end, buttons)
-                self._diagnostic_channels = dict(self._diagnostic_channels,
-                    discord={"ok": True, "at": time.time()})
-                self._set_discord_status(True, "Connected")
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("presence update failed: %s", exc)
-                self._diagnostic_channels = dict(self._diagnostic_channels,
-                    discord={"ok": False, "at": time.time()})
-                self._set_discord_status(False, str(exc))
-        if broadcast in ("vencord", "both"):
-            sent = self._send_vencord(payload, details)
-            self._diagnostic_channels = dict(self._diagnostic_channels,
-                vencord={"ok": bool(sent), "at": time.time()})
-            if not sent:
-                self._set_discord_status(False, "Vencord bridge unreachable")
+                if channel == "discord":
+                    self._send_rpc(details, state, cover, title, start, end, buttons)
+                elif not self._send_vencord(payload, details):
+                    raise ConnectionError("No Vencord acknowledgement")
+                if not self._presence_current(binding, channel):
+                    return
+                connection.record(channel, True, "send")
+                self._last_sent = {**(self._last_sent or {}), channel: {
+                    "sig": self._signature(payload), "end": payload.get("end"), "at": time.time()}}
+            except Exception as exc:
+                connection.failed(channel, exc)
+        connection.publish()
 
     def _send_vencord(self, payload, details):
         """Push an activity through the local Vencord plugin bridge.
@@ -2502,7 +2457,7 @@ class Controller:
         """
         if self.privacy.blocked("presence"):
             return False
-        epoch = self.privacy.epoch
+        binding = self._account_generation, self.privacy.epoch
         now = int(time.time())
         # An explicit None clears paused playback timestamps. Only activities
         # without a start field (manual/idle) get a default elapsed timer.
@@ -2527,7 +2482,12 @@ class Controller:
         }
         activity = {k: v for k, v in vencord_activity.items() if v is not None}
         return self.vencord.send(activity, self._signature(payload),
-                                 current=lambda: self.privacy.epoch == epoch and not self.privacy.blocked("presence"))
+                                 current=lambda: self._presence_current(binding, "vencord"))
+
+    def _presence_current(self, binding, channel):
+        return (binding == (self._account_generation, self.privacy.epoch)
+                and not self.privacy.blocked("presence") and self.cfg.data.rpc_enabled
+                and channel in selected(self.cfg.data) and not self.presence_connection.request.is_set())
 
     def _send_rpc(self, details, state, cover, title, start, end, buttons, activity_type=ActivityType.WATCHING):
         """Push an activity through the official RPC pipe (owner-only unless the
@@ -2535,7 +2495,7 @@ class Controller:
         instead of the default "Playing ..."."""
         if self.privacy.blocked("presence"):
             return
-        epoch = self.privacy.epoch
+        binding = self._account_generation, self.privacy.epoch
         if not self.discord.is_connected:
             self._connect_discord()
         payload = {
@@ -2549,7 +2509,7 @@ class Controller:
         }
         kwargs = {k: v for k, v in payload.items() if v is not None}
         self.discord.update(
-            current=lambda: self.privacy.epoch == epoch and not self.privacy.blocked("presence"),
+            current=lambda: self._presence_current(binding, "discord"),
             activity_type=activity_type,
             status_display_type=StatusDisplayType.DETAILS,
             **kwargs,
@@ -2561,19 +2521,20 @@ class Controller:
         stable['timed'] = payload.get('start') is not None or payload.get('end') is not None
         return json.dumps(stable, sort_keys=True, default=str)
 
-    def _should_send(self, payload):
+    def _should_send(self, payload, channel="discord"):
         """Throttle: send only on meaningful change or drift."""
         now = time.time()
-        if self._last_sent is None:
+        last = (self._last_sent or {}).get(channel)
+        if last is None:
             return True
-        if self._signature(payload) != self._last_sent["sig"]:
+        if self._signature(payload) != last["sig"]:
             return True
-        if (payload.get("end") is None) != (self._last_sent.get("end") is None):
+        if (payload.get("end") is None) != (last.get("end") is None):
             return True
-        if payload.get("end") and self._last_sent.get("end"):
-            if abs(payload["end"] - self._last_sent["end"]) >= 15:
+        if payload.get("end") and last.get("end"):
+            if abs(payload["end"] - last["end"]) >= 15:
                 return True
-        if now - self._last_sent["at"] > 20:
+        if now - last["at"] > 20:
             return True
         return False
 
@@ -2618,15 +2579,11 @@ class Controller:
         self.bridge.privacy_changed.emit()
 
     def reconnect_discord(self):
-        """Public entry point for the UI 'Reconnect Discord' button."""
-        self._force_reconnect = True
-        self._diagnostic_channels = dict(self._diagnostic_channels, discord={})
-        self._last_discord_attempt = 0.0  # connect on the very next tick
-        try:
-            self.discord.close()
-        except Exception:  # noqa: BLE001
-            pass
-        self._set_discord_status(False, "Reconnecting...")
+        """The UI only queues work. Reconnect and rebuild fresh activity on the worker."""
+        self.presence_connection.request.set()
+
+    def discord_connection(self):
+        return self.presence_connection.snapshot()
 
     # ------------------------------------------------------------ ui status
     def _set_chrome_status(self, connected, text):

@@ -75,6 +75,7 @@ class Config:
     navigation_version: int = 3
     ui_layout: str = "cinema"       # Compatibility key for older backups.
     sidebar_hidden: bool = False
+    navigation_layout: str = "sidebar"
     sidebar_mode: str = "automatic"
     sidebar_order: list = field(default_factory=list)
     sidebar_hidden_pages: list = field(default_factory=list)

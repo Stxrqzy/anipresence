@@ -197,13 +197,18 @@ class NavigationEditor(DashboardEditor):
         sections = {i: name for i, name in enumerate(owner._page_names)
                     if i not in (owner._settings_tab_index, owner._log_tab_index, owner._extensions_tab_index)}
         from .experience import navigation_order
-        order = navigation_order(owner.cfg.data)
+        order = navigation_order(owner.cfg.data, top=owner.cfg.data.navigation_layout == "top")
         super().__init__(owner, sections, order, owner.cfg.data.sidebar_hidden_pages)
         self.setWindowTitle("Customize sidebar")
         self.heading.setText("Customize Sidebar")
         self.notice.setText(
             "Reorder or hide main pages. Settings and Activity log stay fixed at the bottom.")
         self.list.setAccessibleName("Sidebar page order and visibility")
+        if owner.cfg.data.navigation_layout == "top":
+            self.setWindowTitle("Customize top bar")
+            self.heading.setText("Customize top bar")
+            self.notice.setText("Reorder the main pages. Hidden pages are available in More actions.")
+            self.list.setAccessibleName("Top bar page order and visibility")
 
     def populate(self, order, hidden):
         super().populate(order, hidden)

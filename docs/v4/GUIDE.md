@@ -1,4 +1,4 @@
-# AniPresence 4.2.3
+# AniPresence 4.2.4
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -14,10 +14,17 @@ installation once. The former default feed migrates to the main repository.
   [Extensions](#extensions) covers installation, updates and diagnostics.
 - Open **Settings → Appearance & fonts** to manage [themes, Discord presets
   and dashboard layouts](CREATIVE.md). Installing and applying are separate steps.
-- Open [AI Assistant](ASSISTANT.md) in the sidebar. Try “Plan a 60 minute
+- Open [AI Assistant](ASSISTANT.md) in the sidebar or top bar. Try “Plan a 60 minute
   session” after refreshing your library. Choose **Library only** to stay offline.
 
 ## Quick controls
+
+Change **Settings → Experience → Navigation** to **Top bar** for a wider
+workspace. Hover over an icon for its page name. The accent line marks the
+current page. Turn off smooth animations to keep both indicators stationary
+between selections. On small screens, open **More actions** (⋮) to reach
+additional pages, Incognito, dashboard customization and the sidebar switch.
+**Ctrl+K** opens search in either layout.
 
 Left-click the Windows tray icon for a compact view of the active account,
 playback, Discord status and AniList sync. Choose the account at the top to
@@ -28,9 +35,29 @@ lasting change. **Incognito** hides the card's playback details. Escape or
 click outside to dismiss. Double-click or middle-click toggles the desktop
 window. Right-click opens the native menu.
 
+## Discord connection
+
+Click the Discord indicator or open **Settings → Detection & Discord**.
+Enable presence and enter the numeric Application ID for Discord desktop.
+**Connected** means that the local connection is ready. The last delivery
+time appears after an activity is acknowledged. Discord's activity privacy
+settings also control who can see your presence.
+
+AniPresence retries failed connections after 5, 10, 20 and then 30 seconds.
+**Repair connection** retries immediately and rebuilds the current activity.
+If **Both** is selected, **Partial** means only one channel is connected.
+Check the individual messages for Discord and Vencord. Older plugins may
+show **Waiting** until the first activity is sent. **Private** means that
+Incognito is blocking presence. Repair respects that privacy setting.
+
 ## Connected discovery and mobile access
 
-- Open **Discovery → For you** from the sidebar. Select a
+- Use **Browse** to search AniList and filter by genre, tag, studio, year,
+  season, format, status and country of origin. **Advanced** includes
+  seasonal picks, the weekly schedule, story search and a minimum score.
+  The origin filter describes production country; AniList does not provide
+  a complete catalogue of available audio tracks.
+- Open **Browse → Advanced → For you**. Select a
   section, inspect its explanation and give feedback. **Anime Universe →
   Taste DNA → Explore For you** opens the same results. See [weights, Gemini
   and troubleshooting](GEMINI.md). A Gemini key is optional.

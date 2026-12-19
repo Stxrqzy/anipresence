@@ -41,6 +41,108 @@ def make_controller(tmp_path):
     return ctrl
 
 
+def test_discord_reconnect_rebuilds_current_activity_per_channel(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(rpc_enabled=True, rpc_broadcast="both", discord_application_id="123")
+    connection = ctrl.presence_connection
+    sent, plugin = [], []
+
+    class Pipe:
+        is_connected = False
+        online = True
+        attempts = 0
+
+        def connect(self, app_id):
+            self.attempts += 1
+            if not self.online:
+                raise OSError("unavailable")
+            self.is_connected = True
+
+        def alive(self):
+            self.is_connected = self.online
+            return self.online
+
+        def discard(self):
+            self.is_connected = False
+
+        close = discard
+
+        def update(self, **kwargs):
+            assert kwargs["current"]()
+            sent.append(kwargs["details"])
+
+    pipe = ctrl.discord = Pipe()
+    monkeypatch.setattr(ctrl.vencord, "health", lambda: True)
+    monkeypatch.setattr(ctrl.vencord, "clear", lambda: None)
+    monkeypatch.setattr(ctrl.vencord, "send", lambda activity, *a, **kw: plugin.append(activity["details"]) or True)
+    assert connection.maintain()
+    ctrl.set_manual_presence("First")
+    ctrl._sync_manual()
+    assert sent == plugin == ["Watching: First"]
+    pipe.online = False
+    connection.next_check = 0
+    assert not connection.maintain()
+    ctrl._manual["title"] = "Second"
+    ctrl._sync_manual()
+    assert len(sent) == 1 and plugin[-1] == "Watching: Second"
+    assert ctrl.discord_connection()["state"] == "Partial"
+    assert "Second" not in str(ctrl.discord_connection())
+    connection.next_check = 0
+    assert not connection.maintain() and pipe.attempts == 2
+    pipe.online = True
+    connection.next_check = connection.retry["discord"] = 0
+    assert connection.maintain()
+    ctrl._sync_manual()
+    assert sent == plugin == ["Watching: First", "Watching: Second"]
+    ctrl.reconnect_discord()
+    assert pipe.is_connected and ctrl.discord_connection()["pending"]
+    assert connection.maintain() and pipe.attempts == 4
+    assert ctrl.discord_connection()["state"] == "Connected"
+    ctrl.cfg.set(rpc_enabled=False)
+    connection.maintain()
+    assert not pipe.is_connected and ctrl.discord_connection()["state"] == "Disabled"
+
+
+def test_presence_retries_preserve_privacy_and_reject_bad_id(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(rpc_enabled=True, rpc_broadcast="both", discord_application_id="invalid")
+    calls = []
+    monkeypatch.setattr(ctrl.discord, "connect", lambda _: pytest.fail("invalid ID sent"))
+    monkeypatch.setattr(ctrl.vencord, "health", lambda: None)
+    monkeypatch.setattr(ctrl.vencord, "clear", lambda: None)
+    monkeypatch.setattr(ctrl.vencord, "send", lambda *a, **k: calls.append(True) or True)
+    connection = ctrl.presence_connection
+    connection.maintain()
+    report = ctrl.discord_connection()["channels"]
+    assert report["discord"]["state"] == "Setup needed"
+    assert report["vencord"]["state"] == "Waiting"
+    ctrl._send_idle_presence()
+    assert calls == [True] and ctrl.discord_connection()["state"] == "Partial"
+    ctrl.set_incognito(True)
+    ctrl.reconnect_discord()
+    connection.maintain()
+    ctrl._send_idle_presence()
+    assert calls == [True] and ctrl.discord_connection()["state"] == "Private"
+
+
+def test_discord_failed_send_does_not_cache_success(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(rpc_enabled=True, discord_application_id="123")
+    def broken(*args):
+        raise BrokenPipeError
+    monkeypatch.setattr(ctrl, "_send_rpc", broken)
+    for count in range(3):
+        ctrl.presence_connection.retry.clear()
+        ctrl._send_idle_presence()
+        assert not ctrl._last_sent
+        assert ctrl.discord_connection()["state"] == ("Disconnected" if count == 2 else "Reconnecting")
+    assert "Retrying" in ctrl.detection_diagnostics()["rows"]["Discord RPC"]
+    ctrl.presence_connection.retry.clear()
+    monkeypatch.setattr(ctrl, "_send_rpc", lambda *args: None)
+    ctrl._send_idle_presence()
+    assert ctrl._last_sent["discord"] and ctrl.discord_connection()["channels"]["discord"]["last_send"]
+
+
 def test_reserved_bridge_port_repaired_and_provisioned(tmp_path, app, monkeypatch):
     from src.browser import extension
 

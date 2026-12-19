@@ -127,23 +127,12 @@ class StatusMenu(QMenu):
 
     def showEvent(self, event):
         super().showEvent(event)
-        # Capture only this application's content under the popup, once per opening.
-        owner = self.parentWidget().window()
-        local = owner.mapFromGlobal(self.mapToGlobal(QPoint()))
-        background = owner.grab(self.rect().translated(local))
-        self.frost = background.scaled(16, 22, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        from .frost import capture
+        self.frost = capture(self)
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 16, 16)
-        p.setClipPath(clip)
-        p.drawPixmap(self.rect(), self.frost)
-        p.fillPath(clip, QColor(248, 248, 252, 222) if self.light else QColor(20, 21, 29, 207))
-        p.setPen(QColor(125, 120, 140, 155) if self.light else QColor(255, 255, 255, 110))
-        p.drawPath(clip)
-        p.end()
+        from .frost import draw
+        draw(self, self.frost, self.light)
         super().paintEvent(event)
         painter = QPainter(self);painter.setRenderHint(QPainter.Antialiasing)
         for action in self.actions():
@@ -154,6 +143,17 @@ class StatusMenu(QMenu):
                 painter.setPen(QPen(color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                 path=QPainterPath(center+QPointF(-4,0));path.lineTo(center+QPointF(-1,3));path.lineTo(center+QPointF(5,-4))
                 painter.drawPath(path)
+
+
+def draw_star(painter, center):
+    star = QPainterPath()
+    for i in range(10):
+        angle = -math.pi/2+i*math.pi/5
+        radius = 6 if i%2 == 0 else 2.8
+        point = center+QPointF(math.cos(angle)*radius, math.sin(angle)*radius)
+        star.moveTo(point) if i == 0 else star.lineTo(point)
+    star.closeSubpath()
+    painter.fillPath(star, QColor("#f5d976"))
 
 
 class PosterDelegate(QStyledItemDelegate):
@@ -177,13 +177,14 @@ class PosterDelegate(QStyledItemDelegate):
         window = self.parent().window()
         raw = index.data(Qt.UserRole)
         entry = window._artwork.enrich(raw, priority=5)
-        area = QRectF(option.rect).adjusted(7, 5, -7, -33)
+        area = self.parent().poster_rect(option.rect)
         cover = entry.get("cover") or ""
         dpr = painter.device().devicePixelRatioF()
         pixmap = window._images.get(window._cover_cache_path(cover), math.ceil(area.width()*dpr), math.ceil(area.height()*dpr)) if cover else QPixmap()
         if pixmap.isNull() and cover:
             window._request_library_poster(cover)
-        key = (tuple(entry.get(field) for field in ("title", "title_english", "cover", "progress", "episodes", "mean_score", "status", "library_section","relation","season_year","suggestion_reason")),
+        key = (tuple(entry.get(field) for field in ("title", "title_english", "cover", "progress", "episodes", "mean_score", "status", "library_section","relation","season_year","suggestion_reason","format","airing_at","next_episode")),
+               tuple(entry.get("genres") or []),
                option.rect.width(),option.rect.height(),dpr,pixmap.cacheKey(),window._applied_theme,window.cfg.data.accent,option.font.key())
         if key not in self.frames:
             frame = QPixmap(math.ceil(option.rect.width()*dpr),math.ceil(option.rect.height()*dpr))
@@ -214,7 +215,8 @@ class PosterDelegate(QStyledItemDelegate):
 
     def _paint_card(self, painter, option, entry, pixmap):
         window = self.parent().window()
-        area = QRectF(option.rect).adjusted(7, 5, -7, -33)
+        area = self.parent().poster_rect(option.rect)
+        catalogue = self.parent().catalogue
         light = window._applied_theme == "light"
         accent = QColor(window.cfg.data.accent)
         p = painter; p.save(); p.setRenderHint(QPainter.Antialiasing)
@@ -229,11 +231,12 @@ class PosterDelegate(QStyledItemDelegate):
         gradient = QLinearGradient(0, area.top()+area.height()*.42, 0, area.bottom())
         gradient.setColorAt(0, QColor(0,0,0,0)); gradient.setColorAt(1, QColor(0,0,0,238))
         p.fillRect(area, gradient)
-        font = QFont(option.font); font.setPixelSize(14); font.setWeight(QFont.DemiBold)
+        font = QFont(option.font); font.setPixelSize(16 if catalogue else 14); font.setWeight(QFont.DemiBold)
         p.setFont(font); p.setPen(Qt.white)
         title = entry.get("title_english") or entry.get("title") or "Unknown"
         title_rect = area.adjusted(10, area.height()-65, -10, -35)
-        p.drawText(title_rect, Qt.AlignCenter, p.fontMetrics().elidedText(title, Qt.ElideRight, int(title_rect.width())))
+        align = Qt.AlignLeft | Qt.AlignVCenter if catalogue else Qt.AlignCenter
+        p.drawText(title_rect, align, p.fontMetrics().elidedText(title, Qt.ElideRight, int(title_rect.width())))
         font.setPixelSize(12); font.setWeight(QFont.Normal); p.setFont(font)
         count = entry.get("episodes")
         score = entry.get("mean_score")
@@ -242,38 +245,56 @@ class PosterDelegate(QStyledItemDelegate):
             text = f"{entry['genres'][0][:9]} · {count or '—'} eps"
         p.setPen(QColor("#f5d976") if score else QColor("#dad6e1"))
         meta = area.adjusted(8, area.height()-34, -8, -10)
-        if score:
+        if catalogue:
+            from datetime import datetime
+            genre = (entry.get("genres") or [entry.get("format") or "Anime"])[0]
+            text = f"{genre} · {count} eps" if count else genre
+            if entry.get("airing_at"):
+                text = f"Ep {entry.get('next_episode') or '?'} · {datetime.fromtimestamp(entry['airing_at']):%a %H:%M}"
+            p.setPen(QColor("#edeaf3"))
+            info = meta.adjusted(2, 0, -44 if score else -2, 0)
+            if count and not entry.get("airing_at") and p.fontMetrics().horizontalAdvance(text) > info.width():
+                text = f"{count} eps"
+            p.drawText(info, align, p.fontMetrics().elidedText(text, Qt.ElideRight, int(info.width())))
+            if score:
+                p.setPen(QColor("#ffda62"))
+                font.setBold(True)
+                p.setFont(font)
+                rating = f"{score/10:.1f}"
+                draw_star(p, QPointF(meta.right()-12-p.fontMetrics().horizontalAdvance(rating), meta.center().y()))
+                p.drawText(meta.adjusted(0,0,-2,0), Qt.AlignVCenter | Qt.AlignRight, rating)
+        elif score:
             rating = f"{score/10:.1f}"
             width = p.fontMetrics().horizontalAdvance(text)
             total = width + 29 + p.fontMetrics().horizontalAdvance(rating)
             x = meta.center().x()-total/2
             p.drawText(QRectF(x, meta.top(), width, meta.height()), Qt.AlignVCenter, text)
-            star = QPainterPath()
             center = QPointF(x+width+16, meta.center().y())
-            for i in range(10):
-                angle = -math.pi/2+i*math.pi/5
-                radius = 6 if i%2 == 0 else 2.8
-                point = center+QPointF(math.cos(angle)*radius, math.sin(angle)*radius)
-                star.moveTo(point) if i == 0 else star.lineTo(point)
-            star.closeSubpath(); p.fillPath(star, QColor("#f5d976"))
+            draw_star(p, center)
             p.drawText(QRectF(x+width+29,meta.top(),40,meta.height()),Qt.AlignVCenter,rating)
         else:
             p.drawText(meta, Qt.AlignCenter, text)
         badge = QRectF(area.right()-46, area.top()+12, 34,34)
         p.save()
-        frost_clip = QPainterPath(); frost_clip.addRoundedRect(badge, 12, 12)
+        radius = 17 if catalogue else 12
+        frost_clip = QPainterPath(); frost_clip.addRoundedRect(badge, radius, radius)
         p.setClipPath(frost_clip, Qt.IntersectClip)
         if not pixmap.isNull():
             blurred = pixmap.scaled(18, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             draw_filled_pixmap(p, area, blurred, 20)
         sheen = QLinearGradient(badge.topLeft(), badge.bottomRight())
         sheen.setColorAt(0, QColor(255,255,255,215)); sheen.setColorAt(1, QColor(235,240,247,165))
+        if catalogue:
+            sheen.setColorAt(0, QColor(31,32,44,202)); sheen.setColorAt(1, QColor(10,10,17,215))
         p.fillRect(badge, sheen); p.restore()
-        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255,255,255,150),1)); p.drawRoundedRect(badge,12,12)
-        p.setPen(QPen(QColor("#20232d"), 1.8,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255,255,255,85 if catalogue else 150),1)); p.drawRoundedRect(badge,radius,radius)
+        p.setPen(QPen(QColor("white" if catalogue else "#20232d"), 1.8,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
         status = entry.get("library_section")
         draw_status(p, badge.center(), entry.get("status") or status)
         p.setClipping(False)
+        if catalogue:
+            p.restore()
+            return
         from PySide6.QtWidgets import QStyle
         if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
             p.setPen(QPen(accent.lighter(125),2));p.setBrush(Qt.NoBrush);p.drawRoundedRect(area,20,20)
@@ -295,8 +316,9 @@ class PosterDelegate(QStyledItemDelegate):
 
 class PosterGrid(QListWidget):
     status_requested = Signal(object, object)
-    def __init__(self):
+    def __init__(self, catalogue=False):
         super().__init__()
+        self.catalogue = catalogue
         self.setViewMode(QListView.IconMode)
         self.setMovement(QListView.Static)
         self.setResizeMode(QListView.Adjust)
@@ -322,12 +344,15 @@ class PosterGrid(QListWidget):
         width,height=self.gridSize().width(),self.gridSize().height()
         columns=max(1,self.viewport().width()//max(1,width))
         for i in range(columns*2):
-            rect=QRectF(i%columns*width+7,i//columns*height+5,width-14,height-38)
+            rect=self.poster_rect(QRectF(i%columns*width,i//columns*height,width,height))
             artwork_placeholder(p,rect,light)
         p.end()
 
+    def poster_rect(self, rect):
+        return QRectF(rect).adjusted(7, 5, -7, -15 if self.catalogue else -33)
+
     def badge_rect(self, item):
-        area = QRectF(self.visualItemRect(item)).adjusted(7,5,-7,-33)
+        area = self.poster_rect(self.visualItemRect(item))
         return QRectF(area.right()-46,area.top()+12,34,34)
 
     def mousePressEvent(self, event):
@@ -357,10 +382,11 @@ class PosterGrid(QListWidget):
         self.reflow()
 
     def reflow(self):
-        columns = max(1, min(8, self.viewport().width()//210))
+        columns = max(1, min(10, round(self.viewport().width()/225))) if self.catalogue else max(1, min(8, self.viewport().width()//210))
         # Leave room for Qt's icon-mode wrapping/scrollbar layout margins.
-        width = max(140, (self.viewport().width()-24)//columns)
-        self.setGridSize(QSize(width, int((width-14)*1.5)+38))
+        width = max(140, (self.viewport().width()-(4 if self.catalogue else 24))//columns)
+        height = int((width-14)*1.27)+20 if self.catalogue else int((width-14)*1.5)+38
+        self.setGridSize(QSize(width, height))
         self.doItemsLayout()
 
 

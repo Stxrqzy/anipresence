@@ -1069,6 +1069,55 @@ def test_presence_designer_save(make_window):
     designer.close();designer.deleteLater()
 
 
+def test_top_navigation_and_catalogue_reflow_without_rebuilding(make_window, monkeypatch):
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import Qt
+    app, window = make_window(smooth_animations=False, rpc_enabled=True, discord_application_id="123")
+    window.show()
+    panel = window._browse
+    monkeypatch.setattr(panel.task, "submit", lambda *args: None)
+    window._navigate(1)
+    panel.search.setText("Example")
+    window.experience.navigation.setCurrentIndex(1)
+    app.processEvents()
+    nav = window._topbar.nav
+    assert ConfigManager(window.cfg.path).data.navigation_layout == "top"
+    assert window._sidebar.isHidden() and window._page_heading.isHidden()
+    assert nav.isVisible() and nav.active == 1 and window._browse is panel
+    for width in (600, 720, 780, 950, 1000, 1120, 1220, 1300, 1360, 1450, 1510, 1640, 1770):
+        window.resize(width, 740)
+        app.processEvents()
+        assert window.title_bar.minimumSizeHint().width() <= width
+        widgets = [panel.search, panel.sort, *panel.fields, panel.filters_button]
+        for i, widget in enumerate(widgets):
+            assert panel.filter_bar.rect().contains(widget.geometry())
+            assert all(not widget.geometry().intersects(other.geometry()) for other in widgets[:i])
+    panel.controls["genre"].showPopup()
+    app.processEvents()
+    popup = panel.controls["genre"].view().window()
+    assert popup.testAttribute(Qt.WA_TranslucentBackground) and not popup._backdrop.frost.isNull()
+    panel.controls["genre"].hidePopup()
+    panel.filters_button.click()
+    assert panel.filter_box.isVisible()
+    panel.discovery_buttons["seasonal"].click()
+    assert panel.filter_box.isHidden() and panel.filters()["season"]
+    window.cfg.set(smooth_animations=True)
+    QTest.mouseMove(nav.buttons[2])
+    QTest.mouseMove(nav.buttons[4])
+    assert "hover" in nav.lines and nav.active == 1
+    nav.buttons[2].click()
+    assert nav.active == 2 and window._page_heading.isHidden()
+    assert nav.animations["active"].state() == QAbstractAnimation.Running
+    window.cfg.set(smooth_animations=False)
+    window.discord_chip.click()
+    app.processEvents()
+    assert window.discord_card.isVisible() and window._page_heading.isHidden()
+    window.discord_card.repair.click()
+    assert window.controller.discord_connection()["pending"]
+    window.experience.navigation.setCurrentIndex(0)
+    assert not nav.isVisible() and window._page_heading.isVisible() and window._sidebar.isVisible()
+
+
 def test_seasonal_browse_and_companion_fit_narrow_window(make_window, monkeypatch):
     app, window = make_window(ui_layout="cinema", smooth_animations=False)
     panel = window._browse

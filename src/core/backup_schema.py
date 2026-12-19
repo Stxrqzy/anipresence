@@ -7,7 +7,7 @@ from .media import MediaKey
 
 PREFERENCE_TYPES = {}
 for kind, names in (
-        (str, "theme artwork_theme accent font_family ui_layout sidebar_mode performance_profile touch_mode "
+        (str, "theme artwork_theme accent font_family ui_layout navigation_layout sidebar_mode performance_profile touch_mode "
               "hotkey_toggle hotkey_pause hotkey_clear hotkey_next hotkey_bookmark hotkey_incognito"),
         (bool, "compact sidebar_hidden tv_mode controller_navigation dashboard_migrated spoiler_protection "
                "spoiler_synopsis spoiler_episode_titles spoiler_episode_images spoiler_episode_descriptions "
@@ -67,6 +67,8 @@ def _validate(value):
     for key, setting in prefs.items():
         if type(setting) is not PREFERENCE_TYPES[key]:
             raise ValueError("Invalid preference: "+key)
+    if prefs.get("navigation_layout", "sidebar") not in ("sidebar", "top"):
+        raise ValueError("Invalid navigation layout")
     from .dashboard import validate_layout
     for layout in prefs.get("dashboard_layouts", {}).values():
         validate_layout(layout)

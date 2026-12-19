@@ -1,9 +1,7 @@
 import definePlugin from "@utils/types";
-import { findByProps } from "@webpack";
+import { FluxDispatcher } from "@webpack/common";
 import { definePluginSettings } from "@api/Settings";
 import { OptionType } from "@utils/types";
-
-import { consumeLatest } from "./native";
 
 const PLUGIN_NAME = "AniPresence";
 
@@ -15,7 +13,33 @@ export const settings = definePluginSettings({
     },
 });
 
-const dispatcher = findByProps("dispatch", "subscribe");
+type Native = {
+    openServer(port: number): Promise<void>;
+    consumeLatest(): Promise<{ clear?: boolean } | null>;
+    closeServer(): Promise<void>;
+};
+const helpers = () => VencordNative.pluginHelpers[PLUGIN_NAME] as Native;
+let timer: ReturnType<typeof setInterval> | undefined;
+let generation = 0;
+let busy = false;
+
+async function drain(session: number) {
+    if (busy) return;
+    busy = true;
+    try {
+        const payload = await helpers().consumeLatest();
+        if (session !== generation || !payload) return;
+        FluxDispatcher.dispatch({
+            type: "LOCAL_ACTIVITY_UPDATE",
+            socketId: PLUGIN_NAME,
+            activity: payload.clear ? null : payload,
+        });
+    } catch (err) {
+        console.error("[AniPresence] activity dispatch failed", err);
+    } finally {
+        busy = false;
+    }
+}
 
 export default definePlugin({
     name: PLUGIN_NAME,
@@ -26,50 +50,23 @@ export default definePlugin({
     settings,
     dependencies: [],
 
-    start() {
-        const native = VencordNative.pluginHelpers[PLUGIN_NAME] as {
-            openServer?: (port: number) => void;
-            consumeLatest?: () => unknown;
-        };
+    async start() {
+        const session = ++generation;
         try {
-            native?.openServer?.(settings.store.port);
+            await helpers().openServer(settings.store.port);
+            if (session === generation) timer = setInterval(() => drain(session), 750);
         } catch (err) {
             console.error("[AniPresence] local server failed to start", err);
         }
-
-        this._drain = () => this._drainLatest(native);
-        this._timer = setInterval(this._drain, 750);
     },
 
-    _drainLatest(native: { consumeLatest?: () => unknown }) {
-        if (!dispatcher) return;
-        let payload: unknown = null;
+    async stop() {
+        ++generation;
+        clearInterval(timer);
+        timer = undefined;
+        FluxDispatcher.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", socketId: PLUGIN_NAME, activity: null });
         try {
-            payload = (native?.consumeLatest ?? consumeLatest)();
-        } catch (err) {
-            console.error("[AniPresence] drain failed", err);
-            return;
-        }
-        if (payload === null || payload === undefined) return;
-
-        if (payload && (payload as any).clear) {
-            dispatcher.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", activity: null });
-            return;
-        }
-        dispatcher.dispatch({
-            type: "LOCAL_ACTIVITY_UPDATE",
-            activity: payload,
-        });
-    },
-
-    stop() {
-        clearInterval(this._timer);
-        this._timer = undefined;
-        const native = VencordNative.pluginHelpers[PLUGIN_NAME] as {
-            closeServer?: () => void;
-        };
-        try {
-            native?.closeServer?.();
+            await helpers().closeServer();
         } catch (err) {
             console.error("[AniPresence] plugin stop failed", err);
         }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.2.4
+
+- Discord reconnects after a restart, including while idle. Click the status
+  indicator for repair, retry timing, and separate Discord and Vencord results.
+- Switch between **Sidebar** and **Top bar** in **Settings → Experience**.
+  The top bar removes page banners and includes animated navigation, search,
+  connection status, notifications and account switching.
+- Browse now puts search, filters and poster cards first. Open **Advanced**
+  for discovery modes, personalized recommendations and more filters.
+- Frosted dropdowns follow the light and dark themes. Library groups
+  **Next airing** and **Refresh** together, and **Refresh AniList** sits
+  alongside the Watch history heading.
+
 ## 4.2.3
 
 - The browser indicator now shows which browser is reporting playback.
