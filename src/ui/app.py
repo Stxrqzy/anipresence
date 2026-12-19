@@ -122,7 +122,6 @@ from ..urlnav import increment_episode_url
 
 BROWSER_INDEX = {"chrome": 0, "brave": 1, "edge": 2, "opera": 3}
 BROWSER_VALUE = {v: k for k, v in BROWSER_INDEX.items()}
-BROWSER_NAMES = {"chrome": "Chrome", "brave": "Brave", "edge": "Edge", "opera": "Opera"}
 
 THEME_INDEX = {"dark": 0, "light": 1, "system": 2, "oled": 3}
 THEME_VALUE = {v: k for k, v in THEME_INDEX.items()}
@@ -848,8 +847,6 @@ class MainWindow(QMainWindow):
         self._fade_anim = None
         self._closing_fade = False       # close button started the fade-out
         self._native_styles_applied = False  # showEvent ran the style patch once
-        # Header elements hidden at narrow widths (see _update_header_for_width).
-        self._header_hid_chips = False
         # Borderless window: we draw our own title bar and window controls.
         # WindowMinimizeButtonHint keeps WS_MINIMIZEBOX so the Windows taskbar
         # button can still minimize the window (click taskbar icon to toggle).
@@ -885,7 +882,7 @@ class MainWindow(QMainWindow):
         self._restore_window_state()
         self._system_refresh.start()
         self._diagnostics_timer = QTimer(self)
-        self._diagnostics_timer.setInterval(3000)
+        self._diagnostics_timer.setInterval(1500)
         self._diagnostics_timer.timeout.connect(self._refresh_extension_diagnostics)
         self._diagnostics_timer.start()
         self._airing_timer = QTimer(self)
@@ -1073,14 +1070,9 @@ class MainWindow(QMainWindow):
             self._sidebar_layout.setSpacing(6 if self.height()<800 else 8)
             self._reflow_controls()
             self._update_layout_spacing()
-        if w < 820 and not self._header_hid_chips:
-            self.chrome_chip.hide()
-            self.discord_chip.hide()
-            self._header_hid_chips = True
-        elif w >= 820 and self._header_hid_chips:
-            self.chrome_chip.show()
-            self.discord_chip.show()
-            self._header_hid_chips = False
+        self.chrome_chip.reflow()
+        self.discord_chip.setVisible(w >= 960)
+        self._header_layout.setSpacing(5 if w < 760 else 10)
         active = self.controller.active_anilist_account
         self._sidebar_account.setText(f"{active or 'Default profile'}\nAniList · Accounts")
         self._sidebar_account.setAccessibleName(f"{active or 'Default profile'} · Switch accounts")
@@ -1307,7 +1299,6 @@ class MainWindow(QMainWindow):
         self._brand.setToolTip(f"AniPresence {__version__} · About")
         self._brand.setCursor(Qt.PointingHandCursor)
         self._brand.mousePressEvent = lambda _event: self._on_about()
-        header.addStretch(1)
         self.sidebar_toggle = QPushButton("Sidebar")
         self.sidebar_toggle.setObjectName("ghost");self.sidebar_toggle.setCheckable(True)
         self.sidebar_toggle.clicked.connect(self._toggle_sidebar)
@@ -1316,6 +1307,7 @@ class MainWindow(QMainWindow):
         self.quick_search_button.setObjectName("ghost")
         self.quick_search_button.clicked.connect(self._open_quick_search)
         header.addWidget(self.quick_search_button)
+        header.addStretch(1)
         self.notifications_button = QPushButton("Inbox")
         self.notifications_button.setObjectName("ghost")
         self.notifications_button.setAccessibleName("Open Notifications")
@@ -1329,12 +1321,10 @@ class MainWindow(QMainWindow):
         self.bridge.recent.connect(self._refresh_incognito)
         self._refresh_incognito()
 
-        self.chrome_chip = QLabel(
-            f"{BROWSER_NAMES.get(self.cfg.data.browser, 'Chrome')} · …"
-        )
-        self.chrome_chip.setObjectName("chipBad")
-        self.chrome_chip.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.discord_chip = QLabel("Discord: ...")
+        from .browser_connection import ConnectionButton
+        self.chrome_chip = ConnectionButton(self)
+        self.discord_chip = QLabel("Discord · …")
+        self.discord_chip.setTextFormat(Qt.PlainText)
         self.discord_chip.setObjectName("chipBad")
         self.discord_chip.setAttribute(Qt.WA_TransparentForMouseEvents)
         header.addWidget(self.chrome_chip)
@@ -1608,7 +1598,6 @@ class MainWindow(QMainWindow):
 
         self.rpc_check = Toggle("Enable Discord RPC")
         self.detection_check = Toggle("Enable auto detection")
-        self.auto_chrome_check = Toggle("Auto-launch browser")
         self.tray_check = Toggle("Minimize to tray on close")
         self.startup_check = Toggle("Start with Windows")
         self.privacy_check = Toggle("Privacy mode (hide URLs in log)")
@@ -1633,7 +1622,7 @@ class MainWindow(QMainWindow):
             "They still appear in the app's own history and stats."
         )
         boxes = [
-            self.rpc_check, self.detection_check, self.auto_chrome_check,
+            self.rpc_check, self.detection_check,
             self.tray_check, self.startup_check, self.privacy_check,
             self.compact_check, self.idle_check, self.mica_check,
             self.cinematic_check, self.hide_adult_check,
@@ -1786,16 +1775,20 @@ class MainWindow(QMainWindow):
         self._content_layout = content
         content.setSpacing(0)
         self._page_heading = IllustratedHeader()
-        heading = QVBoxLayout(self._page_heading)
+        heading = QHBoxLayout(self._page_heading)
         heading.setContentsMargins(20, 20, 20, 16)
-        heading.setSpacing(4)
+        heading.setSpacing(12)
+        captions = QVBoxLayout()
+        captions.setSpacing(4)
         self._page_title = QLabel()
         self._page_title.setObjectName("pageTitle")
         self._page_description = QLabel()
         self._page_description.setObjectName("pageDescription")
         self._page_description.setWordWrap(True)
-        heading.addWidget(self._page_title)
-        heading.addWidget(self._page_description)
+        captions.addWidget(self._page_title)
+        captions.addWidget(self._page_description)
+        heading.addLayout(captions, 1)
+        heading.addWidget(self._cinema_overview.customize_button)
         content.addWidget(self._page_heading)
         content.addWidget(self.stack, 1)
         body.addLayout(content, 1)
@@ -1811,6 +1804,7 @@ class MainWindow(QMainWindow):
             icon = {self._extensions_tab_index: 9, self._assistant_tab_index: 13}.get(i, i)
             button.setIcon(navigation_icon(icon, color))
         self._page_title.setText(self._page_names[index])
+        self._cinema_overview.customize_button.setVisible(index == 0)
         self._page_description.setText(self._page_descriptions[index])
         if self.stack.currentWidget() is self._details:
             self._page_title.setText("Anime details")
@@ -1912,7 +1906,8 @@ class MainWindow(QMainWindow):
         self._content_layout.setSpacing(16)
         self._page_heading.layout().setContentsMargins(gutter, 16, gutter, 16)
         self._header_layout.setContentsMargins(inset, 8, inset, 0)
-        self._page_heading.setFixedHeight(112)
+        self._page_heading.setFixedHeight(94 if self.height() < 700 else 112)
+        self._cinema_overview.customize_button.setText("Customize" if self.width() < 900 else "Customize dashboard")
         self._brand.setFixedHeight(52 if self.height() < 800 else 80)
         self.theme_combo.setFixedWidth(120)
         self.accent_combo.setFixedWidth(180)
@@ -2283,8 +2278,6 @@ class MainWindow(QMainWindow):
         cc = QVBoxLayout(conn)
         cc.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
         cc.setSpacing(10)
-        cc.addWidget(self._field_label("DISCORD & BROWSER"))
-
         cc.addWidget(self._field_label("DISCORD APPLICATION ID"))
         id_row = QHBoxLayout()
         id_row.setSpacing(8)
@@ -2323,10 +2316,10 @@ class MainWindow(QMainWindow):
         grid.setSpacing(14)
         col1 = QVBoxLayout()
         col1.setSpacing(6)
-        col1.addWidget(self._field_label("BROWSER"))
+        col1.addWidget(self._field_label("FALLBACK BROWSER"))
         self.browser_combo = QComboBox()
         self.browser_combo.addItems(["Chrome", "Brave", "Edge", "Opera"])
-        self.browser_combo.setToolTip("Which browser to launch/connect to.")
+        self.browser_combo.setToolTip("Browser for remote debugging and standalone playback windows. Bridge detects the reporting browser automatically.")
         col1.addWidget(self.browser_combo)
 
         col2 = QVBoxLayout()
@@ -2343,6 +2336,14 @@ class MainWindow(QMainWindow):
 
         grid.addLayout(col1, 1)
         grid.addLayout(col2, 1)
+        from .browser_connection import ConnectionCard
+        self.connection_card = ConnectionCard(self)
+        cc.insertWidget(0, self.connection_card)
+        self.debug_fallback = QCheckBox("Use remote debugging if Bridge disconnects")
+        self.debug_fallback.setToolTip("Optional: check the local debugging port only while Bridge is offline.")
+        cc.addWidget(self.debug_fallback)
+        self.auto_chrome_check = QCheckBox("Launch the fallback browser automatically")
+        cc.addWidget(self.auto_chrome_check)
         cc.addLayout(grid)
         layout.addWidget(conn)
 
@@ -2578,7 +2579,7 @@ class MainWindow(QMainWindow):
 
         mm = cc
         port_row = QHBoxLayout()
-        port_label = QLabel("Chrome debugging port")
+        port_label = QLabel("Fallback debugging port")
         port_label.setObjectName("sectionLabel")
         port_row.addWidget(port_label, 1)
         self.port_spin = QSpinBox()
@@ -2882,23 +2883,17 @@ class MainWindow(QMainWindow):
                                               and self.cfg.data.anilist_sync_enabled))
 
     def _refresh_extension_diagnostics(self):
+        info = self.controller.browser_connection()
+        self.chrome_chip.refresh(info)
+        self.connection_card.refresh(info)
         self._detection_diagnostics.set_report(self.controller.detection_diagnostics())
-        d = self.controller.extension.diagnostics()
+        d = info
         last = time.strftime('%H:%M:%S', time.localtime(d['last_report'])) if d['last_report'] else 'Never'
         lines = [f"Bridge: {'listening' if d['running'] else 'stopped'} on port {d['port']}",
                  f"Extension: {'connected' if d['connected'] else 'not reporting'} · Last report: {last}",
                  f"Installed/worker version: {d['version'] or 'unknown'} · Required: {d['expected']}",
                  f"Open-tab readers: {', '.join(d['readers']) or 'none'}"]
-        if not d['running'] and self.cfg.data.extension_enabled:
-            lines.append('If Bridge stays stopped, check the technical log for port errors and restart AniPresence.')
-        elif d['rejected']:
-            lines.append('Token mismatch: reload the extension or check its Options page.')
-        elif d['connected'] and d['version'] and d['version'] != d['expected']:
-            lines.append('Reload/update AniPresence Bridge in your browser’s extensions page, then refresh watching tabs.')
-        elif d['connected'] and any(v != d['expected'] for v in d['readers']):
-            lines.append('Old content script detected: refresh your watching tabs.')
-        elif not d['connected']:
-            lines.append('Enable AniPresence Bridge and open/refresh an anime tab.')
+        lines.append(info["hint"])
         self.extension_diagnostics.setText('\n'.join(lines))
 
     def _open_detection_diagnostics(self):
@@ -2914,6 +2909,11 @@ class MainWindow(QMainWindow):
 
     def _on_port_changed(self, value):
         self.cfg.set(chrome_debugging_port=value)
+
+    def _configure_debug_fallback(self, enabled):
+        self.cfg.set(remote_debugging_fallback=enabled)
+        self.port_spin.setEnabled(enabled)
+        self.auto_chrome_check.setEnabled(enabled)
 
     def _poll_activity(self):
         if self.isVisible() and self.stack.currentWidget() in (self._cinema_history, self._cinema_stats):
@@ -3371,6 +3371,7 @@ class MainWindow(QMainWindow):
 
         self.rpc_check.toggled.connect(lambda on: self._on_rpc_toggled(on))
         self.detection_check.toggled.connect(lambda on: self.cfg.set(detection_enabled=on))
+        self.debug_fallback.toggled.connect(self._configure_debug_fallback)
         self.auto_chrome_check.toggled.connect(lambda on: self.cfg.set(chrome_auto_launch=on))
         self.tray_check.toggled.connect(lambda on: self.cfg.set(minimize_to_tray=on))
         self.startup_check.toggled.connect(self._on_startup_toggled)
@@ -3428,6 +3429,9 @@ class MainWindow(QMainWindow):
                 widget.setChecked(value)
         load(self.rpc_check, self.cfg.data.rpc_enabled)
         load(self.detection_check, self.cfg.data.detection_enabled)
+        load(self.debug_fallback, self.cfg.data.remote_debugging_fallback)
+        self.port_spin.setEnabled(self.cfg.data.remote_debugging_fallback)
+        self.auto_chrome_check.setEnabled(self.cfg.data.remote_debugging_fallback)
         load(self.auto_chrome_check, self.cfg.data.chrome_auto_launch)
         load(self.tray_check, self.cfg.data.minimize_to_tray)
         load(self.privacy_check, self.cfg.data.privacy_mode)
@@ -3529,6 +3533,8 @@ class MainWindow(QMainWindow):
         self._page_heading.update()
         self._sidebar.update()
         self._theme_settings.refresh()
+        self.connection_card.refresh(self.controller.browser_connection())
+        self._render_browser_chip()
         self._brand.configure(self.cfg.data.accent, self._applied_theme)
         self._library_modern.configure(self._applied_theme == "light")
         if self._details.isVisible():
@@ -3960,18 +3966,12 @@ class MainWindow(QMainWindow):
                                     "Open detection diagnostics to review the current connection.", "diagnostics")
 
     def _render_browser_chip(self):
-        """Paint the connection chip with the currently selected browser's name."""
-        browser = BROWSER_NAMES.get(self.cfg.data.browser, "Chrome")
-        connected = self._prev_chrome_ok if self._prev_chrome_ok is not None else False
-        text = self._last_chrome_status or "…"
-        # The selected debug browser can differ from the one running Bridge.
-        self.chrome_chip.setText(text if text.startswith("Bridge · ") else f"{browser} · {text}")
-        self.chrome_chip.setObjectName("chipOk" if connected else "chipBad")
-        self.chrome_chip.style().unpolish(self.chrome_chip)
-        self.chrome_chip.style().polish(self.chrome_chip)
+        self.chrome_chip.refresh(self.controller.browser_connection())
 
     def _on_discord_status(self, text, connected):
-        self.discord_chip.setText(f"Discord · {text}")
+        self.discord_chip.setToolTip(text)
+        status = text if len(text) <= 18 else ("Connected" if connected else "Offline")
+        self.discord_chip.setText(f"Discord · {status}")
         self.discord_chip.setObjectName("chipOk" if connected else "chipBad")
         self.discord_chip.style().unpolish(self.discord_chip)
         self.discord_chip.style().polish(self.discord_chip)

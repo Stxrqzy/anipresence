@@ -71,6 +71,88 @@ def test_reserved_bridge_port_repaired_and_provisioned(tmp_path, app, monkeypatc
         ctrl.extension.stop()
 
 
+def test_connection_maintenance_recovers_listener_and_pairing_without_reset(tmp_path, app, monkeypatch):
+    from src.browser import extension
+    from anipresence_sdk import packages
+    ctrl = make_controller(tmp_path)
+    monkeypatch.setattr("src.core.controller.__file__", str(tmp_path / "src/core/controller.py"))
+    file = tmp_path / "browser-extension/settings.json"
+    token = ctrl.extension.token
+    try:
+        with monkeypatch.context() as failure:
+            def blocked(*args):
+                raise PermissionError(13, "Reserved port")
+            failure.setattr(extension, "_BridgeServer", blocked)
+            ctrl._maintain_extension()
+            assert not ctrl.extension.running and not file.exists()
+            assert "Retrying" in ctrl.browser_connection()["hint"]
+        with monkeypatch.context() as failure:
+            failure.setattr(packages, "atomic_write", blocked)
+            ctrl._bridge_check_at = 0
+            ctrl._maintain_extension()
+            assert "permissions" in ctrl.browser_connection()["hint"]
+        listener = ctrl.extension._server
+        ctrl._bridge_check_at = 0
+        ctrl._maintain_extension()
+        expected = {"bridgePort": ctrl.extension.bound_port, "bridgeToken": token}
+        assert json.loads(file.read_bytes()) == expected
+        ctrl.extension.note_activity("Edge")
+        file.write_text("{}")
+        ctrl._bridge_check_at = 0
+        ctrl._maintain_extension()
+        assert json.loads(file.read_bytes()) == expected
+        file.unlink()
+        ctrl.repair_bridge()
+        assert ctrl.browser_connection()["repairing"] and not file.exists()
+        ctrl._maintain_extension()
+        assert ctrl.extension._server is listener
+        assert json.loads(file.read_bytes()) == expected
+        ctrl.extension.note_activity("Chrome")
+        assert not ctrl.browser_connection()["repairing"]
+        assert ctrl.browser_connection()["state"] == "Waiting for video"
+        assert token not in str(ctrl.browser_connection())
+    finally:
+        ctrl.extension.stop()
+
+
+def test_extension_precedes_opt_in_debugging_even_when_idle(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    probes = []
+    monkeypatch.setattr(ctrl.chrome, "is_available", lambda: probes.append(ctrl.chrome.port) or True)
+    monkeypatch.setattr(ctrl.chrome, "launch", lambda: pytest.fail("unexpected auto-launch"))
+    monkeypatch.setattr(ctrl.chrome, "discover", lambda: [])
+    ctrl.cfg.set(chrome_auto_launch=True)
+    ctrl._tick()
+    ctrl.cfg.set(detection_enabled=False)
+    ctrl._tick()
+    assert not probes
+    ctrl.cfg.set(detection_enabled=True, remote_debugging_fallback=True, chrome_debugging_port=9211)
+    ctrl._tick()
+    assert probes == [9211] and ctrl.browser_connection()["fallback"]
+    ctrl.extension.note_activity("Edge")
+    ctrl._tick()
+    assert probes == [9211] and not ctrl.browser_connection()["fallback"]
+    assert ctrl.detection_diagnostics()["rows"]["Browser"] == "Edge"
+
+
+def test_active_browser_precedes_other_heartbeats_and_configured_browser(tmp_path, app, monkeypatch):
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(browser="brave")
+    monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (None, 0.0))
+    ctrl.extension.report(dict(_payload(), tab="Chrome:7", sampleAgeMs=0), "Chrome")
+    ctrl.extension.note_activity("Firefox")
+    ctrl._tick()
+    assert ctrl.browser_connection()["state"] == "Connected"
+    assert ctrl.browser_connection()["name"] == "Chrome"
+    assert ctrl.detection_diagnostics()["rows"]["Browser"] == "Chrome"
+    assert ctrl._current.detection.video.tab_id == "Chrome:7"
+    ctrl.extension.prune_all()
+    ctrl.extension.report(dict(_payload(), tab="7", browser="Edge"))
+    ctrl._tick()
+    assert ctrl.browser_connection()["name"] == "Bridge"
+    assert ctrl.detection_diagnostics()["rows"]["Browser"] == "Extension browser"
+
+
 def test_idle_bridge_keeps_connection_but_never_reuses_stale_video(tmp_path, app, monkeypatch):
     ctrl = make_controller(tmp_path)
     ctrl.cfg.set(chrome_auto_launch=True)

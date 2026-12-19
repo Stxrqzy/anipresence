@@ -162,10 +162,18 @@ class Hero(QFrame):
                 window._request_library_poster(self.url)
             else:
                 draw_filled_pixmap(p, rect, pm, 14)
+        else:
+            from .theme_art import theme_art, theme_definition
+            theme = theme_definition(window.cfg.data)
+            pm = theme_art(window.cfg.data.artwork_theme, custom=theme)
+            if not pm.isNull():
+                p.setOpacity(1 - theme.get("transparency", {}).get("top_banner", 0) / 100)
+                draw_filled_pixmap(p, rect, pm, 14)
+                p.setOpacity(1)
         veil = QLinearGradient(0, 0, self.width(), 0)
         base.setAlpha(240); veil.setColorAt(0, base)
         base.setAlpha(200); veil.setColorAt(.55, base)
-        base.setAlpha(100); veil.setColorAt(1, base)
+        base.setAlpha(100 if self.url else 22); veil.setColorAt(1, base)
         p.fillRect(rect, veil)
 
 

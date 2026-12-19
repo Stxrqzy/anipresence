@@ -30,7 +30,8 @@ class Config:
     discord_application_id: str = ""
     chrome_debugging_port: int = 9222
     poll_interval_seconds: float = 5.0
-    chrome_auto_launch: bool = True
+    remote_debugging_fallback: bool = False
+    chrome_auto_launch: bool = False
     browser: str = "chrome"
     chrome_path: str = ""
     anilist_cache_ttl_days: int = 7

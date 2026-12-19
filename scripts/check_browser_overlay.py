@@ -254,18 +254,28 @@ def main():
                             return connection
                         connection.close()
                 worker = wait(extension_worker, "extension worker")
+                family = "Chrome" if chrome else "Edge"
+                assert bridge.diagnostics()["browsers"] == [family]
+                assert all(tab.startswith(family + ":") for tab, _ in bridge.live_tabs())
                 panel_url = evaluate(worker, "chrome.runtime.getURL('panel.html')")
                 def panel_target(exclude=None):
                     return next((t for t in targets() if t["url"] == panel_url and t["id"] != exclude), None)
                 def panel_socket(item):
                     connection = create_connection(item["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
                     sockets.append(connection)
-                    wait(lambda: evaluate(connection, "document.querySelector('#title')?.textContent === 'Local test fixture'"),
+                    # Chrome exposes the side-panel document before it has a viewport.
+                    wait(lambda: evaluate(connection, "innerWidth > 0 && innerHeight > 0 && "
+                                         "document.querySelector('#title')?.textContent === 'Local test fixture'"),
                          "authenticated panel state")
+                    assert evaluate(connection, "document.querySelector('#browser').textContent") == family + " Bridge"
                     return connection
                 evaluate(worker, "chrome.action.openPopup().then(()=>true)")
                 popup = wait(panel_target, "browser action popup")
                 popup_ws = panel_socket(popup)
+                wait(lambda: evaluate(popup_ws, "innerWidth >= 360 && document.body.scrollWidth <= innerWidth"),
+                     "toolbar popup fits its content")
+                screenshot = call(popup_ws, "Page.captureScreenshot", {"format": "png"})["data"]
+                (args.output / "popup.png").write_bytes(base64.b64decode(screenshot))
                 click(popup_ws, "Open details")
                 wait(lambda: commands.count("openDetails") == 3, "popup details with overlay disabled")
                 wait(lambda: evaluate(popup_ws, "document.querySelector('#notice').textContent === 'Done'"),
@@ -274,6 +284,8 @@ def main():
                 wait(lambda: evaluate(worker, "chrome.runtime.getContexts({}).then(xs=>xs.some(x=>x.contextType==='SIDE_PANEL'))"),
                      "browser side panel context")
                 sidebar_ws = panel_socket(wait(lambda: panel_target(popup["id"]), "extension side panel"))
+                screenshot = call(sidebar_ws, "Page.captureScreenshot", {"format": "png"})["data"]
+                (args.output / "side-panel.png").write_bytes(base64.b64decode(screenshot))
                 click(sidebar_ws, "Pause")
                 wait(lambda: evaluate(player_ws, "document.querySelector('video').paused"), "side panel paused player")
                 print(json.dumps({"browser": Path(args.browser).name, "commands": commands,

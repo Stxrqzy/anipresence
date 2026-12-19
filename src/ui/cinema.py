@@ -112,17 +112,19 @@ class Overview(Page):
         super().__init__()
         self.hero = Hero(); self.hero.setMinimumHeight(350)
         body = QVBoxLayout(self.hero); body.setContentsMargins(36, 36, 36, 36); body.setSpacing(16)
-        self.eyebrow = text("YOUR ANIME, IN THE MOMENT", "cinemaMuted")
+        self.eyebrow = text("", "heroStatus")
         self.logo = Artwork(fit=True); self.logo.setFixedHeight(115); self.logo.setMaximumWidth(440)
-        self.title = text("Make time for a good story.", "cinemaHeroTitle")
-        self.subtitle = text("Start watching in your browser. Your anime and progress appear here.", "detailSynopsis")
+        self.title = text("", "overviewTitle")
+        self.subtitle = text("", "detailSynopsis")
+        self.subtitle.setMaximumWidth(465)
         self.button = action("Discover anime", self.activate, "cinemaPrimary")
-        self.button.setMaximumWidth(290)
-        for widget in (self.eyebrow, self.logo, self.title, self.subtitle, self.button): body.addWidget(widget)
+        body.addStretch()
+        for widget in (self.eyebrow, self.logo, self.title, self.subtitle): body.addWidget(widget)
+        body.addWidget(self.button, 0, Qt.AlignLeft)
         body.addStretch()
         self.sections = {"hero": self.hero}
         self.customize_button = action("Customize dashboard", self.customize, "ghost")
-        self.body.addWidget(self.customize_button, 0, Qt.AlignRight)
+        self.customize_button.setAccessibleName("Customize dashboard")
         watching = QWidget(); watch_body = QVBoxLayout(watching); watch_body.setContentsMargins(0, 0, 0, 0)
         self.sections["watching"] = watching
         row = QHBoxLayout(); row.addWidget(text("Continue Watching", "cinemaHeading"), 1)
@@ -137,7 +139,7 @@ class Overview(Page):
         for position, (caption, index) in enumerate((("Browse anime", 1), ("Watchlist", 3))):
             links.addWidget(action(caption, lambda checked=False, i=index: self.window()._navigate(i)), position//2, position%2)
         links.addWidget(action("Smart Queue", lambda: self.window()._open_organization()), 2, 0)
-        links.addWidget(action("Collections & backlog", lambda: self.window()._open_organization("Collections")), 2, 1)
+        links.addWidget(action("Collections && backlog", lambda: self.window()._open_organization("Collections")), 2, 1)
         links.addWidget(action("Rewind", lambda: self.window()._open_rewind()), 3, 0)
         links.addWidget(action("Mini companion", lambda: self.window()._open_mini_companion()), 3, 1)
         shortcut_body.addLayout(links)
@@ -164,7 +166,7 @@ class Overview(Page):
         self.dashboard_profile = profile
         order = [key for key in profile["order"] if key in profile["pinned"]]+[
             key for key in profile["order"] if key not in profile["pinned"]]
-        for index, key in enumerate(order, 1):
+        for index, key in enumerate(order):
             section = self.sections[key]
             self.body.removeWidget(section); self.body.insertWidget(index, section)
             section.setVisible(key not in profile["hidden"])
@@ -187,10 +189,10 @@ class Overview(Page):
         self.logo.url = e.get("title_logo") or ""
         show_logo = bool(w.cfg.data.overview_title_logo and self.logo.url) and not self.logo.pixmap().isNull()
         self.logo.setVisible(show_logo); self.title.setVisible(not show_logo)
-        self.title.setText(e.get("title") or "Make time for a good story.")
-        self.eyebrow.setText("PAUSED" if e.get("paused") else "NOW WATCHING" if e else "YOUR ANIME, IN THE MOMENT")
+        self.title.setText(e.get("title") or "Find your next anime")
+        self.eyebrow.setText("PAUSED" if e.get("paused") else "NOW WATCHING" if e else "DISCOVER")
         self.subtitle.setText(f"Episode {e.get('episode') or '—'} · {e.get('website') or 'Playing in your browser'}" if e else
-                              "Start watching in your browser. Your anime and progress appear here.")
+                              "Play an episode in your browser to see it here and track your progress.")
         self.button.setText("Continue watching" if e else "Discover anime")
         if "watching" in self.dashboard_profile["hidden"]:
             return
@@ -218,6 +220,15 @@ class Overview(Page):
         for card in self.cards: card.update()
 
     def reflow(self):
+        compact = self.viewport().width() < 650
+        padding = 22 if compact else 36
+        self.hero.layout().setContentsMargins(padding, padding, padding, padding)
+        self.hero.layout().setSpacing(11 if compact else 16)
+        if self.title.property("compact") != compact:
+            self.title.setProperty("compact", compact)
+            self.title.style().unpolish(self.title)
+            self.title.style().polish(self.title)
+            self.title.updateGeometry()
         columns = max(1, min(4, self.viewport().width()//290))
         for i, card in enumerate(self.cards):
             self.grid.addWidget(card, i//columns, i%columns)
@@ -310,6 +321,9 @@ def stylesheet(theme):
     QWidget#cinemaRoot QFrame#card {{background:{panel};border:0;border-radius:22px;}}
     QWidget#cinemaRoot QLabel#cinemaHeading {{font-size:32px;font-weight:750;color:{ink};}}
     QWidget#cinemaRoot QLabel#cinemaHeroTitle {{font-size:44px;font-weight:750;color:{ink};}}
+    QWidget#cinemaRoot QLabel#overviewTitle {{font-size:40px;font-weight:750;color:{ink};}}
+    QWidget#cinemaRoot QLabel#overviewTitle[compact="true"] {{font-size:30px;}}
+    QWidget#cinemaRoot QLabel#heroStatus {{font-size:12px;letter-spacing:2px;font-weight:700;color:{ink};}}
     QWidget#cinemaRoot QLabel#cinemaSection {{font-size:22px;font-weight:700;color:{ink};}}
     QWidget#cinemaRoot QLabel#cardHeading {{font-size:16px;font-weight:700;color:{ink};}}
     QWidget#cinemaRoot QLabel#cinemaMeta {{font-size:14px;color:{ink};background:rgba(100,100,100,45);border:1px solid rgba(150,150,150,35);border-radius:16px;padding:9px 14px;}}

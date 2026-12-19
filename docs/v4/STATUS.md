@@ -1,5 +1,23 @@
 # 4.x implementation and verification ledger
 
+## 4.2.3 · Bridge status and repair
+
+- Verified Chrome and Edge playback controls, including popup, side panel,
+  fullscreen, iframe and desktop commands. Opened the same test episode in
+  both browsers and confirmed independent tab identities. Firefox 162 sent
+  authenticated playback reports from a temporary add-on.
+- Confirmed a packaged desktop recovered from an excluded Windows port
+  with 8793 occupied, repaired damaged pairing settings, and retained its
+  token when another port conflict occurred on restart. Chrome reconnected
+  while idle and Edge authenticated on two consecutive browser launches.
+- Opened diagnostics from the packaged desktop’s browser button and used
+  **Repair connection** to restore a broken pairing file on the same port.
+  Checked desktop and narrow layouts, light and dark dialogs, and manual
+  and desktop-managed pairing in Chrome.
+- Verified 319 installer files, 119 required frozen modules, six startup
+  scenarios, and upgrades from 4.2.0 and 4.2.2. Both Bridge 2.2.3 archives
+  matched clean rebuilds and excluded pairing settings.
+
 ## 4.2.2 · Browser connection recovery
 
 - Reproduced Windows denying the saved loopback port and confirmed recovery

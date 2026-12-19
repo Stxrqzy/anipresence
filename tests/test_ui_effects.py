@@ -982,7 +982,7 @@ def test_diagnostics_panel_updates_without_probing_network(make_window, monkeypa
     window.controller.extension.note_activity()
     window._on_chrome_status("Bridge · Connected", True)
     window._refresh_extension_diagnostics()
-    assert window.chrome_chip.text() == "Bridge · Connected"
+    assert window.chrome_chip.text() == "Bridge · Waiting for video"
     assert window.chrome_chip.objectName() == "chipOk"
     assert "Extension: connected" in window.extension_diagnostics.text()
     assert "Reload/update" not in window.extension_diagnostics.text()
@@ -994,6 +994,16 @@ def test_diagnostics_panel_updates_without_probing_network(make_window, monkeypa
     dialog.resume.click(); dialog.refresh()
     assert window.cfg.data.detection_enabled
     assert not dialog.resume.isEnabled()
+    assert not window.port_spin.isEnabled() and not window.auto_chrome_check.isEnabled()
+    window.debug_fallback.click()
+    assert window.cfg.data.remote_debugging_fallback and window.port_spin.isEnabled()
+    dialog.connection.repair.click()
+    assert not dialog.connection.repair.isEnabled()
+    assert dialog.connection.state.text() == "Reconnecting"
+    window.resize(600, 500)
+    window._update_header_for_width()
+    assert not window.chrome_chip.isHidden() and window.chrome_chip.width() < 50
+    assert "Open diagnostics" in window.chrome_chip.accessibleName()
     dialog.close()
     assert not dialog.timer.isActive()
     dialog.deleteLater()

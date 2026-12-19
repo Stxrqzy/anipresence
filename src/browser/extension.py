@@ -12,6 +12,7 @@ lock. The server thread is a daemon so a late hang can't block shutdown.
 import errno
 import json
 import logging
+import re
 import secrets
 import socket
 import threading
@@ -20,6 +21,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 logger = logging.getLogger("anipresence.extension")
 DEFAULT_PORT = 8793
+BROWSERS = ("Chrome", "Edge", "Firefox", "Brave", "Opera")
+HEARTBEAT_GRACE = 50
+CONNECTION_TTL = 90
+
+
+def valid_tab_key(value):
+    """Support the original numeric IDs and browser-scoped Bridge IDs."""
+    family, _, number = value.rpartition(":")
+    return ((":" not in value or family in BROWSERS) and number.isascii()
+            and number.isdigit() and len(number) <= 20)
 
 # A single report window for a tab stops being "live" after this many seconds.
 # Longer than the extension's 30s heartbeat so a hidden/background tab (whose
@@ -139,7 +150,8 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
 
     def _cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-AniPresence-Token")
+        self.send_header("Access-Control-Allow-Headers",
+                         "Content-Type, X-AniPresence-Token, X-AniPresence-Browser, X-AniPresence-Version")
         self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
         # Chrome's Private Network Access spec: a preflight to 127.0.0.1 must
         # be answered with this header or the real request is blocked.
@@ -264,18 +276,20 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
             except ValueError as exc:
                 response = {"status": "error", "error": str(exc)}
         else:
-            self.bridge.report(body)
+            reported = self.bridge.report(body, self.headers.get("X-AniPresence-Browser", ""))
             provider = self.bridge.overlay_provider
-            response = {"overlays": provider(self.bridge.live_tabs()) if callable(provider) else {}}
+            overlays = provider(self.bridge.live_tabs()) if callable(provider) else {}
+            # Only return sessions and commands for this worker's own tabs.
+            response = {"overlays": {key: value for key, value in overlays.items() if key in reported}}
             actions = getattr(self.bridge, "desktop_actions_provider", None)
             if callable(actions):
-                response["desktopActions"] = actions()
+                response["desktopActions"] = [a for a in actions() if a["tab"] in reported]
             plans = getattr(self.bridge, "extension_plans_provider", None)
             if callable(plans):
                 response["extensionPlans"] = plans()
             developer = getattr(self.bridge, "developer_actions_provider", None)
             if callable(developer):
-                response["developerActions"] = developer()
+                response["developerActions"] = [a for a in developer() if a["tab"] in reported]
         encoded = json.dumps(response).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -295,7 +309,8 @@ class _Handler(BaseHTTPRequestHandler):  # noqa: N801 (underscore-prefixed helpe
     def _authorize_and_reply(self):
         if not self._authorized():
             return
-        self.bridge.note_activity()
+        self.bridge.note_activity(self.headers.get("X-AniPresence-Browser", ""),
+                                  self.headers.get("X-AniPresence-Version", ""))
         body = json.dumps({"ok": True}).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -328,6 +343,7 @@ class ExtensionBridge:
         self._server = None
         self._thread = None
         self._last_activity = 0.0
+        self._browser_activity = {}
         self._notified_reject = 0.0
         self._last_report = 0.0
         self._extension_version = ""
@@ -343,8 +359,9 @@ class ExtensionBridge:
     @property
     def bound_port(self):
         """The actual listener port, including after automatic recovery."""
-        if self._server is not None:
-            return self._server.server_address[1]
+        server = self._server
+        if server is not None:
+            return server.server_address[1]
         return self._port
 
     @property
@@ -353,16 +370,19 @@ class ExtensionBridge:
 
     @property
     def running(self):
-        return self._server is not None
+        thread = self._thread
+        return self._server is not None and thread is not None and thread.is_alive()
 
     @property
     def connected(self):
-        return bool(self._last_activity and time.time() - self._last_activity <= 90)
+        return bool(self._last_activity and time.time() - self._last_activity <= CONNECTION_TTL)
 
     # ---------------------------------------------------------------- server
     def start(self):
-        if self._server is not None:
+        if self.running:
             return
+        if self._server is not None:
+            self.stop()
         # Windows can reserve a previously working port between boots. Bind
         # directly so there's no gap between testing a port and owning it.
         ports = dict.fromkeys((self._port, DEFAULT_PORT, 0)) if self._port else (0,)
@@ -385,23 +405,29 @@ class ExtensionBridge:
 
     def stop(self):
         server = self._server
+        thread = self._thread
         self._server = None
         self._thread = None
         if server is not None:
-            server.shutdown()
+            if thread and thread.is_alive():
+                server.shutdown()
             server.server_close()
         with self._lock:
             self._last_activity = 0.0
+            self._browser_activity.clear()
+            self._extension_version = ""
+            self._last_report = self._notified_reject = 0.0
             self._tabs.clear()
 
     # ---------------------------------------------------------------- ingest
-    def report(self, body):
+    def report(self, body, browser=""):
         """Accept one payload object or a batched ``{"tabs": [...]}`` body."""
-        self.note_activity()
+        self.note_activity(browser)
         tabs = body.get("tabs") if isinstance(body, dict) else None
         if not isinstance(tabs, list):
             tabs = [body]
         now = time.time()
+        reported = set()
         with self._lock:
             self._last_report = now
             self._extension_version = str(body.get("extensionVersion") or "")[:32] if isinstance(body, dict) else ""
@@ -413,17 +439,27 @@ class ExtensionBridge:
                 key = item.get("tab") or item.get("url")
                 if not key:
                     continue
+                key = str(key)
+                if browser in BROWSERS:
+                    if not valid_tab_key(key) or not key.startswith(browser + ":"):
+                        continue
+                elif ":" in key and valid_tab_key(key):
+                    continue
+                reported.add(key)
                 payload = {field: item[field] for field in (
                     "tab", "url", "title", "episode", "episodeTitle", "netflix", "readerVersion",
                     "documentID", "visibility", "focused", "video", "extensionData",
                     "playerVersion", "playerDocument", "playerURL") if field in item}
+                if browser in BROWSERS:
+                    payload["browser"] = browser
                 age = item.get("sampleAgeMs", 0)
                 if type(age) not in (int,float) or not 0 <= age <= 15000:
                     age = 15000
-                self._tabs[str(key)] = {"at": now, "payload": payload,
-                                        "sample": now-age/1000 if "sampleAgeMs" in item else None}
+                self._tabs[key] = {"at": now, "payload": payload,
+                                   "sample": now-age/1000 if "sampleAgeMs" in item else None}
                 if len(self._tabs) > 256:
                     self._tabs.pop(next(iter(self._tabs)))
+        return reported
 
     def live_tabs(self, ttl=TAB_TTL):
         """Return ``[(tab_key, payload), ...]`` fresh enough to trust."""
@@ -450,20 +486,32 @@ class ExtensionBridge:
         now = time.time()
         with self._lock:
             readers = sorted({str(e['payload'].get('readerVersion') or 'unknown')[:32]
-                              for e in self._tabs.values() if now - e['at'] <= TAB_TTL})
+                               for e in self._tabs.values() if now - e['at'] <= TAB_TTL})
+            browsers = sorted(name for name, at in self._browser_activity.items()
+                              if now - at <= HEARTBEAT_GRACE)
+            players = {e["payload"].get("browser", "") for e in self._tabs.values()
+                       if now - e["at"] <= TAB_TTL and (e["sample"] is None or now - e["sample"] <= 12)
+                       and isinstance(e["payload"].get("video"), dict) and e["payload"]["video"].get("hasVideo")}
             return {
                 'running': self.running, 'port': self.bound_port,
                 'connected': self.connected,
+                'last_activity': self._last_activity, 'browsers': browsers, 'video': bool(players),
+                'players': sorted(players),
+                'reconnecting': self.connected and now - self._last_activity > HEARTBEAT_GRACE,
                 'last_report': self._last_report, 'version': self._extension_version,
                 'expected': BRIDGE_VERSION, 'readers': readers,
                 'rejected': self._notified_reject > self._last_activity,
             }
 
-    def note_activity(self):
+    def note_activity(self, browser="", version=""):
         """Authenticated pings prove connectivity without refreshing any video."""
         with self._lock:
             first = not self._last_activity
             self._last_activity = time.time()
+            if browser in BROWSERS:
+                self._browser_activity[browser] = self._last_activity
+                if re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){2}", version):
+                    self._extension_version = version
         if first:
             logger.info("browser extension connected (token accepted)")
 

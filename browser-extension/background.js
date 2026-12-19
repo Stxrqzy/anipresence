@@ -16,6 +16,27 @@
 
 const DEFAULTS = { bridgePort: 8793, bridgeToken: "" };
 
+// Derive the family here, never from a page. Only this short name goes to
+// the desktop; two browser families can both have a tab with ID 1.
+function browserFamily(nav) {
+  if (!nav) return "";
+  const brands = (nav.userAgentData?.brands || []).map(row => row.brand);
+  const ua = nav.userAgent || "";
+  if (nav.brave || brands.includes("Brave")) return "Brave";
+  if (brands.includes("Microsoft Edge") || /\bEdg\//.test(ua)) return "Edge";
+  if (brands.includes("Opera") || /\bOPR\//.test(ua)) return "Opera";
+  if (/\bFirefox\//.test(ua)) return "Firefox";
+  if (brands.includes("Google Chrome") || /\b(?:Headless)?Chrome\//.test(ua)) return "Chrome";
+  return "";
+}
+const family = browserFamily(globalThis.navigator);
+const tabKeyFor = id => family ? `${family}:${id}` : String(id);
+const localId = key => Number(key.split(":").pop());
+function bridgeHeaders(config) {
+  return {"X-AniPresence-Token": config.bridgeToken, "X-AniPresence-Browser": family,
+    "X-AniPresence-Version": chrome.runtime.getManifest().version};
+}
+
 let lastPerTab = new Map(); // tabKey -> { at, payload }
 let sendTimer = null;
 const TAB_TTL_MS = 45000;
@@ -24,6 +45,25 @@ const extensionFrames = new Map();
 const developerActions = new Map();
 let flushing = false;
 let bridgeStatus = "disconnected";
+let retryTimer = null, failures = 0;
+
+function connectionResult(status) {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryTimer = null;
+  if (status === "connected") {
+    failures = 0;
+    bridgeStatus = status;
+    return;
+  }
+  overlayStates.clear();
+  bridgeStatus = status;
+  // Short desktop restarts recover quickly. The browser alarm takes over
+  // after three attempts, including when the worker is suspended.
+  if (status === "disconnected" && failures < 3) {
+    bridgeStatus = "reconnecting";
+    retryTimer = setTimeout(() => { retryTimer = null; flush(true); }, 1500 * 2 ** failures++);
+  }
+}
 
 function isPanel(sender) {
   return !sender.tab && sender.id === chrome.runtime.id &&
@@ -33,8 +73,13 @@ function isPanel(sender) {
 async function panelRequest(msg) {
   const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
   if (!tab || !Number.isInteger(tab.id)) return {status: bridgeStatus, state: null};
-  if (msg.type === "panel-state" && !lastPerTab.size) await flush(true);
-  const key = String(tab.id), current = lastPerTab.get(key), state = overlayStates.get(key);
+  if (msg.type === "panel-retry") {
+    failures = 0;
+    await flush(true);
+  } else if (msg.type === "panel-state" && (!lastPerTab.size || bridgeStatus !== "connected")) {
+    await flush(true);
+  }
+  const key = tabKeyFor(tab.id), current = lastPerTab.get(key), state = overlayStates.get(key);
   const valid = current && state && Date.now()-state.receivedAt < 20000 &&
     Date.now()-current.at < TAB_TTL_MS && current.payload.documentID === state.document &&
     current.payload.url === state.url;
@@ -44,7 +89,7 @@ async function panelRequest(msg) {
       throw new Error("Active tab or playback session changed.");
     return runOverlayCommand(msg, {tab: {id: tab.id}, frameId: 0}, true);
   }
-  return {status: bridgeStatus, windowId: tab.windowId, state: valid ? {
+  return {status: bridgeStatus, browser: family, windowId: tab.windowId, state: valid ? {
     tab: key, session: state.session, document: state.document, title: state.title,
     unit: state.unit, position: state.position, duration: state.duration,
     paused: state.paused, skip: state.skip?.category || "", player: !!current.payload.video?.hasVideo,
@@ -71,7 +116,7 @@ function extensionSnapshot(frames, now) {
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg) return false;
-  if (["panel-state", "panel-command"].includes(msg.type)) {
+  if (["panel-state", "panel-command", "panel-retry"].includes(msg.type)) {
     if (!isPanel(sender)) return false;
     panelRequest(msg).then(respond, error => respond({status: "error", error: String(error.message || error)}));
     return true;
@@ -88,7 +133,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     return true;
   }
   if (msg.type !== "report") return false;
-  const tabKey = String(sender.tab.id);
+  const tabKey = tabKeyFor(sender.tab.id);
   const hasVideo = !!(msg.video && msg.video.hasVideo);
   const isTop = sender.frameId === 0;
 
@@ -161,10 +206,11 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
 // A tab that closes must vanish immediately; otherwise the heartbeat below
 // would keep resurrecting it (its last snapshot sits in lastPerTab).
 chrome.tabs.onRemoved.addListener((tabId) => {
-  lastPerTab.delete(String(tabId));
-  overlayStates.delete(String(tabId));
-  extensionFrames.delete(String(tabId));
-  developerActions.delete(String(tabId));
+  const key = tabKeyFor(tabId);
+  lastPerTab.delete(key);
+  overlayStates.delete(key);
+  extensionFrames.delete(key);
+  developerActions.delete(key);
 });
 
 // Heartbeat: Chrome throttles setInterval in hidden/background tabs to about
@@ -220,6 +266,7 @@ async function flush(checkIdle = false) {
   flushing = true;
   try {
   const config = await getConfig();
+  if (!config.bridgeToken) return connectionResult("unpaired");
 
   const now = Date.now();
   const live = [];
@@ -237,12 +284,13 @@ async function flush(checkIdle = false) {
     }
   }
    if (!live.length) {
-     if (!checkIdle || !config.bridgeToken) return;
+     if (!checkIdle) return;
      const ping = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/ping`, {
-       method: "POST", headers: {"X-AniPresence-Token": config.bridgeToken || ""},
+       method: "POST", headers: bridgeHeaders(config), redirect: "error",
        signal: AbortSignal.timeout(3000),
      });
-     bridgeStatus = ping.ok ? "connected" : ping.status === 403 ? "unauthorized" : "disconnected";
+     const accepted = ping.ok && (await ping.json()).ok === true;
+     connectionResult(accepted ? "connected" : ping.status === 403 ? "unauthorized" : "disconnected");
      overlayStates.clear();
      return;
    }
@@ -262,47 +310,45 @@ async function flush(checkIdle = false) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-AniPresence-Token": config.bridgeToken || "",
+      ...bridgeHeaders(config),
     },
     body: JSON.stringify({ tabs: bounded, at: now, extensionVersion: chrome.runtime.getManifest().version }),
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(6000), redirect: "error",
   });
   if (response.ok) {
-    bridgeStatus = "connected";
     const result = await response.json();
+    connectionResult("connected");
     const requested = new Map((Array.isArray(result.developerActions) ? result.developerActions : []).slice(0, 1)
       .filter(action => action && typeof action.tab === "string").map(action => [action.tab, action]));
     for (const [tabKey, entry] of lastPerTab) {
-      chrome.tabs.sendMessage(Number(tabKey), {type: "extension-plans",
+      chrome.tabs.sendMessage(localId(tabKey), {type: "extension-plans",
         plans: Array.isArray(result.extensionPlans) ? result.extensionPlans.slice(0, 64) : []}).catch(() => {});
       const request = requested.get(tabKey);
       const authorized = request && request.document === entry.payload.documentID && request.url === entry.payload.url;
       if (authorized || developerActions.has(tabKey)) {
         if (authorized) developerActions.set(tabKey, {...request, at: Date.now()});
         else developerActions.delete(tabKey);
-        chrome.tabs.sendMessage(Number(tabKey), {type: "developer-picker", action: authorized ? request : null},
+        chrome.tabs.sendMessage(localId(tabKey), {type: "developer-picker", action: authorized ? request : null},
           {frameId: 0}).catch(() => {});
       }
       const state = result.overlays?.[tabKey];
       const valid = state && state.url === entry.payload.url && state.document === entry.payload.documentID;
       if (valid) overlayStates.set(tabKey, {...state, receivedAt: Date.now()}); else overlayStates.delete(tabKey);
-      chrome.tabs.sendMessage(Number(tabKey), {type: "overlay-state",
+      chrome.tabs.sendMessage(localId(tabKey), {type: "overlay-state",
         document: entry.payload.documentID, state: valid && state.overlayVisible !== false ? state : null}, {frameId: 0}).catch(() => {});
     }
     for (const action of (result.desktopActions || []).slice(0, 16)) {
       await runDesktopAction(action, config);
     }
   } else {
-    bridgeStatus = response.status === 403 ? "unauthorized" : "disconnected";
-    overlayStates.clear();
+    connectionResult(response.status === 403 ? "unauthorized" : "disconnected");
   }
   } catch (_) {
-    bridgeStatus = "disconnected";
-    overlayStates.clear();
+    connectionResult("disconnected");
     // Desktop app not running (or the port is closed). Nothing to do here;
     // the next content-script message will re-attempt.
     for (const tab of developerActions.keys())
-      chrome.tabs.sendMessage(Number(tab), {type: "developer-picker", action: null}, {frameId: 0}).catch(() => {});
+      chrome.tabs.sendMessage(localId(tab), {type: "developer-picker", action: null}, {frameId: 0}).catch(() => {});
     developerActions.clear();
   } finally {
     flushing = false;
@@ -310,7 +356,7 @@ async function flush(checkIdle = false) {
 }
 
 async function runDeveloperResult(msg, sender) {
-  const tab = String(sender.tab.id), action = developerActions.get(tab), current = lastPerTab.get(tab);
+  const tab = tabKeyFor(sender.tab.id), action = developerActions.get(tab), current = lastPerTab.get(tab);
   if (!action || !current || Date.now()-action.at > 10000 || msg.id !== action.id ||
       msg.document !== action.document || msg.url !== action.url ||
       current.payload.documentID !== action.document || current.payload.url !== action.url ||
@@ -337,7 +383,7 @@ async function runDeveloperResult(msg, sender) {
   developerActions.delete(tab);
   const response = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/developer`, {
     method: "POST", headers: {"Content-Type": "application/json", "X-AniPresence-Token": config.bridgeToken || ""},
-    body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    body: JSON.stringify(body), signal: AbortSignal.timeout(5000), redirect: "error",
   });
   if (!response.ok) throw new Error("Developer result rejected");
   return response.json();
@@ -360,7 +406,7 @@ async function runDesktopAction(action, config) {
   const post = async body => {
     const response = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/command`, {
       method: "POST", headers: {"Content-Type": "application/json", "X-AniPresence-Token": config.bridgeToken || ""},
-      body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(body), signal: AbortSignal.timeout(5000), redirect: "error",
     });
     if (!response.ok) throw new Error("Desktop command rejected");
     return response.json();
@@ -373,7 +419,7 @@ async function runDesktopAction(action, config) {
         Date.now()-target.videoAt > 15000) return;
     const confirmation = await post({id: action.id, command: "desktopConfirm"});
     if (confirmation.status !== "ready") return;
-    const valid = await chrome.tabs.sendMessage(Number(action.tab), {type: "validate-document",
+    const valid = await chrome.tabs.sendMessage(localId(action.tab), {type: "validate-document",
       document: action.document, url: action.url}, {frameId: 0});
     const current = lastPerTab.get(action.tab);
     if (!valid?.valid || !current || current.payload.documentID !== action.document ||
@@ -381,7 +427,7 @@ async function runDesktopAction(action, config) {
       throw new Error("Browser document changed");
     }
     const route = playerRoute(action.tab, current, action.playerID);
-    const result = await chrome.tabs.sendMessage(Number(action.tab), {type: "player-command",
+    const result = await chrome.tabs.sendMessage(localId(action.tab), {type: "player-command",
       document: route.document, url: route.url, playerID: action.playerID, command: action.command,
       position: action.position, duration: action.duration}, {frameId: route.frameId});
     await post({id: action.id, command: "desktopResult", status: result?.status === "done" ? "done" : "error",
@@ -393,7 +439,7 @@ async function runDesktopAction(action, config) {
 }
 
 async function runOverlayCommand(msg, sender, panel = false) {
-  const tab = String(sender.tab.id);
+  const tab = tabKeyFor(sender.tab.id);
   const state = overlayStates.get(tab);
   const allowed = new Set(["togglePause", "openDetails", "hide", "theme", "position", "skip", "autoSkip"]);
   const current = lastPerTab.get(tab);
@@ -411,7 +457,7 @@ async function runOverlayCommand(msg, sender, panel = false) {
       throw new Error("Browser or account session changed.");
     const response = await fetch(`http://127.0.0.1:${config.bridgePort || 8793}/command`, {
       method: "POST", headers: {"Content-Type": "application/json", "X-AniPresence-Token": config.bridgeToken || ""},
-      body: JSON.stringify(command), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(command), signal: AbortSignal.timeout(5000), redirect: "error",
     });
     if (!response.ok) throw new Error("Desktop command was rejected.");
     const result = await response.json();

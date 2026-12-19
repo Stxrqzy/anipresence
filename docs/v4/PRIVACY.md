@@ -10,8 +10,10 @@
 - **Browser connection:** Bridge sends tab reports to the local desktop
   over loopback. These can include page URLs, titles and playback position.
   When there are no tabs to report, Bridge checks the connection with an
-  authenticated local ping containing no page data. Keep `settings.json`
-  private.
+  authenticated local ping containing no page data. The desktop uses the
+  browser family and Bridge version for diagnostics and keeps browser tab
+  identities in memory. Keep `settings.json` private. Remote debugging is
+  optional and disabled by default.
 - **Extension health:** [Run Health Check](HEALTH.md) visits selected public
   episode pages in a separate temporary browser profile. These sites receive
   ordinary web requests, including your IP address. Checks use no saved sign-ins,

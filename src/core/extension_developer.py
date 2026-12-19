@@ -9,6 +9,7 @@ from anipresence_sdk.builder import FIELDS, READS
 from anipresence_sdk.runtime import safe_url
 from anipresence_sdk.snapshots import fixture
 from anipresence_sdk.validation import canonical, selector, version
+from ..browser.extension import valid_tab_key
 
 
 class ExtensionDeveloper:
@@ -52,7 +53,7 @@ class ExtensionDeveloper:
             document = payload.get("documentID")
             data = payload.get("extensionData", {})
             data = data.get(runtime.manifest["id"], {}) if isinstance(data, dict) else {}
-            if (url and tab.isascii() and tab.isdigit() and len(tab) <= 20
+            if (url and valid_tab_key(tab)
                     and isinstance(document, str) and 1 <= len(document) <= 128 and isinstance(data, dict)
                     and data.get("plan") == runtime.plan_id and data.get("scope") == self.controller.integrations.scope):
                 targets[tab] = payload

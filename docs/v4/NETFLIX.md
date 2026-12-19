@@ -8,9 +8,9 @@ alone could not recover the title.
 
 ## Check your setup
 
-1. Install desktop 4.2.2. Check **Extensions → Installed → Netflix** is enabled
+1. Install desktop 4.2.3. Check **Extensions → Installed → Netflix** is enabled
    at 1.1.0. Reload Bridge, refresh each watching tab and check the worker and
-   open-tab readers both report **2.2.2**. Verify Netflix site permission.
+   open-tab readers both report **2.2.3**. Verify Netflix site permission.
 2. Play a title you can access normally on a `/watch/…` page. Listings,
    previews and browse pages don't count. Focus the playing tab and reveal
    the controls briefly. Check detection diagnostics for the player, Netflix

@@ -80,6 +80,8 @@ def check(browser, driver, directory):
                 video = report.get("video") or {}
                 if report.get("url") == url and video.get("currentTime", 0) > 1:
                     assert report["documentID"] and video["hasVideo"] and "reading" not in report
+                    assert tab.startswith("Firefox:") and report["browser"] == "Firefox"
+                    post(endpoint+"/url", {"url": "about:blank"})
                     print(json.dumps({"firefox": info["capabilities"]["browserVersion"], "addon": addon,
                                       "authenticated_report": True, "duration": video["duration"]}))
                     return
@@ -88,7 +90,7 @@ def check(browser, driver, directory):
     finally:
         try:
             if endpoint:
-                session.delete(base+endpoint, timeout=15)
+                session.delete(base+endpoint, timeout=60).raise_for_status()
         finally:
             process.terminate()
             process.wait(timeout=10)

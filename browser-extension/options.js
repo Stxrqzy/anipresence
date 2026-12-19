@@ -1,86 +1,70 @@
-// AniPresence Bridge — options page logic.
+const field = id => document.getElementById(id);
+const port = field("port"), token = field("token"), statusField = field("status");
+let automatic = false;
 
-const DEFAULTS = { bridgePort: 8793, bridgeToken: "" };
-const portField = document.getElementById("port");
-const tokenField = document.getElementById("token");
-const statusField = document.getElementById("status");
-const saved = document.getElementById("saved");
-
-async function loadDefaults() {
-  // The desktop app pre-fills settings.json in the extension folder when it
-  // starts, so typically nothing needs typing at all.
+async function pairingFile() {
   try {
-    const res = await fetch(chrome.runtime.getURL("settings.json"), { cache: "no-store" });
-    if (res.ok) {
-      const s = await res.json();
-      return {
-        bridgePort: Number.isInteger(s.bridgePort) ? s.bridgePort : DEFAULTS.bridgePort,
-        bridgeToken: typeof s.bridgeToken === "string" ? s.bridgeToken : DEFAULTS.bridgeToken,
-      };
-    }
-  } catch (_) {
-    // settings.json missing (folder moved) -> use storage / defaults.
-  }
-  // A packaged extension has no settings.json. Keep the user's saved pairing.
-  return {};
+    const response = await fetch(chrome.runtime.getURL("settings.json"), {cache: "no-store"});
+    if (!response.ok) return null;
+    const file = await response.json();
+    if (Number.isInteger(file.bridgePort) && file.bridgePort > 0 && file.bridgePort <= 65535 &&
+        typeof file.bridgeToken === "string" && file.bridgeToken) return file;
+  } catch (_) { /* Separately packaged copies pair through local storage. */ }
+  return null;
 }
 
-chrome.storage.local.get(DEFAULTS, (stored) => {
-  loadDefaults().then((fromFile) => {
-    // The app-written settings.json is authoritative; user-saved values only
-    // take over when the file is absent (e.g. a relocated copy of the folder).
-    const s = { ...stored, ...fromFile };
-    portField.value = s.bridgePort;
-    tokenField.value = s.bridgeToken || "";
-  });
-});
-
-document.getElementById("save").addEventListener("click", () => {
-  const port = parseInt(portField.value, 10);
-  chrome.storage.local.set(
-    {
-      bridgePort: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8793,
-      bridgeToken: (tokenField.value || "").trim(),
-    },
-    () => {
-      saved.style.visibility = "visible";
-      setTimeout(() => (saved.style.visibility = "hidden"), 1500);
-    }
-  );
-  testConnection();
-});
-
-document.getElementById("test").addEventListener("click", testConnection);
-
-function currentConfig() {
-  const port = parseInt(portField.value, 10);
-  return {
-    port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8793,
-    token: (tokenField.value || "").trim(),
-  };
+function populate(file, stored) {
+  automatic = Boolean(file);
+  field("mode").textContent = automatic ? "MANAGED BY DESKTOP" : "MANUAL PAIRING";
+  field("instructions").textContent = automatic
+    ? "AniPresence keeps this connection up to date. If the test fails, click the browser indicator in the desktop app and choose Repair connection."
+    : "In the desktop app, open the Bridge folder. Copy bridgePort and bridgeToken from settings.json. Keep the file and token private.";
+  port.readOnly = automatic;
+  port.value = (file || stored).bridgePort;
+  token.value = automatic ? "" : stored.bridgeToken;
+  token.required = !automatic;
+  field("manual").hidden = field("save").hidden = automatic;
 }
 
-async function testConnection() {
-  const { port, token } = currentConfig();
-  statusField.textContent = "Testing…";
-  statusField.className = "";
+async function testConnection(save) {
+  field("test").disabled = field("save").disabled = true;
+  statusField.textContent = "Checking the desktop…";
+  statusField.className = "status";
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/ping`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-AniPresence-Token": token },
+    const file = await pairingFile();
+    if (file) populate(file);
+    else if (automatic) throw new Error("Missing pairing file");
+    const config = file || {bridgePort: port.valueAsNumber, bridgeToken: token.value.trim()};
+    if (!file && (!field("pairing").reportValidity() || !config.bridgeToken)) {
+      statusField.textContent = "Enter a valid port and pairing token.";
+      return;
+    }
+    const res = await fetch(`http://127.0.0.1:${config.bridgePort}/ping`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(4000),
+      headers: {"X-AniPresence-Token": config.bridgeToken},
     });
-    if (res.ok) {
-      statusField.textContent = "Connected — AniPresence is accepting reports.";
-      statusField.className = "ok";
-    } else if (res.status === 403) {
-      statusField.textContent = "Reached AniPresence, but the token is wrong.";
-      statusField.className = "err";
-    } else {
-      statusField.textContent = `Unexpected response: ${res.status}.`;
-      statusField.className = "err";
+    if (!res.ok || (await res.json()).ok !== true) {
+      statusField.textContent = res.status === 403 ? "Pairing rejected. Check the token or repair the connection." : "The desktop did not accept the connection.";
+      statusField.classList.add("err");
+      return;
     }
+    if (save && !file) await chrome.storage.local.set(config);
+    statusField.textContent = save && !file ? "Connected. Pairing saved." : "Connected to AniPresence.";
+    statusField.classList.add("ok");
   } catch (_) {
-    statusField.textContent = "Could not reach AniPresence. Is it running?";
-    statusField.className = "err";
+    statusField.textContent = "Couldn’t reach AniPresence. Open the desktop app and try again.";
+    statusField.classList.add("err");
+  } finally {
+    field("test").disabled = field("save").disabled = false;
   }
 }
+
+field("test").addEventListener("click", () => testConnection(false));
+field("pairing").addEventListener("submit", event => {
+  event.preventDefault();
+  testConnection(true);
+});
+chrome.storage.local.get({bridgePort: 8793, bridgeToken: ""}, async stored => {
+  populate(await pairingFile(), stored);
+  field("test").disabled = false;
+});

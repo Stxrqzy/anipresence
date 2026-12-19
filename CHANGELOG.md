@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.2.3
+
+- The browser indicator now shows which browser is reporting playback.
+  Click it for connection status, detection details and **Repair connection**.
+- Bridge 2.2.3 retries after interruptions. The desktop checks the pairing
+  file and retries blocked ports automatically, preserving the pairing token.
+  Chrome, Edge, Firefox, Brave and Opera use separate tab IDs.
+- Remote debugging is now opt-in under **Settings → Detection & Discord**.
+  If you rely on debugging, enable the fallback there after upgrading.
+- Updated Overview, compact window controls, first-run setup, the Bridge
+  popup and Connection settings. Reload Bridge and refresh playback tabs
+  after upgrading. See [Browser playback](docs/v4/GUIDE.md#browser-playback).
+
 ## 4.2.2
 
 - Recover automatically when Windows reserves the saved Bridge port or

@@ -4,14 +4,15 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 let receive, heartbeat, startup, afterCommand = null, validPage = true, desktopReady = true, activeTab = 7;
-let pairing;
+let pairing, offline = false, retry;
 const playerMessages = [], requests = [];
 const sourceURL = "https://ani.nz/anime/example/episode-1";
 const state = {session: "session-one", url: sourceURL, document: "top-one", media: "anilist:ANIME:20"};
 const context = vm.createContext({
   console, Date, Map, Set, Promise, AbortSignal, TextEncoder,
   crypto: require("node:crypto").webcrypto,
-  setTimeout: () => 1,
+  setTimeout: fn => { retry = fn; return 1; },
+  clearTimeout: () => { retry = null; },
   chrome: {
     runtime: {id: "test-extension", onMessage: {addListener: fn => receive = fn},
       onStartup: {addListener: fn => startup = fn},
@@ -31,7 +32,8 @@ const context = vm.createContext({
     assert.equal(options.headers["X-AniPresence-Token"], "private-token");
     if (url.endsWith("/ping")) {
       requests.push({url, body: options.body});
-      return {ok: true};
+      if (offline) throw new Error("Desktop restarting");
+      return {ok: true, json: async () => ({ok: true})};
     }
     requests.push({url, body: JSON.parse(options.body)});
     if (url.endsWith("/report")) return {ok: true, json: async () => ({overlays: {"7": state}})};
@@ -59,6 +61,19 @@ function command(sender = top, overrides = {}) {
   });
 }
 (async () => {
+  for (const [ua, name] of [["Chrome/143 Edg/143", "Edge"], ["Firefox/162", "Firefox"],
+    ["Chrome/143 OPR/120", "Opera"], ["Chrome/143", "Chrome"], ["other", ""]])
+    assert.equal(context.browserFamily({userAgent: ua}), name);
+  assert.equal(context.browserFamily({brave: {}, userAgent: "Chrome/143"}), "Brave");
+  offline = true;
+  await startup();
+  assert.equal(vm.runInContext("bridgeStatus", context), "reconnecting");
+  offline = false;
+  retry();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(vm.runInContext("bridgeStatus", context), "connected");
+  assert.equal(vm.runInContext("retryTimer", context), null);
+  requests.length = 0;
   await startup();
   assert.deepEqual(requests.pop(), {url: "http://127.0.0.1:8793/ping", body: undefined});
   pairing = {bridgePort: 51814, bridgeToken: "private-token"};

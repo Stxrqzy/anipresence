@@ -70,6 +70,8 @@ def verify_files(folder):
                  "src.ui.assistant_widgets", "src.ui.details_widgets", "src.ui.details_episodes",
                  "src.ui.cinema_cast", "src.anime.people", "src.ui.library", "src.ui.companion",
                  "src.browser.episode_health", "src.core.episode_health", "src.core.diagnostics",
+                 "src.ui.browser_connection", "src.ui.diagnostics", "src.ui.onboarding",
+                 "src.ui.cinema",
                  "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
                  "src.ui.creative", "src.core.creative", "src.ui.extension_health",
                  "src.ui.extension_builder", "anipresence_sdk.builder", "src.core.migrations.custom_sites"}
@@ -353,8 +355,9 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
                 WHERE collection='integrations' ORDER BY identity""").fetchall()
 
     records = inventory()
-    assert len(records) == (16 if version == "4.2.0" else 17)
-    if version == "4.2.0":
+    preserve_private = version in ("4.2.0", "4.2.2")
+    assert len(records) == (16 if preserve_private else 17)
+    if preserve_private:
         from src.core.private_store import PrivateStore
         from src.core.journal import Journal
         from src.core.bookmarks import Bookmarks
@@ -384,7 +387,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         assert after["ui_layout"] == "cinema"
         rows = inventory()
         assert [(key, rev, json.loads(raw)) for key, rev, raw in rows if not key.startswith("local-site-")] == target
-        if version == "4.2.0":
+        if preserve_private:
             assert Journal(store.path, "").get(media, "3")["body"]["note"] == "Saved before upgrade"
             assert store.get("bookmarks", saved["identity"])["body"] == saved["body"]
             assert store.get("franchise_routes", "7")["body"]["entries"][0]["anilist_id"] == 7
@@ -406,6 +409,7 @@ def main():
     parser.add_argument("--v402-directory", type=Path, help="Extracted 4.0.2 application for Netflix migration")
     parser.add_argument("--v413-directory", type=Path, help="Extracted 4.1.3 application for Ecosystem migration")
     parser.add_argument("--v420-directory", type=Path, help="Extracted 4.2.0 application for private data retention")
+    parser.add_argument("--v422-directory", type=Path, help="Extracted 4.2.2 application for Bridge upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -429,6 +433,8 @@ def main():
             report["ecosystem_upgrade"] = check_release_feed_profile(args.v413_directory.resolve(), folder, output, "4.1.3")
         if args.v420_directory:
             report["private_records_upgrade"] = check_release_feed_profile(args.v420_directory.resolve(), folder, output, "4.2.0")
+        if args.v422_directory:
+            report["bridge_upgrade"] = check_release_feed_profile(args.v422_directory.resolve(), folder, output, "4.2.2")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.2.2](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.2.3](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -21,7 +21,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 1. Download the Windows installer from this repository's **Releases**.
    Exit the old app from the system tray and run the installer. It includes
    Python and AniPresence Bridge. Profiles live in `%APPDATA%\AniPresence`.
-2. **Browser:** in Settings, open the installed extension folder. In Chrome or
+2. **Browser:** click the browser indicator and choose **Bridge folder**. In Chrome or
    Edge, open the extensions page, turn on **Developer mode**, choose **Load
    unpacked** and select that folder. Start AniPresence, test the connection
    in Bridge Options and reload existing video tabs. See the [Bridge guide](docs/v4/GUIDE.md#browser-playback)
@@ -72,7 +72,7 @@ per profile, tune the weights, hide tags or tell a recommendation why it
 missed. Click the tray icon for playback, account switching and quick
 controls. Right-click for the native menu.
 
-Use **Bridge 2.2.2** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
+Use **Bridge 2.2.3** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
 explains how to check the detected episode and resolve uncertain matches.
 
 Browse anime, search and filter titles, explore recommendations, characters,

@@ -1,4 +1,4 @@
-# AniPresence 4.2.2
+# AniPresence 4.2.3
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -6,7 +6,7 @@ installation once. The former default feed migrates to the main repository.
 
 ## First steps in 4.2
 
-- Exit from the tray before upgrading. Reload Bridge 2.2.2 and refresh open
+- Exit from the tray before upgrading. Reload Bridge 2.2.3 and refresh open
   tabs. All profiles now open in Cinema. Check [migration and recovery](MIGRATION.md)
   if you used Custom Detection Sites.
 - Browse the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)
@@ -34,7 +34,7 @@ window. Right-click opens the native menu.
   section, inspect its explanation and give feedback. **Anime Universe →
   Taste DNA → Explore For you** opens the same results. See [weights, Gemini
   and troubleshooting](GEMINI.md). A Gemini key is optional.
-- Reload **Bridge 2.2.2** and refresh open tabs. If Netflix says “Video
+- Reload **Bridge 2.2.3** and refresh open tabs. If Netflix says “Video
   found · title not recognized”, see [Netflix detection](NETFLIX.md).
 - In **Settings → Cloud companion**, choose **Connect**, then **Pair device**.
   Open the private link in your browser. Switch desktop profiles and repeat in
@@ -65,17 +65,33 @@ new machine. Keep a full offline profile copy for a complete downgrade.
 
 ## Browser playback
 
-For Chrome or Edge, start the desktop bridge, enable Developer mode on the
-browser's extensions page and **Load unpacked** from the installed `extension`
-folder. For a source run use `browser-extension`. Choose **Options → Test
-connection**. A running desktop writes the local pairing settings to that folder.
+Start AniPresence, click the browser indicator at the top of the window and
+choose **Bridge folder**. In Chrome or Edge, enable Developer mode on the
+extensions page, choose **Load unpacked** and select that folder. If Bridge
+is already installed, click its reload button and refresh open playback tabs.
+Choose **Connection settings → Test connection** in the Bridge popup.
+
+Click the desktop indicator to check the reporting browser and detection details:
+
+- **Connected:** check the detected player, title and episode. Detection may
+  also be paused while the browser stays connected.
+- **Waiting for video:** start an episode. If it's already playing, refresh
+  the tab and allow Bridge access to the page and embedded player site.
+- **Reconnecting:** keep the browser and desktop open. Bridge checks
+  automatically on startup and about every 30 seconds while idle.
+- **Disconnected:** enable Bridge in your browser and click **Repair connection**
+  on the desktop to recheck the port and refresh the installed pairing file.
 
 If Windows reserves the saved port or another app is using it, AniPresence
 tries port 8793 and then a free local port. It saves the working port and
 updates the installed extension automatically. If you paired a separate copy
-manually, update its port in **Options** and test again. **Bridge connected ·
-waiting for video** means the connection works. Start an episode or refresh
-the player tab. An idle connection alone never counts as watched time.
+manually, update its port in **Connection settings** and test again.
+An idle connection alone never counts as watched time.
+
+Remote debugging is optional and off by default, including after upgrading.
+If you use it, enable **Settings → Detection & Discord → Use remote debugging
+if Bridge disconnects**. Select your fallback browser and port. Automatic
+launch is a separate setting. Bridge takes priority whenever it connects.
 
 The separate Chromium ZIP and Firefox XPI are unsigned and contain no pairing
 file. For Firefox development, use **about:debugging → This Firefox → Load

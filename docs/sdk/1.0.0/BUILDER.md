@@ -4,7 +4,7 @@ Build a local anime detector in **Extensions → Developer → Open Developer St
 
 ## Create and connect
 
-1. Install or reload **AniPresence Bridge 2.2.2** and refresh the watching tab. Video and attribute picks require both the background worker and that tab's reader to be 2.2.0 or newer. Check the browser's site access and the desktop Bridge connection.
+1. Install or reload **AniPresence Bridge 2.2.3** and refresh the watching tab. Video and attribute picks require both the background worker and that tab's reader to be 2.2.0 or newer. Check the browser's site access and the desktop Bridge connection.
 2. Choose **New…** and keep **html5**. Enter a unique lowercase ID such as `my-anime-site`, a display name, your author name and an existing parent folder. The wizard creates a new folder under it.
 3. For `https://anime.example.com/play/show/12`, use `anime.example.com` as the exact domain and `/play/` as the watch path. Replace these examples with your site. Avoid a prefix that also matches browsing pages. Include `www.` only if present. Leave out queries and fragments.
 4. If the video is inside a frame on a different site, enter only that player's exact public domain under **Embedded player**. This permits player reports from that host, not picking elements inside the frame. Other templates have different permissions and filters.

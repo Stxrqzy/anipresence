@@ -2,7 +2,7 @@
 
 Shown only on a fresh install (or an aborted first run) to guide the user
 through the three things the app needs to be useful: a Discord Application ID,
-browser auto-launch, and an optional AniList account. Everything it writes goes
+browser pairing, and an optional AniList account. Everything it writes goes
 through :class:`ConfigManager` / :class:`Controller`, so the wizard is purely a
 UI front-end and can be closed or skipped at any point.
 """
@@ -16,7 +16,6 @@ from ..logo import OrbitWordmark
 
 BROWSER_INDEX = {"chrome": 0, "brave": 1, "edge": 2, "opera": 3}
 BROWSER_VALUE = {v: k for k, v in BROWSER_INDEX.items()}
-BROWSER_NAMES = {"chrome": "Chrome", "brave": "Brave", "edge": "Edge", "opera": "Opera"}
 
 
 def _title(text):
@@ -124,21 +123,40 @@ class OnboardingWizard(QDialog):
         page = QWidget()
         v = QVBoxLayout(page)
         v.setSpacing(10)
-        v.addWidget(_title("Browser"))
+        v.addWidget(_title("Connect your browser"))
         v.addWidget(_body(
-            "AniPresence reads the video player through the browser's debugging "
-            "port. It can launch the browser for you automatically."
+            "In Chrome or Edge, open Extensions, enable Developer mode and choose "
+            "Load unpacked. Select the Bridge folder below, then refresh your "
+            "episode tab. AniPresence pairs automatically."
         ))
-        self.launch_chrome_check = QCheckBox("Launch my browser automatically")
+        folder = QPushButton("Open Bridge folder")
+        folder.clicked.connect(self._open_bridge_folder)
+        v.addWidget(folder)
+        self.fallback = QCheckBox("Use remote debugging if Bridge disconnects")
+        self.fallback.setChecked(self.cfg.data.remote_debugging_fallback)
+        v.addWidget(self.fallback)
+        self.launch_chrome_check = QCheckBox("Launch the fallback browser automatically")
+        self.launch_chrome_check.setEnabled(self.fallback.isChecked())
+        self.fallback.toggled.connect(self.launch_chrome_check.setEnabled)
         self.launch_chrome_check.setChecked(self.cfg.data.chrome_auto_launch)
         v.addWidget(self.launch_chrome_check)
-        v.addWidget(QLabel("Browser"))
+        v.addWidget(QLabel("Fallback browser"))
         self.browser_combo = QComboBox()
         self.browser_combo.addItems(["Chrome", "Brave", "Edge", "Opera"])
         self.browser_combo.setCurrentIndex(BROWSER_INDEX.get(self.cfg.data.browser, 0))
+        self.browser_combo.setEnabled(self.fallback.isChecked())
+        self.fallback.toggled.connect(self.browser_combo.setEnabled)
         v.addWidget(self.browser_combo)
         v.addStretch(1)
         return page
+
+    def _open_bridge_folder(self):
+        import os
+        import sys
+        from pathlib import Path
+        from ..browser.sites import extension_directory
+        folder = Path(sys.executable).parent / "extension" if getattr(sys, "frozen", False) else extension_directory()
+        os.startfile(folder)
 
     def _page_anilist(self):
         page = QWidget()
@@ -147,8 +165,8 @@ class OnboardingWizard(QDialog):
         v.addWidget(_title("AniList (optional)"))
         v.addWidget(_body(
             "Enter your public AniList username to import your watch history "
-            "into the Stats tab. Each account keeps its own save file, and you "
-            "can add more accounts later from Controls."
+            "into Statistics. You can add more accounts later in Settings. "
+            "Each account keeps its own history."
         ))
         self.anilist_edit = QLineEdit()
         self.anilist_edit.setPlaceholderText("Your public AniList username")
@@ -168,8 +186,8 @@ class OnboardingWizard(QDialog):
         self.summary_label = _body("")
         v.addWidget(self.summary_label)
         v.addWidget(_body(
-            "You can tweak everything later from Controls, and reopen your "
-            "stats under the Stats tab."
+            "Click the browser indicator at the top of AniPresence to see "
+            "what’s connected or repair the connection."
         ))
         v.addStretch(1)
         return page
@@ -189,6 +207,13 @@ class OnboardingWizard(QDialog):
     def _update_buttons(self):
         self.back_btn.setEnabled(self._page > 0)
         is_last = self._page == len(self.pages) - 1
+        if is_last:
+            fallback = self.browser_combo.currentText()
+            self.summary_label.setText(
+                f"AniPresence Bridge will check for episodes first. {fallback} remote debugging is enabled as a fallback."
+                if self.fallback.isChecked() else
+                "Play an episode in a tab with AniPresence Bridge enabled. Your progress will appear on Overview."
+            )
         self.next_btn.setText("Get started" if is_last else "Next")
 
     # ------------------------------------------------------------ apply
@@ -197,11 +222,13 @@ class OnboardingWizard(QDialog):
         self.cfg.set(
             discord_application_id=app_id,
             rpc_enabled=self.rpc_check.isChecked(),
+            remote_debugging_fallback=self.fallback.isChecked(),
             chrome_auto_launch=self.launch_chrome_check.isChecked(),
             browser=BROWSER_VALUE.get(self.browser_combo.currentIndex(), "chrome"),
             onboarding_complete=True,
         )
         username = self.anilist_edit.text().strip()
+        self.controller.chrome.browser = self.cfg.data.browser
         if username:
             if username not in self.controller.anilist_accounts:
                 self.controller.add_anilist_account(username)

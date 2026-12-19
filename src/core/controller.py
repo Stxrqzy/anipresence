@@ -35,7 +35,7 @@ from ..anime.titles import (
 )
 from ..browser.cdp import ChromeClient, ChromeError
 from ..browser.detectors import DetectorRegistry, PageContext, VideoState
-from ..browser.extension import ExtensionBridge, ensure_token
+from ..browser.extension import BROWSERS, ExtensionBridge, ensure_token
 from ..browser.sites import ANIPM_ALLOWED, BRIDGE_VERSION, REGISTRY, correction_key, correction_aliases, extension_directory
 from ..core.recent import RecentHistory, recent_path_for, migrate_recent
 from ..core.watchlog import WatchLog, format_hours, watchlog_path_for
@@ -161,6 +161,11 @@ class Controller:
         self.cfg = cfg                    # ConfigManager
         self.bridge = bridge
         self.stop_event = threading.Event()
+        self._repair_requested = threading.Event()
+        self._bridge_check_at = 0.0
+        self._bridge_started = 0.0
+        self._repair_at = 0.0
+        self._pairing_error = ""
 
         port = cfg.data.chrome_debugging_port
         self.chrome = ChromeClient(
@@ -274,12 +279,8 @@ class Controller:
     def run(self):
         """Main loop - runs on the worker QThread."""
         self._install_log_bridge()
-        self.bridge.log.emit(
-            f"AniPresence started. Looking for Chrome on port "
-            f"{self.cfg.data.chrome_debugging_port}..."
-        )
-        if self.cfg.data.extension_enabled:
-            self._start_extension()
+        self.bridge.log.emit("AniPresence started. Checking the browser connection…")
+        self._maintain_extension()
         # Keep the Stats tab and Library in sync with the user's AniList list on
         # every launch (idempotent: re-syncing replaces, never double-adds). With
         # a token set this pulls the authenticated account's own (possibly
@@ -296,10 +297,60 @@ class Controller:
                 self._no_video()
             except Exception:  # noqa: BLE001 - keep the loop alive at all costs
                 logger.exception("unhandled error in poll tick")
-            self.stop_event.wait(self.cfg.data.poll_interval_seconds)
+            # Pairing recovery must remain responsive even at a 60s player poll.
+            deadline = time.monotonic() + self.cfg.data.poll_interval_seconds
+            while not self.stop_event.is_set():
+                repair = self._repair_requested.is_set()
+                self._maintain_extension()
+                remaining = deadline - time.monotonic()
+                if repair or remaining <= 0:
+                    break
+                self.stop_event.wait(min(1, remaining))
         self._shutdown()
 
+    def repair_bridge(self):
+        """UI entry point. Only the controller thread binds or provisions."""
+        self._repair_requested.set()
+
+    def _maintain_extension(self):
+        repair = self._repair_requested.is_set()
+        now = time.monotonic()
+        if not repair and (not self.cfg.data.extension_enabled or now < self._bridge_check_at):
+            return
+        self._bridge_check_at = now + 15
+        try:
+            if repair:
+                self._repair_at = time.time()
+                if not self.cfg.data.extension_enabled:
+                    self.cfg.set(extension_enabled=True)
+            if not self.extension.running or repair or self._pairing_error:
+                self._start_extension()
+            else:
+                self._provision_extension_config(only_if_changed=True)
+        except (OSError, CredentialError):
+            self._pairing_error = "Could not save the connection settings. Check profile write access."
+        finally:
+            if repair:
+                self._repair_requested.clear()
+
+    def browser_connection(self):
+        """A read-only snapshot for the header, Settings and diagnostic dialog."""
+        from .diagnostics import browser_connection
+        info = self.extension.diagnostics()
+        snapshot = self._diagnostic
+        if self.privacy.blocked("detection"):
+            info.update(video=False, players=[])
+            snapshot = {"stage": "paused"}
+        return browser_connection(
+            self.cfg.data, info, snapshot,
+            started=self._bridge_started, repair_at=self._repair_at,
+            repairing=self._repair_requested.is_set(), error=self._pairing_error,
+        )
+
     def _start_extension(self):
+        self._pairing_error = ""
+        if not self._bridge_started:
+            self._bridge_started = time.time()
         self.extension.start()
         if not self.extension.running:
             self.bridge.log.emit("Browser-extension bridge could not open a local port.")
@@ -310,10 +361,11 @@ class Controller:
                 self.cfg.set(extension_port=bound)
             except (OSError, CredentialError):
                 logger.warning("Could not save bridge port %s. Using it for this session.", bound)
+                self._pairing_error = "The new port works for this session. Check profile write access to save it."
         self.bridge.log.emit(f"Browser-extension bridge listening on 127.0.0.1:{bound}.")
         self._provision_extension_config()
 
-    def _provision_extension_config(self):
+    def _provision_extension_config(self, *, only_if_changed=False):
         """Pre-fill the extension's settings.json with port + token so loading
         it unpacked needs zero manual setup. Writes to every location the
         extension folder may live in (repo checkout, dist, installed {app}) so
@@ -334,13 +386,18 @@ class Controller:
         payload = json.dumps(
             {"bridgePort": self.extension.bound_port, "bridgeToken": self.extension.token},
             indent=2,
-        )
+        ).encode("utf-8")
         written = []
         for folder in candidates:
             try:
-                atomic_write(folder / "settings.json", payload.encode("utf-8"))
+                path = folder / "settings.json"
+                if only_if_changed and path.exists() and path.stat().st_size == len(payload) and path.read_bytes() == payload:
+                    continue
+                atomic_write(path, payload)
                 written.append(str(folder))
             except OSError as exc:
+                if folder == candidates[0]:
+                    self._pairing_error = "Cannot update the installed Bridge folder. Check folder permissions and repair again."
                 logger.warning("could not write extension settings into %s: %s", folder, exc)
         if written:
             self.bridge.log.emit(f"Pre-filled extension settings: {', '.join(written)}")
@@ -624,12 +681,12 @@ class Controller:
             self._trace("manual", title=self._manual.get("title", ""), episode=self._manual.get("episode"))
             # Manual mode: broadcast whatever the user typed and skip detection.
             self._sync_manual()
-            self._set_chrome_status(self.extension.connected or self.chrome.is_available(), "Manual presence")
+            self._set_chrome_status(self.extension.connected or self._debug_available(), "Manual presence")
             return
 
         if not self.cfg.data.detection_enabled:
             self._trace("paused")
-            self._set_chrome_status(self.extension.connected or self.chrome.is_available(), "Detection paused")
+            self._set_chrome_status(self.extension.connected or self._debug_available(), "Detection paused")
             return
 
         # Prefer the browser extension: it works with a normally-launched
@@ -655,7 +712,7 @@ class Controller:
                 self._trace("bridge_idle", source="Extension")
             else:
                 self._set_chrome_status(False, "Not connected")
-                self._trace("browser", source="CDP")
+                self._trace("browser", source="CDP" if self.cfg.data.remote_debugging_fallback else "Extension")
             self._no_video()
             return
 
@@ -721,6 +778,7 @@ class Controller:
                 Candidate(
                     _ExtTarget(str(tab_key), payload.get("url") or ""),
                     {
+                        "browser": payload.get("browser") if payload.get("browser") in BROWSERS else "",
                         "title": payload.get("title") or "",
                         "episode": payload.get("episode"),
                         "episodeTitle": payload.get("episodeTitle"),
@@ -733,9 +791,11 @@ class Controller:
                 )
             )
 
-        self._set_chrome_status(True, f"Bridge · {len(candidates)} tab(s)")
         best = self._choose_best(candidates)
         self._diagnose_candidate(best, "Extension", len(candidates), generation)
+        browser = best.info.get("browser") if best else ""
+        self._diagnostic["browser"] = browser
+        self._set_chrome_status(True, f"Bridge · {browser or 'Connected'}")
         if best is None:
             self._no_video()
             return
@@ -765,12 +825,22 @@ class Controller:
     # shorter delay than the launch gate keeps recovery snappy.
     CHROME_RELAUNCH_COOLDOWN = 30.0
 
+    def _debug_available(self):
+        if self.extension.connected or not self.cfg.data.remote_debugging_fallback:
+            return False
+        self.chrome.port = self.cfg.data.chrome_debugging_port
+        return self.chrome.is_available()
+
     def _ensure_chrome(self):
-        if self.chrome.is_available():
+        if self.extension.connected or not self.cfg.data.remote_debugging_fallback:
+            return False
+        if self._debug_available():
             self._chrome_was_up = True
             self._last_chrome_launch = 0.0
             return True
-        if self.extension.connected or not self.cfg.data.chrome_auto_launch:
+        if not self.cfg.data.chrome_auto_launch:
+            return False
+        if self.cfg.data.extension_enabled and time.time() - self._bridge_started < 35:
             return False
         # First launch (or manual "Launch Chrome") happens immediately; after
         # that, only relaunch when the browser was actually up and has dropped,
@@ -784,14 +854,14 @@ class Controller:
         self._last_chrome_launch = now
         self._launch_attempted = True
         self._chrome_was_up = False
-        self.bridge.log.emit("Debugging port closed. Relaunching Chrome with remote debugging...")
+        self.bridge.log.emit(f"Launching {self.cfg.data.browser.title()} with remote debugging…")
         try:
             message = self.chrome.launch()
             self.bridge.log.emit(message)
         except ChromeError as exc:
-            self.bridge.log.emit(f"Chrome launch failed: {exc}")
-        time.sleep(5)  # give Chrome a moment to open the port
-        return self.chrome.is_available()
+            self.bridge.log.emit(f"Fallback browser launch failed: {exc}")
+        # The next detection poll checks readiness without blocking repair.
+        return False
 
     def launch_chrome(self):
         """Called from the UI (Launch Chrome button)."""
@@ -921,7 +991,7 @@ class Controller:
         host = urlsplit(url).netloc.lower()
         # __NEXT_DATA__ can only be read through CDP; an extension-reporting
         # normal browser falls back to the Crunchyroll page-title pattern.
-        if "crunchyroll" in host and self.chrome.is_available():
+        if "crunchyroll" in host and not isinstance(candidate.target, _ExtTarget) and self._debug_available():
             cached = self._next_data_cache.get(candidate.target.id)
             if cached and cached[0] == url:
                 next_data = cached[1]

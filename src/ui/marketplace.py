@@ -182,6 +182,7 @@ class ExtensionsPage(QWidget):
         self.copy_health = button("Copy Diagnostics", self.copy_diagnostics)
         self.copy_health.setToolTip("Copy versions, statuses and session timestamps. No page content or settings.")
         self.bridge_folder = button("Bridge Folder", owner._open_extension_folder)
+        self.repair = button("Repair connection", self.repair_connection)
         self.resume = button("Resume Detection", lambda: self.owner.detection_check.setChecked(True))
         pane.addWidget(self.health_bar)
         self.update_bar = QFrame()
@@ -381,7 +382,7 @@ class ExtensionsPage(QWidget):
             self.manage_grid.setColumnStretch(2, 1)
             self.health_grid.addWidget(self.health_summary, 0, 0, 1, 2)
             self.health_grid.addWidget(self.bridge_status, 1, 0, 1, 2)
-            for i, widget in enumerate((self.check_health, self.copy_health, self.bridge_folder, self.resume)):
+            for i, widget in enumerate((self.check_health, self.copy_health, self.bridge_folder, self.repair, self.resume)):
                 self.health_grid.addWidget(widget, 2+i//2 if self.width() < 815 else i//2,
                                            i%2 if self.width() < 815 else 2+i%2)
             self.health_grid.setColumnStretch(0, 1)
@@ -488,6 +489,7 @@ class ExtensionsPage(QWidget):
         self.resume.setEnabled(not private)
         self.check_health.setEnabled(not private and enabled)
         self.copy_health.setEnabled(not private and self.loaded_once)
+        self.repair.setEnabled(not private and not self.owner.controller.browser_connection()["repairing"])
         if private:
             self.health_summary.setText("Session diagnostics paused")
             self.bridge_status.setText("Exit Incognito and privacy mode to inspect activity or test detection.")
@@ -496,7 +498,14 @@ class ExtensionsPage(QWidget):
         issues = sum(state in ("Incompatible", "Blocked", "Malfunctioning", "Conflict") for state in states)
         self.health_summary.setText(("Detection paused" if not enabled else f"{states.count('Healthy')} healthy")
                                     +f"  ·  {issues} need attention  ·  {states.count('Disabled')} disabled")
-        self.bridge_status.setText(bridge_health(self.owner.controller.extension.diagnostics()))
+        info = self.owner.controller.browser_connection()
+        versions = bridge_health(info).splitlines()[0]
+        self.bridge_status.setText(f"{info['name']} · {info['state']}\n{versions}\n{info['hint']}")
+
+    def repair_connection(self):
+        self.owner.controller.repair_bridge()
+        self.repair.setEnabled(False)
+        self.bridge_status.setText("Reconnecting · Checking the port and refreshing Bridge settings…")
 
     def copy_diagnostics(self, row=None):
         if self.private() or not self.current_account() or self.privacy_token() != self.privacy_epoch:
