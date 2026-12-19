@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.2.1](docs/RELEASE_4.2.1.md)
+
+- Open anime details for a full-width banner, library status menu, episode
+  check marks, upcoming air times and portrait galleries for cast and crew.
+- Search previous AI Assistant chats and browse recommendations in the conversation.
+- Run automatic episode checks from Extensions → Health. Unsupported sites
+  are skipped. Uninstalling a local detector also removes its Developer
+  snapshot without deleting the original project folder.
+- Retire Journal, Smart Episode Timeline, spoiler controls, Franchise and
+  scene bookmarks. Existing records remain in the profile. Playback handoff
+  moves to Cloud Companion settings. Reload Bridge 2.2.1 and refresh open tabs.
+
 ## [4.2.0 — The Ecosystem Update](docs/RELEASE_4.2.0.md)
 
 - Search the public Marketplace for detectors, themes, Discord presence presets

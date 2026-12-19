@@ -9,7 +9,7 @@
   const REPORT_INTERVAL = 3000;
   const MAX_URL = 2000;
   // Captured in this script, so old tabs are detectable after an extension update.
-  const READER_VERSION = "2.2.0";
+  const READER_VERSION = "2.2.1";
   let extensionPlans = [];
   let extensionPlansAt = 0;
 
@@ -156,7 +156,7 @@
     const brand = document.createElement("small"); brand.textContent = "AniPresence";
     overlayTitle = document.createElement("strong"); overlayProgress = document.createElement("div");
     const buttons = document.createElement("div"); buttons.className = "buttons";
-    for (const [label, command] of [["Play / pause", "togglePause"], ["Bookmark", "bookmark"], ["Details", "openDetails"],
+    for (const [label, command] of [["Play / pause", "togglePause"], ["Details", "openDetails"],
       ["Skip interval", "skip"], ["Disable auto for title", "autoSkip"], ["Theme", "theme"], ["Move", "position"], ["Hide site", "hide"]]) {
       const button = document.createElement("button"); button.textContent = label; button.type = "button";
       button.addEventListener("click", async event => {

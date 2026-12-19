@@ -57,8 +57,8 @@ def test_cached_mixed_franchise_routes_cannot_break_anime_queue(tmp_path):
     store.put("franchise_routes", "1", {"entries": [
         {"media_type": "ANIME", "anilist_id": 1, "title": "Anime", "episodes": 12},
         {"media_type": "MANGA", "anilist_id": 2, "title": "Legacy"}]})
-    result = build_workspace(store, [], saved_orders={"1": [1, 2]}, sections={"queue"})
-    assert all(entry["media_type"] == "ANIME" for entry in result["queue"])
+    result = build_workspace(store, [{"anilist_id": 3, "title": "Current"}], sections={"queue"})
+    assert [entry["anilist_id"] for entry in result["queue"]] == [3]
     assert len(store.get("franchise_routes", "1")["body"]["entries"]) == 2
 
 

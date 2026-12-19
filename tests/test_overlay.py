@@ -7,7 +7,7 @@ def test_overlay_replay_and_account_generation_checks():
     state = {"url": "https://ani.nz/anime/title/episode-1", "media": "anilist:ANIME:20", "unit": "1"}
     protocol.publish({"1": state}, 1)
     public = protocol.states([("1", {"url": state["url"]})])["1"]
-    command = {"id": "one", "command": "bookmark", "tab": "1", "session": public["session"]}
+    command = {"id": "one", "command": "openDetails", "tab": "1", "session": public["session"]}
     assert protocol.submit(command)["status"] == "pending"
     assert protocol.submit(command)["status"] == "pending"
     performed = []
@@ -43,7 +43,7 @@ def test_overlay_same_url_reload_expires_old_document():
     assert not protocol.states([("4", {"url": state["url"], "documentID": "two"})])
     protocol.publish({"4": dict(state, document="two")}, 1)
     with pytest.raises(ValueError, match="expired"):
-        protocol.submit({"id": "x", "command": "bookmark", "tab": "4", "session": public["session"]})
+        protocol.submit({"id": "x", "command": "openDetails", "tab": "4", "session": public["session"]})
 
 
 def test_extension_command_routing():

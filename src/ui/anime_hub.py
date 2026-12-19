@@ -13,7 +13,7 @@ from ..core.private_store import PrivateStore
 
 
 class AnimeHub(ReferenceDialog):
-    PAGES = ("Universe", "Taste DNA", "Radar", "Ratings & favorites", "Soundtracks", "Achievements")
+    PAGES = ("Universe", "Taste DNA", "Radar", "Soundtracks", "Achievements")
 
     def __init__(self, owner, page="Universe"):
         super().__init__(owner, "Anime Universe", "Loading your local anime snapshot…")
@@ -133,18 +133,12 @@ class AnimeHub(ReferenceDialog):
                 rows = [(f"{label} · {group}   —   {len(ids)} titles", {"group": ids})
                         for label, group, ids in data["universe"]]
         elif page == "Taste DNA":
-            self.notice.setText("Taste DNA 2.0 · Local genre, theme, studio and format signals. Negative values lower affinity. Private ratings stay here.")
+            self.notice.setText("Taste DNA 2.0 · Local genre, theme, studio and format signals. Negative values lower affinity.")
             rows = [(f"{genre}   ·   {score:+.2f}", {}) for genre, score in data["dna"]]
         elif page == "Radar":
             self.notice.setText("AniList schedule from your last library refresh. Local dates; streaming availability may differ. Open a row for the source.")
             rows = [(f"{row['title']} · Episode {row['episode']} · {datetime.fromtimestamp(row['at']):%b %d, %H:%M} · AniList",
                      {"url": row["source"]}) for row in data["radar"]]
-        elif page == "Ratings & favorites":
-            self.notice.setText("Private episode and story arc feedback · Open a title to edit it in the timeline.")
-            for row in data["reactions"]:
-                unit = f"Episode {row['unit']}" if row["kind"] == "episode" else "TMDB story arc"
-                rating = f"{row['rating']:g}/10" if row.get("rating") is not None else "Unrated"
-                rows.append((f"{'★ ' if row['favorite'] else ''}{name(row['anime'])} · {unit} · {rating}", {"anime": row["anime"]}))
         elif page == "Soundtracks":
             self.notice.setText("Saved AnimeThemes metadata · Open the provider source. Search by collection name.")
             for row in data["music"]:

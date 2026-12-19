@@ -207,8 +207,8 @@ def main():
                 wait(lambda: bridge.live_tabs(), "real extension report")
                 wait(lambda: any(p.get("video", {}).get("currentTime", 0) > .25 and not p["video"].get("paused")
                                  for _, p in bridge.live_tabs()), "playing cross-origin player report")
-                click(ws, "Bookmark")
-                wait(lambda: "bookmark" in commands, "authenticated bookmark command")
+                click(ws, "Details")
+                wait(lambda: "openDetails" in commands, "authenticated details command")
                 assert all("reading" not in payload for _, payload in bridge.live_tabs())
                 click(ws, "Play / pause")
                 wait(lambda: "togglePause" in commands, "authenticated player command")
@@ -233,8 +233,8 @@ def main():
                 assert not evaluate(player_ws, "document.querySelector('video').paused")
                 evaluate(ws, "document.documentElement.requestFullscreen().then(()=>true)")
                 wait(lambda: evaluate(ws, "!!document.fullscreenElement"), "document fullscreen")
-                click(ws, "Bookmark")
-                wait(lambda: commands.count("bookmark") == 2, "fullscreen bookmark")
+                click(ws, "Details")
+                wait(lambda: commands.count("openDetails") == 2, "fullscreen details")
                 screenshot = call(ws, "Page.captureScreenshot", {"format": "png"})["data"]
                 (args.output / "overlay-fullscreen.png").write_bytes(base64.b64decode(screenshot))
                 evaluate(ws, "document.exitFullscreen().then(()=>true)")
@@ -266,8 +266,8 @@ def main():
                 evaluate(worker, "chrome.action.openPopup().then(()=>true)")
                 popup = wait(panel_target, "browser action popup")
                 popup_ws = panel_socket(popup)
-                click(popup_ws, "Bookmark scene")
-                wait(lambda: commands.count("bookmark") == 3, "popup bookmark with overlay disabled")
+                click(popup_ws, "Open details")
+                wait(lambda: commands.count("openDetails") == 3, "popup details with overlay disabled")
                 wait(lambda: evaluate(popup_ws, "document.querySelector('#notice').textContent === 'Done'"),
                      "popup command acknowledgement")
                 click(popup_ws, "Side panel")
@@ -278,7 +278,7 @@ def main():
                 wait(lambda: evaluate(player_ws, "document.querySelector('video').paused"), "side panel paused player")
                 print(json.dumps({"browser": Path(args.browser).name, "commands": commands,
                                   "iframe_playback": True, "validated_seek": True, "document_fullscreen": True,
-                                  "popup_bookmark": True, "side_panel_playback": True,
+                                  "popup_details": True, "side_panel_playback": True,
                                    "anime_only_reports": True, "desktop_timestamp_restore": True, "desktop_playback": True}))
             except Exception:
                 print(json.dumps({"commands": commands, "video_reports": [p.get("video") for _, p in bridge.live_tabs()]}))

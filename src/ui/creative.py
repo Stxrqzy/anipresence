@@ -73,14 +73,15 @@ def list_installed(owner):
     with _library(store) as db:
         return [dict(row) for row in db.execute(
             "SELECT kind,id,version,digest FROM creative_packages WHERE owner=? ORDER BY kind,id",
-            (store.owner,))]
+            (store.owner,)) if (row["kind"], row["id"]) != ("preset", "spoiler-free")]
 
 
 def installed_choices(owner, kind):
     store = _store(owner)
     with _library(store) as db:
         return [dict(row) for row in db.execute("""SELECT id, name, publisher FROM creative_packages
-            WHERE owner=? AND kind=? ORDER BY name,id""", (store.owner, kind))]
+            WHERE owner=? AND kind=? ORDER BY name,id""", (store.owner, kind))
+            if (kind, row["id"]) != ("preset", "spoiler-free")]
 
 
 def _check_revocation(db, package, digest):
@@ -189,7 +190,9 @@ def _activate(owner, package):
 def _current(owner, kind):
     cfg = owner.cfg
     if kind == "layout":
-        return dashboard.layout_for(cfg, owner.controller.active_anilist_account)
+        layout = dashboard.layout_for(cfg, owner.controller.active_anilist_account)
+        layout["hidden"].extend(["journals", "bookmarks"])
+        return dashboard.validate_layout(layout, portable=True)
     if kind == "preset":
         design = creative.design_defaults()
         saved = cfg.data.presence_design
@@ -326,6 +329,7 @@ class LibraryDialog(AccountDialog):
                                  f"{len(data['artwork'])} artwork overrides · "
                                  + ("Design enabled" if data["enabled"] else "Design disabled"))
         else:
+            data = dashboard.validate_layout(data)
             order = sorted(data["order"], key=lambda k: k not in data["pinned"])
             self.example.setText(" → ".join(dashboard.SECTIONS[k] for k in order if k not in data["hidden"])
                                  or "All dashboard sections hidden")

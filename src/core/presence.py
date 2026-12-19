@@ -45,6 +45,7 @@ def render_template(template, values):
 
 
 def build_presence(data, config, design=None, now=None, mode=None):
+    # Preserve existing limits on what upgraded accounts broadcast publicly.
     from .spoilers import SpoilerPolicy
     policy = SpoilerPolicy(config)
     data = policy.sanitize(data)
@@ -88,6 +89,8 @@ def build_presence(data, config, design=None, now=None, mode=None):
                        for token in ARC_TOKENS})
         defaults = PROFILES.get(profile, PROFILES["watching"])
         templates = (design.get("profiles") or {}).get(profile) or defaults
+        if spoiler and templates == PROFILES["spoiler"]:
+            templates = {"details": "{title}", "state": "{status}"}
         try:
             details = render_template(templates.get("details", defaults["details"]), values) or title
             state = render_template(templates.get("state", defaults["state"]), values) or values["status"]
@@ -102,7 +105,7 @@ def build_presence(data, config, design=None, now=None, mode=None):
         if not spoiler and config.presence_cover_art and artwork_url(override):
             cover = override
     if policy.level == "strict":
-        details, state = title, "Paused · Spoiler-free" if paused else "Watching · Spoiler-free"
+        details, state = title, "Paused" if paused else "Watching"
         cover = start = end = None
         buttons = [b for b in buttons if b["label"] == "Open AniList"]
     return dict(details=details[:128], state=state[:128], large_image=cover or None, large_text=title[:128],

@@ -36,6 +36,7 @@ from PySide6.QtWidgets import QApplication
 from src.config import APP_DIR
 from src.core.worker import ControllerWorker
 from src.ui.app import MainWindow
+from src.ui.instance import DesktopInstance
 import main
 
 network = []
@@ -59,24 +60,26 @@ def start(self, *args, **kwargs):
     started.append(True)
     return real_start(self, *args, **kwargs)
 ControllerWorker.start = start
-real_init = MainWindow.__init__
-def init(self, *args, **kwargs):
-    real_init(self, *args, **kwargs)
+real_attach = DesktopInstance.attach
+def attach(instance, window):
+    # During the splash, main() pumps events before app.exec(). A shutdown
+    # timer scheduled in __init__ can fire before the window is even shown.
+    real_attach(instance, window)
     def finish():
-        result = {"layout": self.cfg.data.ui_layout, "worker_started": bool(started), "http_requests": network}
+        result = {"layout": window.cfg.data.ui_layout, "worker_started": bool(started), "http_requests": network}
         try:
-            assert self.isVisible()
-            assert self.grab().save(str(APP_DIR / "startup.png"))
+            assert window.isVisible()
+            assert window.grab().save(str(APP_DIR / "startup.png"))
             with sqlite3.connect(APP_DIR / "private.sqlite3") as db:
                 result["journal"] = json.loads(db.execute("SELECT body FROM documents WHERE collection='journal'").fetchone()[0])
         except Exception as exc:
             result["error"] = repr(exc)
         (APP_DIR / "startup-result.json").write_text(json.dumps(result))
-        self._quitting = True
-        self.close()
+        window._quitting = True
+        window.close()
         QApplication.instance().quit()
     QTimer.singleShot(1500, finish)
-MainWindow.__init__ = init
+DesktopInstance.attach = attach
 main.main()
 '''
     result = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],

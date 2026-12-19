@@ -11,14 +11,14 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.2.0](docs/RELEASE_4.2.0.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.2.1](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
 
 ## Get started
 
-1. Download `AniPresence-Setup-4.2.0.exe` from this repository's **Releases**.
+1. Download the Windows installer from this repository's **Releases**.
    Exit the old app from the system tray and run the installer. It includes
    Python and AniPresence Bridge. Profiles live in `%APPDATA%\AniPresence`.
 2. **Browser:** in Settings, open the installed extension folder. In Chrome or
@@ -33,7 +33,7 @@ own browser or local player. AniPresence does not host or stream episodes.
    connecting tracking. Discord and AniList are independent; enable either or both.
 
 **Upgrading?** Desktop releases now live in this public repository. If your
-old updater can't find 4.2.0, install it manually once. The previous default
+old updater can't find the current release, install it manually once. The previous default
 feed migrates automatically; custom feeds and your automatic-check choice are
 preserved. Back up your profile before upgrading from 3.x. The [migration guide](docs/v4/MIGRATION.md)
 explains the reading archive, recovery and the retirement of five closed services.
@@ -46,8 +46,8 @@ Run the Discord desktop client. Create an application in the
 Check Discord's activity privacy settings if others cannot see it.
 
 Customize title and episode text, artwork, timers, buttons, next-airing dates
-and paused playback with the presence designer and preview. Use spoiler controls
-to hide details or pause sharing. The [Vencord userplugin](vencord-plugin/anipresence/README.md)
+and paused playback with the presence designer and preview. Use Incognito
+to pause sharing. The [Vencord userplugin](vencord-plugin/anipresence/README.md)
 is an optional alternative for users who already run Vencord.
 
 ## AniList and watch history
@@ -61,9 +61,8 @@ is an optional alternative for users who already run Vencord.
   syncs. Automatic advancement requires a matched numbered episode, **90%
   measured coverage and 90% playback position**. Seeking to the credits doesn't
   fill gaps. Specials, fractional labels and local rewatch cycles stay distinct.
-- Explore watch time, activity history, statistics and Rewind. The episode
-  timeline shows measured spans, gaps and bookmarks. Keep private journal notes,
-  ratings and favorites. Export or restore portable account backups.
+- Explore watch time, activity history, statistics and Rewind. Export or restore
+  portable account backups.
 
 ## Discovery and playback tools
 
@@ -73,17 +72,17 @@ per profile, tune the weights, hide tags or tell a recommendation why it
 missed. Click the tray icon for playback, account switching and quick
 controls. Right-click for the native menu.
 
-Use **Bridge 2.2.0** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
+Use **Bridge 2.2.1** and refresh watching tabs. The [Netflix guide](docs/v4/NETFLIX.md)
 explains how to check the detected episode and resolve uncertain matches.
 
-Browse anime, search and filter titles, explore recommendations, franchise order,
-characters, staff, themes and related series. Anime Universe includes Taste DNA,
+Browse anime, search and filter titles, explore recommendations, characters,
+staff, themes and related series. Anime Universe includes Taste DNA,
 airing Radar, soundtrack collections and optional achievements. Use reminders and
 the notification inbox to follow upcoming episodes. Optional TMDB metadata adds
 artwork and story arcs where mappings are available.
 
 Bridge offers a toolbar popup, side panel/sidebar, an optional overlay, playback
-controls, bookmarks and AniSkip intervals where available. A matching browser
+controls, desktop details and AniSkip intervals where available. A matching browser
 player is required for commands. [Cloud Companion 2.0](companion/README.md)
 lets you pair multiple desktop accounts in one browser, switch between
 libraries and load shared playback positions. Customize the unified desktop with
@@ -120,8 +119,10 @@ adapter may run, not that live playback has been verified. See the
    playback deferral and rollback to an eligible previous version. Only **stable**
    is provisioned. Native detector code updates with the desktop app.
 
-Use **[Health](docs/v4/HEALTH.md)** to check the last extraction, restart a
-detector or save a sanitized report. [Publishing and deployment](marketplace/README.md).
+Use **[Health](docs/v4/HEALTH.md) → Run Health Check** to test supported
+public episodes in temporary tabs. The app closes the tabs and explains
+skipped checks. You can also restart a detector or save a sanitized report.
+[Publishing and deployment](marketplace/README.md).
 
 [Request website support](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=extension-request.yml) ·
 [Report a community extension](https://github.com/Stxrqzy/anipresence-extensions/issues/new?template=broken-extension.yml) ·

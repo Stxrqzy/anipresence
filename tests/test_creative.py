@@ -177,7 +177,7 @@ def test_editor_drafts_and_live_account_switch(tmp_path, monkeypatch):
         view = DashboardEditor(window)
         view.presets.setCurrentIndex(view.presets.findData(layout["id"]))
         view.apply_preset()
-        assert view.profile == layout["data"] != dashboard.layout_for(cfg, "")
+        assert view.profile == dashboard.validate_layout(layout["data"]) != dashboard.layout_for(cfg, "")
         view.save()
         controller.switch_anilist_account("Bob")
         assert not cfg.data.presence_design and not cfg.data.custom_themes
@@ -188,12 +188,29 @@ def test_editor_drafts_and_live_account_switch(tmp_path, monkeypatch):
         assert not cfg.data.presence_design and not cfg.data.custom_themes
         controller.switch_anilist_account("")
         assert cfg.data.presence_design == preset["data"]
-        assert dashboard.layout_for(cfg, "") == layout["data"]
+        assert dashboard.layout_for(cfg, "") == dashboard.validate_layout(layout["data"])
         assert theme_definition(cfg.data)["colors"] == theme["data"]["colors"]
     finally:
         window._quitting = True
         window.close()
         window.deleteLater()
+
+
+def test_retired_sections_are_only_kept_for_portable_compatibility(owner):
+    raw = package("layout", "balanced")
+    retired = {"journals", "bookmarks"}
+    assert retired.issubset(raw["data"]["order"])
+    assert retired.issubset(raw["data"]["hidden"])
+    old = raw["data"]
+    old.update(hidden=[], pinned=["bookmarks"], densities={"journals": "compact"})
+    assert creative.decode(creative.encode(raw)) == raw
+    dashboard.save_layout(owner.cfg, "Alice", old)
+    layout = dashboard.layout_for(owner.cfg, "Alice")
+    assert all(not retired.intersection(field) for field in layout.values())
+    exported = library._current(owner, "layout")
+    assert retired.issubset(exported["hidden"])
+    assert creative.encode(dict(raw, data=exported))
+    assert all(p["id"] != "spoiler-free" for p in creative.builtins())
 
 
 def test_install_update_apply_switch_and_remove(owner):
@@ -210,7 +227,7 @@ def test_install_update_apply_switch_and_remove(owner):
         library.apply(owner, p["kind"], p["id"])
     old = owner.cfg.data.presence_design
     assert old == preset["data"]
-    assert dashboard.layout_for(owner.cfg, "Alice") == layout["data"]
+    assert dashboard.layout_for(owner.cfg, "Alice") == dashboard.validate_layout(layout["data"])
     updated = dict(preset, version="1.1.0", data=dict(old, timing="hidden"))
     with pytest.raises(ValueError):
         library.install(owner, updated, digest(preset))
@@ -232,7 +249,7 @@ def test_install_update_apply_switch_and_remove(owner):
     library.account_changed(owner)
     assert owner.cfg.data.presence_design == old
     assert theme_definition(owner.cfg.data)["name"] == "Custom"
-    assert dashboard.layout_for(owner.cfg, "ALICE") == layout["data"]
+    assert dashboard.layout_for(owner.cfg, "ALICE") == dashboard.validate_layout(layout["data"])
     library.apply(owner, "preset", preset["id"])
     assert owner.cfg.data.presence_design == updated["data"]
     library.uninstall(owner, "preset", preset["id"])

@@ -41,11 +41,11 @@ def verify_files(folder):
         "src.core.dashboard", "src.core.workspace", "src.core.library_editor", "src.core.notifications",
         "src.core.palette", "src.core.bookmarks", "src.core.spoilers", "src.core.player_commands",
         "src.core.backup", "src.core.rewind", "src.ui.organization", "src.ui.library_editor",
-        "src.ui.home_sections", "src.ui.notifications", "src.ui.mini_companion", "src.ui.bookmarks",
-        "src.ui.backup", "src.ui.rewind", "src.ui.notification_service", "src.ui.spoilers",
+        "src.ui.home_sections", "src.ui.notifications", "src.ui.mini_companion",
+        "src.ui.backup", "src.ui.rewind", "src.ui.notification_service",
         "src.anime.music", "src.anime.people",
         "src.anime.skip", "src.anime.smart_search", "src.browser.sites",
-        "src.core.migrations.legacy_evidence", "src.core.migrations.legacy_guides", "src.core.insights", "src.core.journal",
+        "src.core.migrations.legacy_evidence", "src.core.migrations.legacy_guides", "src.core.insights",
         "src.core.media", "src.core.overlay", "src.core.private_store", "src.core.backup_schema",
         "src.core.migrations.backup_v1", "src.core.migrations.backup_v2", "src.core.migrations.backup_file",
         "src.core.migrations.startup", "src.core.migrations.reading_v1", "src.core.migrations.preferences_v1",
@@ -53,26 +53,30 @@ def verify_files(folder):
         "src.anime.recommendation_engine", "src.ui.ai_settings", "src.ui.tray_panel",
         "src.ui.extension_catalogue", "src.ui.extension_details", "src.ui.community", "anipresence_sdk.community",
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
-        "src.ui.insights", "src.ui.journal", "src.ui.music", "src.ui.people",
+        "src.ui.insights", "src.ui.music",
         "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
         "src.core.privacy", "src.core.arcs", "src.core.integrations",
         "src.ui.incognito", "src.ui.arcs", "src.ui.marketplace", "src.ui.touch",
         "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.anime.tmdb_arcs",
         "src.core.extension_registry", "src.core.extension_developer", "src.core.extension_updates",
         "src.browser.official", "src.core.anime_hub", "src.core.continuity", "src.core.timeline",
-        "src.core.local_players", "src.ui.anime_hub", "src.ui.timeline", "src.ui.extension_studio",
+        "src.core.local_players", "src.ui.anime_hub", "src.ui.cinema_cast", "src.ui.extension_studio",
         "anipresence_sdk.__main__", "anipresence_sdk.packages", "anipresence_sdk.runtime",
         "anipresence_sdk.snapshots", "anipresence_sdk.templates", "anipresence_sdk.trust",
         "anipresence_sdk.validation", "anipresence_sdk.testing", "anipresence_sdk.submission",
         "jsonschema", "jsonschema_specifications", "cryptography", "regex", "bs4",
     }
     ecosystem = {"src.ui.assistant", "src.anime.assistant", "src.anime.assistant_history",
+                 "src.ui.assistant_widgets", "src.ui.details_widgets", "src.ui.details_episodes",
+                 "src.ui.cinema_cast", "src.anime.people", "src.ui.library", "src.ui.companion",
+                 "src.browser.episode_health", "src.core.episode_health",
                  "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
                  "src.ui.creative", "src.core.creative", "src.ui.extension_health",
                  "src.ui.extension_builder", "anipresence_sdk.builder", "src.core.migrations.custom_sites"}
     expected.update(ecosystem)
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
     removed = {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence",
+               "src.ui.timeline", "src.ui.franchise", "src.ui.spoilers", "src.ui.bookmarks", "src.ui.journal",
                "src.anime.reading", "src.browser.readers", "src.core.reading", "src.core.reading_session",
                "src.core.reading_tracker", "src.ui.reading"}
     assert not removed & set(archive.toc), "Removed feature in package"
@@ -349,10 +353,20 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
                 WHERE collection='integrations' ORDER BY identity""").fetchall()
 
     records = inventory()
-    assert len(records) == 17
+    assert len(records) == (16 if version == "4.2.0" else 17)
+    if version == "4.2.0":
+        from src.core.private_store import PrivateStore
+        from src.core.journal import Journal
+        from src.core.bookmarks import Bookmarks
+        from src.core.media import MediaKey
+        store = PrivateStore(data / "private.sqlite3", "")
+        media = MediaKey("ANIME", 7)
+        Journal(store.path, "").save(media, "3", "Saved before upgrade", [])
+        saved = Bookmarks(store).save({"media": media.key, "title": "Example", "unit": "3", "timestamp": 90})
+        store.put("franchise_routes", "7", {"entries": [{"anilist_id": 7, "title": "Example"}]})
     from src.browser.official import packages
     def expected(identity, rev, raw):
-        if identity == "official-netflix" and version != "4.1.3":
+        if identity == "official-netflix" and version in ("4.0.1", "4.0.2"):
             return identity, rev+1, dict(json.loads(raw), package=packages()[identity])
         return identity, rev, json.loads(raw)
     target = [expected(*row) for row in records if row[0] != "official-custom-sites"]
@@ -370,6 +384,10 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         assert after["ui_layout"] == "cinema"
         rows = inventory()
         assert [(key, rev, json.loads(raw)) for key, rev, raw in rows if not key.startswith("local-site-")] == target
+        if version == "4.2.0":
+            assert Journal(store.path, "").get(media, "3")["body"]["note"] == "Saved before upgrade"
+            assert store.get("bookmarks", saved["identity"])["body"] == saved["body"]
+            assert store.get("franchise_routes", "7")["body"]["entries"][0]["anilist_id"] == 7
         if version == "4.1.3":
             assert not after["custom_sites"] and json.loads((data/"legacy/custom-sites-v1.json").read_bytes()) == sites
             local = [json.loads(raw) for key, _, raw in rows if key.startswith("local-site-")]
@@ -387,6 +405,7 @@ def main():
     parser.add_argument("--v401-directory", type=Path, help="Extracted 4.0.1 application for update feed migration")
     parser.add_argument("--v402-directory", type=Path, help="Extracted 4.0.2 application for Netflix migration")
     parser.add_argument("--v413-directory", type=Path, help="Extracted 4.1.3 application for Ecosystem migration")
+    parser.add_argument("--v420-directory", type=Path, help="Extracted 4.2.0 application for private data retention")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -408,6 +427,8 @@ def main():
             report["connected_upgrade"] = check_release_feed_profile(args.v402_directory.resolve(), folder, output, "4.0.2")
         if args.v413_directory:
             report["ecosystem_upgrade"] = check_release_feed_profile(args.v413_directory.resolve(), folder, output, "4.1.3")
+        if args.v420_directory:
+            report["private_records_upgrade"] = check_release_feed_profile(args.v420_directory.resolve(), folder, output, "4.2.0")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

@@ -18,7 +18,6 @@ mode and replaces its answer on success.
 | “What should I continue?” | Your current, repeating and paused entries, skipping known unreleased episodes. |
 | “Plan a 60 minute session” | Up to five library picks, one episode each, counting only known runtimes. |
 | “What’s airing next?” | Upcoming episodes from your last library refresh, in local time. Air dates do not guarantee streaming availability. |
-| “Watch order for Fullmetal Alchemist” | AniList prequel and sequel links with a release-date tie break. Use **Actions → Watch order** for the larger graph. |
 
 The local assistant understands English patterns. For a specific title try
 “Tell me about …”. To improve results, refresh **Library**, rate a few anime
@@ -36,7 +35,7 @@ pool, not a search through every anime.
 - **Gemini + AniList** requires a key enabled for the active desktop profile.
   Use **AI settings** and follow [the setup guide](GEMINI.md), then choose this
   mode in the assistant. Enabling recommendations alone does not send chats.
-  Google receives the current question, up to four recent unguarded Gemini
+  Google receives the current question, up to four recent Gemini
   exchanges in this chat, local findings, a taste summary, selected rated or
   dropped examples, and up to 16 candidates with relevant list and catalogue
   facts. Prior local questions are not included as chat messages. A follow-up
@@ -51,15 +50,11 @@ notes, journals, browsing URLs, cover images and URLs, streaming destinations,
 account names and tokens from Gemini's library context.
 See [AniPresence privacy](PRIVACY.md).
 
-## Spoilers and actions
+## Results and actions
 
-**Spoiler guard** is enforced when the current profile uses Standard or Strict
-spoiler protection. You can also switch it on manually. Guarded replies use
-metadata and local explanations; Gemini can select supplied IDs but cannot
-supply prose. Earlier free-form Gemini commentary is hidden while guarded.
-The guard does not hide what you typed. The assistant omits synopses, episode
-titles, arc names, marked spoiler tags and adult entries from its source data.
-With the guard off, generated text may be inaccurate. Check the source cards.
+Generated text can be inaccurate. Check the source cards before relying on
+an answer. The assistant excludes episode plots and adult entries from
+the catalogue context it supplies to Gemini.
 
 Cards show series covers from AniList's image service through the desktop poster
 cache. Missing or invalid covers use a placeholder. In online modes, choose
@@ -69,7 +64,7 @@ in **Settings → Streaming destination**. This searches for the title; it
 doesn't confirm availability or resume a previously visited episode.
 
 **Details** opens the desktop title page. **Actions** also offers a follow-up,
-Smart Queue, Plan to watch, franchise navigation, the AniList page and taste
+Smart Queue, Plan to watch, the AniList page and taste
 feedback. A model cannot execute actions, supply a destination URL or create
 an actionable title ID. Queue and AniList edits require confirmation. Plan to
 watch requires a connected account; edit existing list entries in Details.
@@ -78,14 +73,14 @@ the vote without changing AniList progress.
 
 ## History and troubleshooting
 
-- **New chat** starts without previous context. The conversation picker reopens
-  recent chats. **History** deletes one or all conversations for this profile
+- **New chat** starts without previous context. Use the **Chats** sidebar to
+  search and reopen conversations. Delete one or all chats for this profile
   after confirmation. Completed turns are stored locally in `private.sqlite3`,
   outside portable backups and Companion sync. The rolling limit is 16 chats
   with 16 turns each, subject to a combined 512,000-byte limit. Older chats
   are removed first. Profile separation is not encryption of the database.
-- **Temporary** starts a fresh in-memory chat. It affects history, not provider
-  selection. Switching profiles discards unsent drafts and temporary chats.
+- **Temporary chat** starts a fresh in-memory chat with the selected provider.
+  Switching profiles discards unsent drafts and temporary chats.
   Incognito or Privacy mode forces Library only, disables saving actions and
   keeps the session out of history.
 - If Gemini is unavailable, over quota, missing a key or returns invalid data,

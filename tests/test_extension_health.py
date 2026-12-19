@@ -1,5 +1,6 @@
 """Real Qt page, local registry and Bridge snapshots; no live site requests."""
 import threading
+from contextlib import contextmanager
 
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
@@ -7,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 from src.browser.detectors import PageContext
 from src.core.integrations import IntegrationManager
 from src.ui.extension_catalogue import HEALTH, INSTALLED, UPDATES
-from src.ui.extension_health import health_state
+from src.ui.extension_health import guidance, health_state, observe, timeline
 from src.ui.marketplace import ExtensionsPage
 from test_ui_effects import make_window
 
@@ -23,6 +24,20 @@ def wait(page):
         loop.exec()
     page.task.completed.disconnect(loop.quit)
     assert not page.task.running
+
+
+def test_live_activity_takes_precedence_and_private_mode_drops_episode_checks():
+    row = {"package": {"id": "example"}, "installed": {"enabled": True}, "health": "Enabled",
+           "episode_check": {"state": "Healthy", "time": 10, "reason": "Sample matched"}}
+    observe(row, {"attempts": {"example": 5}})
+    assert "Sample matched" in guidance(row)
+    observe(row, {"attempts": {"example": 15}, "matches": {"example": 15}})
+    assert health_state(row) == "Healthy" and "Sample matched" not in guidance(row)
+    assert "Sample matched" in timeline(row)
+    row["episode_check"] = {"state": "Skipped", "time": 20, "reason": "Unavailable"}
+    assert health_state(row) == "Healthy" and "Unavailable" in timeline(row)
+    observe(row, {})
+    assert health_state(row) == "Private" and "episode_check" not in row
 
 
 def test_protocol_opens_installed_version_across_stale_and_inflight_refresh(make_window):
@@ -152,9 +167,6 @@ def test_health_live_recovery_isolated_probe_and_redacted_report(make_window, mo
     page.refresh_health()
     assert "Healthy" in page.details.diagnostic_text.text()
     assert "Secret series" in page.details.diagnostic_text.text() and "Episode 4" in page.details.diagnostic_text.text()
-    owner.cfg.data.spoiler_protection = True
-    page.refresh_health()
-    assert "Secret series" not in page.details.diagnostic_text.text()
     assert page.selected()["last_error"] and not page.selected()["error"]
     page.details.copy.click()
     report = QApplication.clipboard().text()
@@ -170,9 +182,86 @@ def test_health_live_recovery_isolated_probe_and_redacted_report(make_window, mo
     assert ctrl.integrations.scope != scope and not ctrl.integrations.extracted("Alice", identity)
     assert ctrl.integrations.anime(context).extension_id == identity
     page.back()
+    checked = []
+
+    @contextmanager
+    def isolated(stopped, tracking_port):
+        from src.browser.episode_health import SAMPLES, Skipped
+
+        class Browser:
+            def read(self, key, plans):
+                checked.append(key)
+                if key != "official-watchcartoononline":
+                    raise Skipped("Episode unavailable.")
+                return PageContext(SAMPLES[key].url, "Watch Cartoon Online - Attack on Titan", episode=1)
+
+        yield Browser()
+
+    monkeypatch.setattr("src.core.episode_health.browser", isolated)
+    before = ctrl.integrations.session_health("Alice")
+    page.refresh_health()
+    assert not checked
     page.check_health.click()
     wait(page)
+    assert "1 matched" in page.notice.text() and identity not in checked
     assert health_state(page.selected()) == "Healthy"
+    assert ctrl.integrations.session_health("Alice") == before and ctrl._current is None
+    page.search.setText("official-watchcartoononline")
+    assert health_state(page.selected()) == "Healthy"
+    page.open_details()
+    assert "public page" in page.details.diagnostic_text.text()
+    assert page.details.diagnostic_text.text().count("Episode check:") == 1
+    assert "No live playback" in page.details.diagnostic_text.text()
+    assert "Attack on Titan" not in page.details.diagnostic_text.text()
+    page.back()
+    page.search.setText("official-anipm")
+    assert health_state(page.selected()) == "Skipped"
+    page.open_details()
+    assert "Episode unavailable" in page.details.diagnostic_text.text()
+
+
+def test_episode_check_cancel_and_privacy_interrupt(make_window, monkeypatch):
+    app, owner = make_window(anilist_username="Alice", smooth_animations=False, detection_enabled=True)
+    owner.show()
+    owner._open_extensions()
+    page = owner._extensions
+    wait(page)
+    page.tabs.setCurrentIndex(HEALTH)
+    started, closed = threading.Event(), threading.Event()
+
+    @contextmanager
+    def isolated(stopped, tracking_port):
+        from src.browser.episode_health import Cancelled
+
+        class Browser:
+            def read(self, *_):
+                started.set()
+                while not stopped():
+                    page.cancel.wait(.01)
+                raise Cancelled
+
+        try:
+            yield Browser()
+        finally:
+            closed.set()
+
+    monkeypatch.setattr("src.core.episode_health.browser", isolated)
+    for private in (False, True):
+        started.clear()
+        closed.clear()
+        page.check_health.click()
+        assert started.wait(5) and page.cancel_button.isVisible()
+        if private:
+            owner.controller.set_incognito(True)
+            app.processEvents()
+        else:
+            page.cancel_button.click()
+        wait(page)
+        assert closed.is_set() and not any("episode_check" in row for row in page.installed_rows())
+        if private:
+            assert not page.check_health.isEnabled()
+        else:
+            assert "cancelled" in page.notice.text()
 
 
 def test_private_modes_drop_session_observations_and_block_export(make_window):
@@ -194,7 +283,7 @@ def test_private_modes_drop_session_observations_and_block_export(make_window):
     ctrl.set_incognito(True, rules=dict(DEFAULTS, history=False))
     app.processEvents()
     wait(page)
-    assert not page.details and not page.copy_health.isEnabled()
+    assert not page.details and not page.copy_health.isEnabled() and not page.check_health.isEnabled()
     assert ctrl.integrations.anime(context) and not ctrl.integrations.attempts
     assert not ctrl.integrations.session_health("Alice")
     assert not any(row.get("matched") or row.get("attempted") or row.get("conflict") for row in page.rows)

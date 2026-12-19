@@ -1,5 +1,35 @@
 # 4.x implementation and verification ledger
 
+## 4.2.1 · Desktop and Bridge
+
+See the [release notes](../RELEASE_4.2.1.md), [upgrade guide](MIGRATION.md)
+and [public episode checks](HEALTH.md).
+
+- Inspected Cinema details, countdowns, the library menu, cast and crew,
+  populated Assistant chats and Extensions with isolated desktop profiles.
+  Checked wide and narrow windows, including light-theme synopsis contrast.
+- Live Chrome checks used a separate profile with 16 bundled detectors and
+  signed AnimeX and ReAnime 1.0.0. WatchCartoonOnline, AnimeX and ReAnime
+  matched. The other reviewed pages redirected, denied access or reported
+  a regional restriction. Availability can change between runs.
+- Verified the Chrome overlay, popup, side panel, timestamp restoration and
+  field picker with local fixtures. Both Bridge 2.2.1 archives matched fresh
+  builds and contained 13 files, excluding runtime settings.
+- Rebuilt the local Marketplace catalogue with 33 products. The Windows
+  protocol test exercised signed ReAnime and three creative installs in
+  disposable profiles. All ten Marketplace and 24 Companion tests passed.
+  No production service was redeployed.
+- The full Python suite passed 968 tests. Follow-up runs covered two additional
+  regressions for paginated episode search and the precedence of live detection
+  over a sample check. The final extension UI run passed all 27 tests.
+- Verified the installer checksum against `installer/update.json`, tested the
+  Inno archive and compared all 319 extracted application files with the build.
+  Checked 114 required modules and 16 extension icons. Six isolated fresh and
+  upgraded profiles reached the main window in 5.31–6.36 seconds and exited
+  cleanly. Separate 4.1.3 and 4.2.0 upgrades retained all 16 detectors and
+  protected credentials across a restart. The 4.2.0 fixture retained its journal
+  entry, bookmark and franchise route.
+
 ## 4.2.0 · The Ecosystem Update
 
 See the [release notes](../RELEASE_4.2.0.md), [Marketplace operations](../../marketplace/README.md)

@@ -1,7 +1,7 @@
 """Account-local command history and bounded, privacy-conscious workspace search."""
 from .media import MediaKey
 
-SCOPES = {"anime", "queue", "collections", "journals", "bookmarks", "settings"}
+SCOPES = ("anime", "queue", "settings", "collections")
 SETTINGS = [
     ("account", "AniList accounts and synchronization"),
     ("diagnostics", "Browser extension and detection diagnostics"),
@@ -21,30 +21,23 @@ def parse_query(query):
 
 
 def workspace_entries(store, anime=(), hide_adult=True):
-    from .bookmarks import Bookmarks
-    Bookmarks(store)
     media = {MediaKey(e.get("media_type") or "ANIME", e["anilist_id"]).key: e
              for e in anime if e.get("anilist_id") and e.get("media_type", "ANIME") == "ANIME"}
     rows = []
-    for collection in ("queue", "collections", "journal", "bookmarks"):
-        for record in store.list(collection, 500):
-            body = record["body"]
-            if collection in {"queue", "journal", "bookmarks"}:
-                reference = body.get("media") or body.get("media_key")
-                try:
-                    key = MediaKey.parse(reference)
-                except (ValueError, TypeError):
-                    continue
-                if key.kind.value != "ANIME":
-                    continue
-                entry = media.get(key.key) or {"anilist_id": key.anilist_id, "media_type": key.kind.value,
-                                             "title": body.get("title") or f"Title #{key.anilist_id}"}
-                scope = "journals" if collection == "journal" else collection
-                rows.append(dict(entry, search_scope=scope, search_source=scope.title()+" · "+(body.get("unit") or "Whole title"),
-                                 workspace_kind=scope, workspace_id=record["identity"], unit=body.get("unit", "")))
-            else:
-                rows.append({"title": body.get("name") or body.get("title"), "search_source": collection.title(),
-                             "search_scope": collection, "workspace_kind": collection, "workspace_id": record["identity"]})
+    for record in store.list("queue", 500):
+        body = record["body"]
+        try:
+            key = MediaKey.parse(body.get("media") or body.get("media_key"))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        entry = media.get(key.key) or {"anilist_id": key.anilist_id, "media_type": key.kind.value,
+                                       "title": body.get("title") or f"Title #{key.anilist_id}"}
+        rows.append(dict(entry, search_scope="queue", search_source="Queue · "+(body.get("unit") or "Whole title"),
+                         workspace_kind="queue", workspace_id=record["identity"], unit=body.get("unit", "")))
+    for record in store.list("collections", 500):
+        body = record["body"]
+        rows.append({"title": body.get("name") or body.get("title"), "search_source": "Collections",
+                     "search_scope": "collections", "workspace_kind": "collections", "workspace_id": record["identity"]})
     rows.extend({"title": title, "search_scope": "settings", "search_source": "Settings", "command": key}
                 for key, title in SETTINGS)
     return [row for row in rows if not (hide_adult and row.get("is_adult"))]

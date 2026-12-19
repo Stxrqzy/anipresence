@@ -9,7 +9,7 @@ from collections import OrderedDict, deque
 
 
 class OverlayProtocol:
-    COMMANDS = {"togglePause", "bookmark", "openDetails", "hide", "theme", "position", "skip", "autoSkip"}
+    COMMANDS = {"togglePause", "openDetails", "hide", "theme", "position", "skip", "autoSkip"}
     TTL = 20
 
     def __init__(self):

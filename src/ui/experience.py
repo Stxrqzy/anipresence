@@ -153,37 +153,8 @@ class ExperienceSettings(QWidget):
         body.addWidget(dashboard)
         mini = QPushButton("Open floating mini companion"); mini.clicked.connect(owner._open_mini_companion)
         body.addWidget(mini)
-        bookmarks = QPushButton("Scene bookmarks"); bookmarks.clicked.connect(lambda: owner._open_bookmarks())
-        body.addWidget(bookmarks)
         backup = QPushButton("Backup & Restore"); backup.clicked.connect(owner._open_backup)
         body.addWidget(backup)
-        from ..core.spoilers import level_for, set_level, LEVELS
-        body.addWidget(QLabel("Spoiler Shield · active account"))
-        self.spoiler_level = QComboBox()
-        for level in LEVELS:
-            self.spoiler_level.addItem(level.title(), level)
-        def refresh_level(*_):
-            with QSignalBlocker(self.spoiler_level):
-                self.spoiler_level.setCurrentIndex(LEVELS.index(level_for(owner.cfg.data, owner.controller.active_anilist_account)))
-        refresh_level()
-        owner.bridge.recent.connect(refresh_level)
-        def change_level():
-            set_level(owner.cfg, owner.controller.active_anilist_account, self.spoiler_level.currentData())
-            owner._details.refresh_spoilers()
-            owner._history_state = None
-            owner._on_recent(owner.controller.recent.items())
-            if getattr(owner, "_raw_detection_payload", None):
-                owner._on_detection(owner._raw_detection_payload)
-            owner.update()
-        self.spoiler_level.currentIndexChanged.connect(change_level)
-        body.addWidget(self.spoiler_level)
-        for field, label in (("spoiler_synopsis", "Standard: hide title synopses"),
-                             ("spoiler_episode_titles", "Hide unwatched episode titles"),
-                             ("spoiler_episode_images", "Hide unwatched episode artwork"),
-                             ("spoiler_episode_descriptions", "Hide unwatched episode descriptions")):
-            checkbox = QCheckBox(label); checkbox.setChecked(getattr(owner.cfg.data, field))
-            checkbox.toggled.connect(lambda enabled, key=field: owner.cfg.set(**{key: enabled}))
-            body.addWidget(checkbox)
 
     def sidebar_changed(self):
         self.owner.cfg.set(sidebar_mode=self.sidebar.currentData())

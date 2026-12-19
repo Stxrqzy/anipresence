@@ -166,8 +166,6 @@ class OrganizationDialog(AccountDialog):
         controller = self.owner.controller
         log, recent = controller.watchlog, controller.recent
         hide = self.owner.cfg.data.hide_adult_content
-        saved_orders = {key.split(":", 1)[1]: list(value) for key, value in self.owner.cfg.data.franchise_orders.items()
-                        if key.startswith(self.account.casefold()+":")}
         self.notice.setText("Loading your local workspace…")
         def work():
             service = self.service()
@@ -176,7 +174,7 @@ class OrganizationDialog(AccountDialog):
                 self.add_entry = None
             corrections = {e["anilist_id"]: log.progress_edit(e["anilist_id"]) for e in anime if e.get("anilist_id")}
             return build_workspace(service.store, anime, log.history(recent.items()), hide_adult=hide,
-                                   corrections=corrections, saved_orders=saved_orders)
+                                   corrections=corrections)
         self.task.submit(self.load_id, work)
 
     def loaded(self, token, result):

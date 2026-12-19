@@ -8,9 +8,9 @@ alone could not recover the title.
 
 ## Check your setup
 
-1. Install desktop 4.2.0. Check **Extensions → Installed → Netflix** is enabled
+1. Install desktop 4.2.1. Check **Extensions → Installed → Netflix** is enabled
    at 1.1.0. Reload Bridge, refresh each watching tab and check the worker and
-   open-tab readers both report **2.2.0**. Verify Netflix site permission.
+   open-tab readers both report **2.2.1**. Verify Netflix site permission.
 2. Play a title you can access normally on a `/watch/…` page. Listings,
    previews and browse pages don't count. Focus the playing tab and reveal
    the controls briefly. Check detection diagnostics for the player, Netflix
@@ -43,7 +43,7 @@ It does **not** establish that current authenticated Netflix layouts work.
   close the active one and leave playback. Verify old data never becomes the
   new episode. Repeat with a movie, a special, a non-anime title and an
   ambiguous split season. Unknowns should wait for correction.
-- Check Incognito and Spoiler Shield. On an authorized test list verify that
+- Check Incognito. On an authorized test list verify that
   seeking to credits alone cannot advance progress. A numbered match needs
   both 90% measured coverage and 90% position. Check rewatches separately.
 - If extraction fails, record browser and Bridge versions, locale, visible

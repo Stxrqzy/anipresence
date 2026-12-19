@@ -7,11 +7,13 @@ from ..core.media_identity import media_id
 QUERY = """
 query ($id: Int, $search: String) {
   Media(id: $id, search: $search, type: ANIME) {
-    id title { english romaji native } synonyms
+    id idMal title { english romaji native } synonyms
     description(asHtml: false) coverImage { extraLarge large } bannerImage
     episodes duration meanScore genres format status seasonYear season
     startDate { year month day } endDate { year month day } tags { name isAdult }
     nextAiringEpisode { episode airingAt }
+    airingSchedule(notYetAired: true, perPage: 50) { nodes { episode airingAt } }
+    streamingEpisodes { title thumbnail }
     trailer { id site }
     studios(isMain: true) { nodes { name } }
     relations { edges { relationType node {
@@ -44,6 +46,34 @@ def known_episode_count(entry):
         return total
     upcoming = number(entry.get("next_episode")) or number(entry.get("next_airing_episode"))
     return max(0, upcoming-1, number(entry.get("episode")), number(entry.get("progress")))
+
+
+def episode_schedule(entry):
+    """Combine library snapshots and catalogue schedules, without guessing a weekly cadence."""
+    times = {}
+    for row in [*(entry.get("airing_schedule") or []),
+                {"episode": entry.get("next_episode") or entry.get("next_airing_episode"),
+                 "airingAt": entry.get("airing_at") or entry.get("next_airing_at")}]:
+        try:
+            number, stamp = int(row["episode"]), int(row["airingAt"])
+        except (TypeError, KeyError, ValueError, OverflowError):
+            continue
+        if 0 < number <= 100000 and 0 < stamp <= 253402214400:
+            times[number] = stamp
+    return times
+
+
+def streaming_stills(rows):
+    """AniList stream order and coverage vary by provider. Require explicit episode numbers."""
+    stills = {}
+    for row in rows or []:
+        match = re.fullmatch(r"(?:Episode|Ep\.?)\s+(\d{1,5})(?:\s*[-–—:]\s*(.*))?",
+                             (row.get("title") or "").strip(), re.I)
+        if match and int(match[1]):
+            image = row.get("thumbnail") or ""
+            stills.setdefault(int(match[1]), {"episode_title": match[2] or "",
+                                              "episode_art": image if image.startswith("https://") else ""})
+    return stills
 
 
 def entry_from_media(media):
@@ -90,16 +120,14 @@ def load_details(entry, hide_adult=True):
         if not media:
             raise ValueError("Anime not found")
         result = entry_from_media(media)
-        result.update(description=plain_description(media.get("description")), genres=media.get("genres") or [],
-                      mean_score=media.get("meanScore"), format=media.get("format"), status=media.get("status"),
-                      duration=media.get("duration"),
-                      next_episode=(media.get("nextAiringEpisode") or {}).get("episode"),
-                      airing_at=(media.get("nextAiringEpisode") or {}).get("airingAt"),
-                      trailer_url=trailer_url(media.get("trailer")),
-                      season=media.get("season"), start_date=media.get("startDate") or {}, end_date=media.get("endDate") or {},
+        # Keep the anime's release status separate from the user's list status.
+        result.update(mal_id=media.get("idMal"),
+                      airing_schedule=(media.get("airingSchedule") or {}).get("nodes") or [],
+                      streaming_stills=streaming_stills(media.get("streamingEpisodes")),
+                      start_date=media.get("startDate") or {}, end_date=media.get("endDate") or {},
                       native_title=(media.get("title") or {}).get("native") or "",
-                      tags=[t["name"] for t in media.get("tags") or [] if not (hide_adult and t.get("isAdult"))],
-                      studios=[s["name"] for s in (media.get("studios") or {}).get("nodes") or []])
+                      romaji_title=(media.get("title") or {}).get("romaji") or "",
+                      tags=[t["name"] for t in media.get("tags") or [] if not (hide_adult and t.get("isAdult"))])
         result["related"] = [
             dict(entry_from_media(edge["node"]), relation=edge["relationType"].replace("_", " ").title())
             for edge in (media.get("relations") or {}).get("edges") or []

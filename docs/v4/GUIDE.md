@@ -1,4 +1,4 @@
-# AniPresence 4.2.0 — The Ecosystem Update
+# AniPresence 4.2.1
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -6,7 +6,7 @@ installation once. The former default feed migrates to the main repository.
 
 ## First steps in 4.2
 
-- Exit from the tray before upgrading. Reload Bridge 2.2.0 and refresh open
+- Exit from the tray before upgrading. Reload Bridge 2.2.1 and refresh open
   tabs. All profiles now open in Cinema. Check [migration and recovery](MIGRATION.md)
   if you used Custom Detection Sites.
 - Browse the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)
@@ -34,7 +34,7 @@ window. Right-click opens the native menu.
   section, inspect its explanation and give feedback. **Anime Universe →
   Taste DNA → Explore For you** opens the same results. See [weights, Gemini
   and troubleshooting](GEMINI.md). A Gemini key is optional.
-- Reload **Bridge 2.2.0** and refresh open tabs. If Netflix says “Video
+- Reload **Bridge 2.2.1** and refresh open tabs. If Netflix says “Video
   found · title not recognized”, see [Netflix detection](NETFLIX.md).
 - In **Settings → Cloud companion**, choose **Connect**, then **Pair device**.
   Open the private link in your browser. Switch desktop profiles and repeat in
@@ -98,13 +98,13 @@ Detection uses the filename stem, not the folder, for title matching. Use labels
 like `Example - 05`, `Example S02E03` or `Example - OVA 2`. A playing local file
 takes priority over browser playback. Browser seek buttons do not control VLC or mpv.
 
-## Smart Episode Timeline
+## Anime details and progress
 
-Open a matched title's **Details → Smart Episode Timeline**. Enter an episode
-or special and choose **Load**. The bar shows measured portions; the list shows
-watched spans, gaps, bookmarks and available AniSkip intervals. Select a time to
-jump in one matching browser player. A missing match or changed duration can
-prevent a jump.
+Open an anime and choose the **eye** beside the main action to change its
+library status. In **Episodes**, search or sort episodes and use the check
+marks for watched episodes. Upcoming episodes show the scheduled release
+when known. **Cast & Crew** lets you switch between Japanese and English
+voice credits. Missing portraits and credits depend on AniList coverage.
 
 - Replaying the same minute adds elapsed time but does not fill a different
   minute. A seek, pause, player change or long gap breaks measurement.
@@ -112,13 +112,9 @@ prevent a jump.
   a connected sync account, at least 90% measured coverage and at least 90%
   playback position. A resume point or imported progress cannot supply coverage.
   `12.50`, `12` and `SP1` are distinct labels.
-- **Start rewatch** creates an independent local cycle for this anime. To
-  switch back, load a different cycle and choose **Track this cycle**. Rewatch
-  playback does not advance or reset AniList progress.
-- Select the episode or a mapped TMDB arc, set a private rating or favorite and
-  choose **Save privately**. Arc numbers avoid revealing future arc names.
 
-With a [paired Companion](../../companion/README.md), choose **Load handoff**
+With a [paired Companion](../../companion/README.md), open **Settings → Cloud
+Companion → Playback handoff**. Choose **Load handoff**
 before **Share position**. Only the anime ID, episode label, timestamp and duration
 are shared for seven days. On another paired desktop, open the same episode in a
 matching player, load the handoff and choose **Resume here**. The paired web
@@ -133,7 +129,7 @@ shows local affinity weights from ratings, feedback and preferences. **Radar**
 shows AniList broadcast dates from the last library refresh in local time; open
 a row for the source. Broadcast dates do not guarantee streaming availability.
 
-View private reactions under **Ratings & favorites**. Opt in to **Achievements**
+Opt in to **Achievements**
 for local milestones based on measured episodes and cycles. In a title's music
 dialog, select a mapped edition, load themes, name a collection and choose
 **Save theme to collection**. Find it in **Soundtracks**. Links open at the
@@ -159,8 +155,9 @@ earlier. Prefer a specific Extension for an exact host to resolve an overlap;
 details show the latest competing matches. Restore defaults or clear the host
 preference to undo the override.
 
-**[Health](HEALTH.md)** reports the latest attempt, successful extraction and adapter
-error in this session. Enabled is a preference. A match says only that the
+**[Health](HEALTH.md)** can open temporary episode pages for automatic checks
+and skip sites without a suitable public test. It also reports recent attempts,
+successful extractions and adapter errors. A match says only that the
 adapter extracted metadata. **Test Detection** uses open Bridge video reports
 outside private modes; it neither controls the player nor posts to Discord or
 AniList. It does not inspect CDP-only metadata. See the [site audit](../SUPPORTED_SITES.md).
@@ -192,7 +189,10 @@ For a guided walkthrough, start with the [Visual builder](../sdk/1.0.0/BUILDER.m
 3. Enable development mode for this account, **Import disabled**, then explicitly
    enable the reviewed project in Installed. **Validate local changes** watches
    files. **Hot reload imported project** additionally activates validated edits
-   from this imported folder. Expanded permissions need fresh review.
+   from this imported folder. Expanded permissions need fresh review. Uninstalling
+   the project removes its account snapshot. Your original project stays on disk.
+   For an older leftover entry marked **Not installed**, choose
+   **Developer → Local Projects → Remove snapshot**.
 4. In **Live inspection**, find a matching tab. Pick an element with a trusted
    click during the one-minute authorization, or capture a snapshot. Selecting
    an element requires `document.read`. Review the selector before saving.

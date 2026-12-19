@@ -15,11 +15,13 @@ DOCUMENT = ("assistant", "conversations")
 
 def _turn(value):
     if (not isinstance(value, dict) or value.get("provider") not in ("Local", "Gemini")
-            or value.get("source") not in ("Library", "AniList") or type(value.get("protected")) is not bool
+            or value.get("source") not in ("Library", "AniList") or type(value.get("protected", False)) is not bool
             or type(value.get("at")) is not int or not 0 <= value["at"] < 2**32
             or not isinstance(value.get("cards"), list) or len(value["cards"]) > MAX_CARDS):
         raise ValueError("Invalid conversation")
-    row = {k: value[k] for k in ("provider", "source", "protected", "at")}
+    row = {k: value[k] for k in ("provider", "source", "at")}
+    if "protected" in value:  # Keep the context-sharing restriction on legacy turns.
+        row["protected"] = value["protected"]
     row["question"] = question_text(value["question"])
     for key in ("text", "notice"):
         text = value[key]

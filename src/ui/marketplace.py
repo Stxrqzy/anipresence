@@ -34,6 +34,7 @@ from .extension_catalogue import (
     DEVELOPER,
     HEALTH,
     INSTALLED,
+    PANEL_RADIUS,
     TABS,
     UPDATES,
     CatalogueTable,
@@ -41,9 +42,12 @@ from .extension_catalogue import (
     domains,
     kind,
     palette,
+    prepare_popups,
+    snapshot_only,
     status,
+    workspace_styles,
 )
-from .extension_health import bridge_health, diagnostic_report, health_state, observe, stamp
+from .extension_health import bridge_health, diagnostic_report, health_state, observe, run_health_check, stamp
 from .modern import navigation_icon
 from .tasks import LatestTask
 
@@ -173,8 +177,8 @@ class ExtensionsPage(QWidget):
         self.bridge_status = label("", "muted")
         self.bridge_status.setWordWrap(True)
         self.health_summary.setWordWrap(True)
-        self.check_health = button("Run Health Check", self.refresh, True)
-        self.check_health.setToolTip("Verify local packages and refresh session diagnostics without contacting websites.")
+        self.check_health = button("Run Health Check", lambda: run_health_check(self), True)
+        self.check_health.setToolTip("Open public episode pages in temporary browser tabs and test extraction.")
         self.copy_health = button("Copy Diagnostics", self.copy_diagnostics)
         self.copy_health.setToolTip("Copy versions, statuses and session timestamps. No page content or settings.")
         self.bridge_folder = button("Bridge Folder", owner._open_extension_folder)
@@ -272,6 +276,7 @@ class ExtensionsPage(QWidget):
         owner.marketplace.finished.connect(self.refresh)
         self.apply_theme()
         self.arrange()
+        prepare_popups(self)
         self.refresh()
         self.populate()
 
@@ -316,19 +321,23 @@ class ExtensionsPage(QWidget):
             QWidget#extensionsPage QLabel#pageName {{ font-size:29px; font-weight:700; }}
             QWidget#extensionsPage QLabel#sectionName {{ font-size:18px; font-weight:650; }}
             QWidget#extensionsPage QLabel#muted {{ color:{c['muted']}; font-size:14px; }}
-            QWidget#extensionsPage QTabBar {{ background:transparent; border-bottom:1px solid {c['edge']}; }}
+            QWidget#extensionsPage QTabBar {{ background:transparent; border:none; }}
             QWidget#extensionsPage QTabBar::tab {{ background:transparent; color:{c['muted']};
-                font-size:15px; font-weight:600; margin:0 8px 0 0; padding:10px 12px;
-                border:none; border-bottom:2px solid transparent; border-radius:0; }}
-            QWidget#extensionsPage QTabBar::tab:selected {{ color:{c['highlight']}; border-bottom-color:{c['accent']}; }}
-            QWidget#extensionsPage QTabBar::tab:hover {{ color:{c['text']}; }}
+                font-size:15px; font-weight:600; margin:0 6px 0 0; padding:9px 14px;
+                border:1px solid transparent; border-radius:17px; }}
+            QWidget#extensionsPage QTabBar::tab:hover {{ color:{c['text']}; background:{c['surface']}; }}
+            QWidget#extensionsPage QTabBar::tab:selected {{ color:{c['highlight']}; background:{c['surface']}; }}
+            QWidget#extensionsPage QTabBar::tab:selected:focus {{ border-color:{c['highlight']}; }}
             QWidget#extensionsPage QFrame#panel, QWidget#extensionsPage QTableView {{
-                background:{c['surface']}; border:1px solid {c['edge']}; border-radius:12px; }}
+                background:{c['surface']}; border:none; border-radius:{PANEL_RADIUS}px; outline:0; }}
+            QWidget#extensionsPage QHeaderView {{ background:{c['surface']}; border:none; }}
             QWidget#extensionsPage QHeaderView::section {{ background:{c['surface']}; color:{c['muted']};
-                font-weight:600; padding:10px 12px; border:none; border-bottom:1px solid {c['edge']}; }}
-            QWidget#extensionsPage QPushButton, QWidget#extensionsPage QComboBox, QWidget#extensionsPage QLineEdit {{
+                font-weight:600; padding:11px 12px; border:none; }}
+            QWidget#extensionsPage QPushButton, QWidget#extensionsPage QComboBox,
+            QWidget#extensionsPage QSpinBox, QWidget#extensionsPage QLineEdit {{
                 min-height:{36 if self.owner.cfg.data.tv_mode or self.owner.cfg.data.touch_mode == 'always' else 30}px;
-                padding:3px 12px; border-radius:9px; }}
+                padding:3px 14px; border-radius:17px; }}
+            QWidget#extensionsPage QSpinBox QLineEdit {{ min-height:0; border:none; padding:0; background:transparent; }}
             QWidget#extensionsPage QComboBox {{ padding-right:28px; }}
             QWidget#extensionsPage QPushButton#extensionAction {{
                 background:{c['surface']}; color:{c['text']}; border:1px solid {c['edge']}; }}
@@ -336,12 +345,13 @@ class ExtensionsPage(QWidget):
             QWidget#extensionsPage QPushButton#primaryAction {{
                 background:{c['accent']}; color:white; border:1px solid {c['accent']}; font-weight:600; }}
             QWidget#extensionsPage QPushButton#primaryAction:hover {{ border-color:{c['highlight']}; }}
-            QWidget#extensionsPage QPushButton:disabled {{ color:{c['muted']}; background:{c['surface']};
+            QWidget#extensionsPage QPushButton#extensionAction:disabled,
+            QWidget#extensionsPage QPushButton#primaryAction:disabled {{ color:{c['muted']}; background:{c['surface']};
                 border:1px solid {c['edge']}; }}
-            QWidget#extensionsPage QPushButton:focus, QWidget#extensionsPage QTableView:focus,
-            QWidget#extensionsPage QTabBar:focus, QWidget#extensionsPage QLineEdit:focus,
+            QWidget#extensionsPage QPushButton:focus, QWidget#extensionsPage QSpinBox:focus,
+            QWidget#extensionsPage QLineEdit:focus,
             QWidget#extensionsPage QComboBox:focus {{ border:1px solid {c['highlight']}; }}
-        """)
+        """ + workspace_styles(self.ink))
         self.empty_icon.setPixmap(navigation_icon(TAB_ICONS[self.tab], c["highlight"]).pixmap(46, 46))
         self.list.viewport().update()
 
@@ -415,7 +425,9 @@ class ExtensionsPage(QWidget):
             self.filter.clear()
             self.filter.addItems(self.categories)
             if tab == HEALTH:
-                self.filter.addItems(["Healthy", "Waiting", "No match", "Conflict"])
+                self.filter.addItems(["Healthy", "Waiting", "No match", "Conflict", "Skipped"])
+            elif tab == DEVELOPER:
+                self.filter.addItem("Not installed")
             self.filter.setCurrentIndex(category)
             self.sort.setCurrentIndex(sort)
         self.empty_icon.setPixmap(navigation_icon(TAB_ICONS[tab], self.ink["highlight"].name()).pixmap(46, 46))
@@ -474,6 +486,7 @@ class ExtensionsPage(QWidget):
         enabled = self.owner.cfg.data.detection_enabled
         self.resume.setVisible(not enabled)
         self.resume.setEnabled(not private)
+        self.check_health.setEnabled(not private and enabled)
         self.copy_health.setEnabled(not private and self.loaded_once)
         if private:
             self.health_summary.setText("Session diagnostics paused")
@@ -525,8 +538,14 @@ class ExtensionsPage(QWidget):
     def open_marketplace(self):
         open_resource(self, MARKETPLACE)
 
-    def restore_bundled(self):
+    def popup_menu(self):
         menu = QMenu(self)
+        prepare_popups(menu)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        return menu
+
+    def restore_bundled(self):
+        menu = self.popup_menu()
         for row in sorted(self.rows, key=lambda item: item["package"]["name"].casefold()):
             if row.get("official") and not row["is_installed"]:
                 menu.addAction(row["package"]["name"], lambda checked=False, item=row: self.open_details(item))
@@ -534,7 +553,6 @@ class ExtensionsPage(QWidget):
             self.message("All bundled extensions are installed. Use Installed to re-enable a disabled extension.")
             menu.deleteLater()
             return
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(self.restore_button.mapToGlobal(self.restore_button.rect().bottomLeft()))
 
     def populate(self, offset=None, identity=None):
@@ -565,9 +583,9 @@ class ExtensionsPage(QWidget):
             if query not in " ".join([package["name"], package["id"], package["author"], package["description"],
                                        row.get("publisher", ""), *domains(package)]).casefold():
                 continue
-            allowed = ["All Extensions", kind(row), status(row), health_state(row)]
+            allowed = ["All Extensions", kind(row), status(row)]
             if row["is_installed"]:
-                allowed.append("Enabled" if installed.get("enabled") else "Disabled")
+                allowed.extend((health_state(row), "Enabled" if installed.get("enabled") else "Disabled"))
             if category in allowed:
                 rows.append(row)
         key = (lambda row: row["package"]["name"].casefold(),
@@ -909,7 +927,7 @@ class ExtensionsPage(QWidget):
     def context(self, row, position):
         if self.task.running or not self.current_account():
             return
-        menu = QMenu(self)
+        menu = self.popup_menu()
         current = row.get("current", row)
         installed = current["installed"] or {}
         menu.addAction("View Details", lambda: self.open_details(current))
@@ -937,10 +955,10 @@ class ExtensionsPage(QWidget):
             menu.addAction("Check for Updates", lambda: self.check_registries(row))
             if row["update_available"] or row.get("update_target"):
                 menu.addAction("Review update", lambda: self.review_update(row))
-        if current["is_installed"]:
+        if current["is_installed"] or snapshot_only(current):
             menu.addSeparator()
-            menu.addAction("Uninstall", lambda: self.run("uninstall", current))
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            menu.addAction("Remove snapshot" if snapshot_only(current) else "Uninstall",
+                           lambda: self.run("uninstall", current))
         menu.popup(position)
 
     def review_update(self, row):
@@ -977,9 +995,14 @@ class ExtensionsPage(QWidget):
             return
         identity = row["package"]["id"]
         target = target or row["package"]["version"]
-        if command == "uninstall" and QMessageBox.question(
-                self, "Uninstall extension", f"Uninstall {row['package']['name']} from this profile?") != QMessageBox.Yes:
-            return
+        if command == "uninstall":
+            title = "Remove snapshot" if snapshot_only(row) else "Uninstall extension"
+            verb = "Remove the saved snapshot of" if snapshot_only(row) else "Uninstall"
+            prompt = f"{verb} {row['package']['name']} from this profile?"
+            if row.get("development"):
+                prompt += "\n\nThe local snapshot will be removed. Your original folder or package will be kept."
+            if QMessageBox.question(self, title, prompt) != QMessageBox.Yes:
+                return
         if command == "reset" and QMessageBox.question(
                 self, "Reset extension", "Clear this extension’s settings and disable it?") != QMessageBox.Yes:
             return
@@ -994,6 +1017,12 @@ class ExtensionsPage(QWidget):
                     manager.install(identity, target, approved_digest=approved_digest, cancel=self.cancel,
                                     expected_revision=row["revision"],
                                     defer=defer and self.owner.controller._current is not None)
+                elif command == "uninstall":
+                    manager.action(identity, command, expected_revision=row["revision"],
+                                   development_revision=row.get("development_revision"))
+                    self.validation.pop(identity, None)
+                    if snapshot_only(row):
+                        return {"rows": self.catalogue_rows(), "message": "Snapshot removed from this profile."}
                 else:
                     manager.action(identity, command, expected_revision=row["revision"])
             except PermissionReview as exc:
@@ -1048,10 +1077,9 @@ class ExtensionsPage(QWidget):
         self.submit(work, "Updating signed packages…", cancellable=True)
 
     def import_project(self):
-        menu = QMenu(self)
+        menu = self.popup_menu()
         menu.addAction("Project folder…", lambda: self.choose_project(True))
         menu.addAction("Extension package…", lambda: self.choose_project(False))
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(self.import_button.mapToGlobal(self.import_button.rect().bottomLeft()))
 
     def choose_project(self, folder):

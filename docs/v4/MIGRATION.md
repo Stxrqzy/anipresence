@@ -1,5 +1,15 @@
 # Profile migrations
 
+## Desktop 4.2.1
+
+Reload Bridge 2.2.1 and refresh open tabs. Journal, scene bookmarks, the
+episode timeline, franchise navigation and spoiler controls are retired.
+Existing saved records remain in the profile. Keep a private copy of
+`%APPDATA%\AniPresence` with the app closed before upgrading if you need
+to view them later with 4.2.0. Previously configured public sharing limits
+still protect outgoing presence. Open **Settings → Cloud Companion → Playback
+handoff** to share or resume an episode position.
+
 ## The Ecosystem Update in 4.2.0
 
 Exit from the tray, back up `%APPDATA%\AniPresence` privately and run Setup.

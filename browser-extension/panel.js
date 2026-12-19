@@ -24,8 +24,8 @@ async function refresh() {
     field("episode").textContent = state ? `Episode ${state.unit || "unknown"}` : "Open a supported anime tab. Desktop privacy may hide playback.";
     field("progress").value = state?.duration > 0 ? Math.min(1, Math.max(0, state.position / state.duration)) : 0;
     field("time").textContent = state ? `${clock(state.position)} / ${clock(state.duration)}` : "—";
-    buttons[0].textContent = state?.paused ? "Play" : "Pause";
-    buttons[3].textContent = state?.skip ? `Skip ${state.skip}` : "Skip segment";
+    document.querySelector('[data-command="togglePause"]').textContent = state?.paused ? "Play" : "Pause";
+    document.querySelector('[data-command="skip"]').textContent = state?.skip ? `Skip ${state.skip}` : "Skip segment";
   } catch (_) {
     state = null; field("connection").textContent = "Desktop unavailable";
   } finally {

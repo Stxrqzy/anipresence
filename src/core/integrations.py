@@ -141,13 +141,8 @@ class IntegrationManager:
             if registry_store.store.path != self.store.path or registry_store.store.owner != self.store.owner:
                 raise ValueError("Registry state must belong to this account and database")
             self.remote = registry_store
-        if self.remote:
-            for key, record in self.remote.catalogue().items():
-                if not any(identity == key[0] for identity, _ in self.catalogue):
-                    self.catalogue[key] = record
-                elif any(identity == key[0] and row.get("source") == record["source"]
-                         for (identity, _), row in self.catalogue.items()):
-                    self.catalogue[key] = record
+        signed = self.remote.catalogue() if self.remote else {}
+        signed_ids = {key[0] for key in signed}
         for row in self.store.list("extension_development", limit=500):
             body = row["body"]
             if not isinstance(body, dict):
@@ -158,13 +153,27 @@ class IntegrationManager:
                     continue
                 if any(identity == package["id"] for identity, _ in self.catalogue):
                     continue
+                # A signed artifact downloaded by a different profile must not
+                # hide this profile's project or its removal action.
+                if package["id"] in signed_ids:
+                    installed = self.store.get("integrations", package["id"])
+                    if installed and (not isinstance(installed["body"], dict)
+                                      or installed["body"].get("origin") != "development"):
+                        continue
                 self.catalogue[(package["id"], package["version"])] = {
                     "package": package, "digest": body["digest"], "reviewed": "Local development · synthetic fixtures",
                     "revoked": False, "reason": "", "development": True, "official": False,
                     "folder": body.get("folder"), "package_sha256": body.get("package_sha256"),
-                    "fixtures": body.get("fixtures"), "validated_at": body.get("validated_at")}
+                    "fixtures": body.get("fixtures"), "validated_at": body.get("validated_at"),
+                    "development_revision": row["revision"]}
             except (ValueError, KeyError, TypeError):
                 continue
+        for key, record in signed.items():
+            if not any(identity == key[0] for identity, _ in self.catalogue):
+                self.catalogue[key] = record
+            elif any(identity == key[0] and row.get("source") == record["source"]
+                     for (identity, _), row in self.catalogue.items()):
+                self.catalogue[key] = record
         from .migrations.custom_sites import add_local_packages
         add_local_packages(self.store, self.catalogue)
         if bootstrap:
@@ -335,22 +344,54 @@ class IntegrationManager:
              "installed_at": time.time()},
             expected=old["revision"] if old else 0)
 
-    def action(self, identity, action, *, expected_revision=None):
+    def _uninstall(self, identity, expected_revision, development_revision):
+        """Remove only this profile's database records, never the imported files."""
+        owner = self.store.owner
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = dict(db.execute("""SELECT collection,revision FROM documents
+                WHERE owner=? AND identity=? AND collection IN ('integrations','extension_development')""",
+                (owner, identity)))
+            # Revision zero is a legacy snapshot without an installation. Never
+            # let an old Remove action uninstall a newly imported/signed copy.
+            if ((expected_revision is not None and rows.get("integrations", 0) != expected_revision)
+                    or (development_revision is not None and rows.get("extension_development") != development_revision)):
+                raise ValueError("Extension changed since review. Open it again.")
+            if not rows:
+                raise ValueError("Integration is not installed")
+            db.execute("""DELETE FROM documents WHERE owner=? AND identity=?
+                AND collection IN ('integrations','extension_development')""", (owner, identity))
+            for table in ("development_artwork", "extension_receipts", "extension_deferred"):
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name=? AND type='table'", (table,)).fetchone():
+                    db.execute(f"DELETE FROM {table} WHERE owner=? AND identity=?", (owner, identity))
+            # A future install under the same ID may have a different publisher.
+            saved = db.execute("""SELECT body FROM documents WHERE owner=? AND collection='workspace'
+                AND identity='extension_preferences'""", (owner,)).fetchone()
+            prefs = json.loads(saved["body"]) if saved else {}
+            if isinstance(prefs, dict):
+                priorities = prefs.get("priorities")
+                preferred = prefs.get("preferred")
+                changed = isinstance(priorities, dict) and identity in priorities
+                if changed:
+                    del priorities[identity]
+                if isinstance(preferred, dict) and identity in preferred.values():
+                    prefs["preferred"] = {host: key for host, key in preferred.items() if key != identity}
+                    changed = True
+                if changed:
+                    db.execute("""UPDATE documents SET body=?,updated=?,revision=revision+1
+                        WHERE owner=? AND collection='workspace' AND identity='extension_preferences'""",
+                        (self.store._encode(prefs), time.time(), owner))
+        self.catalogue = {key: record for key, record in self.catalogue.items()
+                          if key[0] != identity or not record.get("development")}
+
+    def action(self, identity, action, *, expected_revision=None, development_revision=None):
+        if action == "uninstall":
+            return self._uninstall(identity, expected_revision, development_revision)
         old = self.store.get("integrations", identity)
         if not old: raise ValueError("Integration is not installed")
         if expected_revision is not None and old["revision"] != expected_revision:
             raise ValueError("Extension changed since review. Open it again.")
         body = old["body"]
-        if action == "uninstall":
-            with self.store.connect() as db:
-                result = db.execute("DELETE FROM documents WHERE owner=? AND collection='integrations' AND identity=? AND revision=?",
-                                    (self.store.owner, identity, old["revision"]))
-                if not result.rowcount: raise ValueError("Integration changed; refresh and retry")
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='extension_receipts' AND type='table'").fetchone():
-                    db.execute("DELETE FROM extension_receipts WHERE owner=? AND identity=?", (self.store.owner, identity))
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='extension_deferred' AND type='table'").fetchone():
-                    db.execute("DELETE FROM extension_deferred WHERE owner=? AND identity=?", (self.store.owner, identity))
-            return
         if action == "rollback":
             if body.get("origin") == "development":
                 return self.rollback_development(identity, old)
@@ -419,6 +460,9 @@ class IntegrationManager:
             raise ValueError("No independently trusted registry has been provisioned")
         if self.remote.sources.get(source, {}).get("channel") != self.update_preferences()["channel"]:
             raise ValueError("Select this registry's update channel before downloading")
+        if any(key == identity and record.get("development") for (key, _), record in self.catalogue.items()):
+            raise ValueError("This profile has a local project with the same ID. Uninstall it or remove its snapshot "
+                             "under Extensions → Developer, then try again.")
         if any(key == identity and record.get("source") != source for (key, _), record in self.catalogue.items()):
             raise ValueError("A registry cannot replace an extension from another trust source")
         self.remote.download(source, identity, target, cancel, **({"supplied": supplied} if supplied is not None else {}))
@@ -603,7 +647,7 @@ class IntegrationManager:
                            (self.store.owner, collection, identity, expected+1, time.time(), self.store._encode(value)))
         record = {"package": package, "digest": body["digest"], "reviewed": "Local development · synthetic fixtures",
                   "revoked": False, "reason": "", "development": True, "official": False, "folder": folder,
-                  "package_sha256": body["package_sha256"]}
+                  "package_sha256": body["package_sha256"], "development_revision": (previous or {}).get("revision", 0)+1}
         self.catalogue = {key: value for key, value in self.catalogue.items() if key[0] != identity}
         self.catalogue[(identity, package["version"])] = record
         return {"id": identity, "version": package["version"], "fixtures": tests["count"],
@@ -646,7 +690,8 @@ class IntegrationManager:
                     raise ValueError("Development extension changed; refresh and retry")
         self.catalogue = {key: value for key, value in self.catalogue.items() if key[0] != identity}
         self.catalogue[(identity, package["version"])] = dict(record, package=package, digest=target["digest"],
-            folder=target.get("folder"), package_sha256=target.get("package_sha256"))
+            folder=target.get("folder"), package_sha256=target.get("package_sha256"),
+            development_revision=development["revision"]+1)
         return {"id": identity, "version": package["version"], "enabled": body.get("enabled") is True}
 
     def prefer(self, host, identity=None):

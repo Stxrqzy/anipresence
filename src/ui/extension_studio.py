@@ -3,7 +3,7 @@ import json
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
@@ -12,12 +12,26 @@ from PySide6.QtWidgets import (
 
 from .community import resources
 from .extension_builder import BuilderPage
+from .extension_catalogue import palette, prepare_popups, workspace_styles
 from .tasks import LatestTask
 from .workspace_widgets import AccountDialog
+from ..browser.sites import BRIDGE_VERSION
 from ..core.integrations import IntegrationManager
 
 
-class CreateExtensionDialog(AccountDialog):
+class _StudioDialog(AccountDialog):
+    def refresh_style(self):
+        super().refresh_style()
+        ink = palette(self.owner)
+        self.setStyleSheet(self.styleSheet() + workspace_styles(ink) + f"""
+            QTabWidget::pane, QScrollArea {{ border:none; background:transparent; }}
+            QTabBar::tab {{ color:{ink['muted'].name()}; padding:9px 14px;
+                border:none; border-radius:17px; margin-right:4px; }}
+            QTabBar::tab:selected {{ background:{ink['surface'].name()}; color:{ink['highlight'].name()}; }}
+        """)
+
+
+class CreateExtensionDialog(_StudioDialog):
     def __init__(self, owner):
         super().__init__(owner, "Create Extension")
         self.notice.setText("Generate a local project with the AniPresence Plugin SDK. Nothing is uploaded.")
@@ -65,6 +79,7 @@ class CreateExtensionDialog(AccountDialog):
         self.create.clicked.connect(self.generate)
         self.body.addWidget(self.create)
         self.task = LatestTask(self); self.task.completed.connect(self.created)
+        prepare_popups(self)
 
     def template_changed(self, template):
         self.watch_path.setEnabled(template == "html5")
@@ -102,7 +117,7 @@ class CreateExtensionDialog(AccountDialog):
         self.accept()
 
 
-class ExtensionStudioDialog(AccountDialog):
+class ExtensionStudioDialog(_StudioDialog):
     def __init__(self, owner, project=None):
         super().__init__(owner, "Developer Studio")
         self.notice.setText("Local declarative Extensions · shared CLI validation · no script execution")
@@ -204,6 +219,7 @@ class ExtensionStudioDialog(AccountDialog):
         self.task = LatestTask(self); self.task.completed.connect(self.completed)
         self.timer = QTimer(self); self.timer.setInterval(1500); self.timer.timeout.connect(self.watch_tick)
         self.timer.start()
+        prepare_popups(self)
         if project:
             self.load_project(Path(project))
 
@@ -248,7 +264,7 @@ class ExtensionStudioDialog(AccountDialog):
                 for combo in (self.targets, self.builder.targets):
                     combo.addItem(target["title"]+" · "+target["url"], target["tab"])
             if not self.target_receipts:
-                result["message"] = "No matching tabs. Open the exact site, reload Bridge 2.2.0 and refresh the page, then retry."
+                result["message"] = f"No matching tabs. Open the exact site, reload Bridge {BRIDGE_VERSION} and refresh the page, then retry."
         if "capture" in result:
             capture = result.pop("capture")
             if (not self.targets.currentData() or self.target() != (capture["tab"], capture["binding"])

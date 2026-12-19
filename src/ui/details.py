@@ -1,6 +1,6 @@
 """In-app details with bounded episode pages and asynchronous metadata/artwork."""
 from PySide6.QtCore import Qt, QRectF, Signal, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath
+from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath, QTextLayout
 from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QHBoxLayout,
                               QLabel, QPushButton, QComboBox, QAbstractButton)
 from ..anime.details import load_details
@@ -66,6 +66,10 @@ class EpisodeToggle(QAbstractButton):
         self.setToolTip(label+("\nAniList progress moves back to episode "+str(number-1) if watched else
                               "\nMarks this episode and earlier episodes watched on AniList."))
         self.clicked.connect(lambda _:callback())
+
+    def nextCheckState(self):
+        # The confirmed library edit, including failed/undone edits, drives the check.
+        pass
 
     def paintEvent(self,event):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
@@ -173,6 +177,24 @@ def text(value="", name="subLabel"):
     return label
 
 
+def excerpt(label, value, lines, width):
+    """Fit whole words to the actual font and available line width."""
+    value = " ".join(value.split())
+    layout = QTextLayout(value, label.font())
+    layout.beginLayout()
+    for _ in range(lines):
+        line = layout.createLine()
+        if not line.isValid():
+            layout.endLayout()
+            return value
+        line.setLineWidth(max(1, width - 6))
+    end = line.textStart() + line.textLength()
+    layout.endLayout()
+    # Qt offsets count UTF-16 units, including both halves of a surrogate pair.
+    prefix = value.encode("utf-16-le")[:end*2].decode("utf-16-le", errors="ignore")
+    return prefix.rstrip() + "…" if prefix != value else value
+
+
 class DetailsPage(QScrollArea):
     result_ready = Signal(int, object)
 
@@ -188,25 +210,12 @@ class DetailsPage(QScrollArea):
         self.setObjectName("scroller")
         self.notice = text()
         self.retry = QPushButton("Retry"); self.retry.clicked.connect(lambda: self.open(self.entry, remember=False))
-        self.franchise = QPushButton("Franchise")
-        self.franchise.clicked.connect(self.open_franchise)
-        self.people = QPushButton("People")
-        self.people.clicked.connect(self.open_people)
-        self.journal = QPushButton("Journal")
-        self.journal.clicked.connect(self.open_journal)
         self.music = QPushButton("Music"); self.music.clicked.connect(self.open_music)
-        self.spoiler_reveal = QPushButton("Reveal spoilers"); self.spoiler_reveal.setCheckable(True)
-        self.spoiler_reveal.toggled.connect(self.refresh_spoilers)
         self.queue = QPushButton("Queue")
         self.queue.clicked.connect(lambda: self.window()._open_organization(entry=self.entry) if self.entry else None)
-        self.bookmarks = QPushButton("Bookmarks")
-        self.bookmarks.clicked.connect(lambda: self.window()._open_bookmarks(self.entry) if self.entry else None)
-        self.timeline = QPushButton("Smart Episode Timeline")
-        self.timeline.clicked.connect(self.open_timeline)
         self.poster = Artwork()
         self.logo = Artwork(fit=True)
         self.title = text("", "titleLabel")
-        self.metadata = text()
         self.synopsis = text("", "detailSynopsis")
         self.synopsis.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.expand = QPushButton("More"); self.expand.setObjectName("ghost")
@@ -214,7 +223,7 @@ class DetailsPage(QScrollArea):
         self.expanded = False
         self.watch = QPushButton("Watch")
         self.ranges = QComboBox(); self.ranges.currentIndexChanged.connect(self.render_episodes)
-        self.ranges.setMinimumContentsLength(12)
+        self.ranges.setMinimumContentsLength(8)
         self.ranges.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         from .arcs import ArcNavigator
         self._arc_numbers = None
@@ -239,7 +248,6 @@ class DetailsPage(QScrollArea):
             self.history = self.history[-20:]
         self.entry = dict(entry)
         self._arc_numbers = None
-        self.spoiler_reveal.blockSignals(True); self.spoiler_reveal.setChecked(False); self.spoiler_reveal.blockSignals(False)
         self.edit_feedback.hide();self._episode_undo=None
         self.generation += 1
         generation = self.generation
@@ -250,21 +258,6 @@ class DetailsPage(QScrollArea):
         hide_adult = self.window().cfg.data.hide_adult_content
         self.task.submit(generation, lambda: load_details(dict(entry), hide_adult))
 
-    def open_people(self):
-        from .people import PeopleDialog
-        dialog = PeopleDialog(self.window(), self.entry)
-        dialog.exec(); dialog.deleteLater()
-
-    def open_timeline(self):
-        from ..core.media_identity import media_id
-        if not self.entry or not media_id(self.entry):
-            self.notice.setText("Match this title with AniList to view its timeline.")
-            return
-        from .timeline import TimelineDialog
-        dialog = TimelineDialog(self.window(), self.entry, self.arc_navigator.rows)
-        dialog.exec()
-        dialog.deleteLater()
-
     def open_music(self):
         from ..core.media_identity import media_id
         if not media_id(self.entry):
@@ -273,21 +266,6 @@ class DetailsPage(QScrollArea):
         dialog = MusicDialog(self.window(), self.entry)
         dialog.exec(); dialog.deleteLater()
 
-    def open_journal(self):
-        from ..core.media_identity import media_id
-        if not media_id(self.entry):
-            self.notice.setText("Match this title with AniList to use its journal.")
-            return
-        from .journal import JournalDialog
-        dialog = JournalDialog(self.window(), self.entry)
-        dialog.exec(); dialog.deleteLater()
-
-    def open_franchise(self):
-        from .franchise import FranchiseDialog
-        dialog = FranchiseDialog(self.window(), self.entry)
-        dialog.exec()
-        dialog.deleteLater()
-
     def receive(self, generation, result):
         if generation != self.generation:
             return
@@ -295,27 +273,19 @@ class DetailsPage(QScrollArea):
             self.notice.setText(result["error"]); self.retry.show()
             return
         self.entry.update(result)
-        self.notice.setText("Anime details · AniList")
+        self.notice.clear()
         self.render()
 
     def render_synopsis(self):
-        from .spoilers import policy
-        if policy(self.window()).hides("description", self.entry, revealed=self.spoiler_reveal.isChecked()):
-            self.synopsis.setText("Synopsis hidden by spoiler protection.")
-            self.expand.hide(); return
         description = self.entry.get("description") or "Synopsis unavailable."
-        self.synopsis.setText(description if self.expanded else description[:420] + ("…" if len(description) > 420 else ""))
-        self.expand.setVisible(len(description) > 420)
+        short = excerpt(self.synopsis, description, 3, min(self.synopsis.maximumWidth(), self.content_width))
+        self.synopsis.setText(description if self.expanded else short)
+        self.expand.setVisible(short != " ".join(description.split()))
         self.expand.setText("Less" if self.expanded else "More")
 
     def toggle_synopsis(self):
         self.expanded = not self.expanded
         self.render_synopsis()
-
-    def refresh_spoilers(self):
-        if self.entry:
-            self.render_synopsis(); self.refresh_artwork()
-            self.arc_navigator.render()
 
     def episode_numbers(self):
         start = self.ranges.currentData()
@@ -356,11 +326,24 @@ class DetailsPage(QScrollArea):
 
     def episode_changed(self,payload):
         from ..core.media_identity import media_id
-        if not payload.get("episode_edit") or payload.get("media_id")!=media_id(self.entry):return
-        self.edit_feedback.show()
+        if not self.entry or payload.get("media_id")!=media_id(self.entry):return
         loading=bool(payload.get("loading"))
+        self.library_action.setEnabled(not loading)
         for _,art,_,_,_ in self.cards:
             if hasattr(art,"episode_toggle"):art.episode_toggle.setEnabled(not loading)
+        if not payload.get("episode_edit"):
+            if loading or payload.get("error"):
+                self.notice.setText(payload.get("error") or "Updating AniList…")
+                return
+            self.notice.setText("Library updated")
+            self._episode_undo = None
+            self.edit_feedback.hide()
+            result = payload["result"]
+            self.entry.update(status=result.get("status", ""), progress=result.get("progress", 0))
+            self.entry.pop("library_section", None)
+            self.render()
+            return
+        self.edit_feedback.show()
         self.undo_button.setEnabled(not loading)
         if loading:
             self.edit_message.setText("Saving episode progress to AniList…")
@@ -391,30 +374,25 @@ class DetailsPage(QScrollArea):
             return
         self.arc_navigator.refresh_artwork()
         e = self.window()._artwork.enrich(self.entry, priority=0)
-        self.hero.url = e.get("backdrop") or e.get("banner_url") or ""
-        self.poster.url = e.get("cover") or e.get("cover_url") or ""
+        self.poster.url = e.get("cover") or e.get("cover_url") or e.get("anilist_cover") or ""
+        self.hero.url = e.get("backdrop") or e.get("banner_url") or self.poster.url
         self.logo.url = e.get("title_logo") or ""
         has_logo = bool(self.logo.url) and not self.logo.pixmap().isNull()
         self.logo.setVisible(has_logo); self.title.setVisible(not has_logo)
-        from .spoilers import policy
-        shield = policy(self.window())
-        protected = shield.level != "off" and not self.spoiler_reveal.isChecked()
-        state = self.episode_state() if protected else {}
+        from .playback import episode_number
+        base = dict(self.entry)
+        for key in ("episode_title", "episode_art", "episode_description", "episode_air_date"):
+            base.pop(key, None)
         for number, art, title, description, card in self.cards:
             request=self.isVisible() and not art.visibleRegion().isEmpty()
-            row = self.window()._artwork.enrich(dict(self.entry, episode=number, episode_title=""), episode=True, priority=1,request=request)
+            source = self.entry if episode_number(self.entry.get("episode")) == number else base
+            row = self.window()._artwork.enrich(dict(source, episode=number), episode=True, priority=1,request=request)
+            for key, value in (base.get("streaming_stills") or {}).get(number, {}).items():
+                if not row.get(key):
+                    row[key] = value
             row.update({k: v for k, v in self.arc_navigator.episode_metadata(number).items() if v})
-            reference = dict(self.entry, episode=number, progress=state.get("progress", 0))
-            if state.get("episodes", {}).get(number, {}).get("watched"):
-                reference["progress"] = number
-            hidden = lambda field: shield.hides(field, reference, revealed=self.spoiler_reveal.isChecked())
-            art.url = "" if hidden("episode_art") else row.get("episode_art") or ""
-            title.setText(f"Episode {number}" if hidden("episode_title")
-                          else f"{number}. {row.get('episode_title') or 'Episode '+str(number)}")
-            desc = ("Description hidden by spoiler protection." if hidden("episode_description")
-                    else row.get("episode_description") or "Description unavailable.")
-            description.setText(desc[:150] + ("…" if len(desc) > 150 else ""))
-            card.setToolTip(desc)
+            art.fallback_url = self.hero.url
+            card.set_metadata(row)
         self.hero.update()
         for image in self.findChildren(Artwork):
             image.update()

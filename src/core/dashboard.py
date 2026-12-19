@@ -7,7 +7,7 @@ SECTIONS = {
     "recommendations": "Personalized Recommendations", "activity": "Recent Activity",
     "collections": "Pinned Collections",
     "statistics": "Watching Statistics", "backlog": "Backlog Suggestions",
-    "journals": "Recent Journals", "bookmarks": "Scene Bookmarks", "trending": "Currently Trending",
+    "trending": "Currently Trending",
     "shortcuts": "Shortcuts",
 }
 PRESETS = {
@@ -18,31 +18,40 @@ PRESETS = {
 }
 
 
-def preset(name="balanced"):
+# Keep published schema-1 layout bytes stable. Retired slots never reach the UI.
+PORTABLE_SECTIONS = (*list(SECTIONS)[:-2], "journals", "bookmarks", "trending", "shortcuts")
+
+
+def preset(name="balanced", *, portable=False):
     if name not in PRESETS:
         raise ValueError("Unknown dashboard preset")
     shown = PRESETS[name]
-    return {"order": list(dict.fromkeys([*shown, *SECTIONS])), "hidden": [k for k in SECTIONS if k not in shown],
+    sections = PORTABLE_SECTIONS if portable else SECTIONS
+    return {"order": list(dict.fromkeys([*shown, *sections])), "hidden": [k for k in sections if k not in shown],
             "pinned": [], "sizes": {}, "densities": {}}
 
 
-def validate_layout(value):
+def validate_layout(value, *, portable=False):
     if not isinstance(value, dict):
         raise ValueError("Invalid dashboard layout")
+    sections = PORTABLE_SECTIONS if portable else SECTIONS
+    retired = {"guides", "reading", "chapters"}
+    if not portable:
+        retired.update(("journals", "bookmarks"))
     result = {}
     for field in ("order", "hidden", "pinned"):
         rows = value.get(field, [])
         if isinstance(rows, list):
-            rows = [key for key in rows if key not in {"guides", "reading", "chapters"}]
-        if not isinstance(rows, list) or len(rows) > 100 or any(key not in SECTIONS for key in rows):
+            rows = [key for key in rows if key not in retired]
+        if not isinstance(rows, list) or len(rows) > 100 or any(key not in sections for key in rows):
             raise ValueError("Invalid dashboard sections")
         result[field] = list(dict.fromkeys(rows))
-    result["order"] = list(dict.fromkeys([*result["order"], *SECTIONS]))
+    result["order"] = list(dict.fromkeys([*result["order"], *sections]))
     for field, allowed in (("sizes", {"small", "medium", "large"}), ("densities", {"comfortable", "compact"})):
         rows = value.get(field, {})
         if isinstance(rows, dict):
-            rows = {key: item for key, item in rows.items() if key not in {"guides", "reading", "chapters"}}
-        if not isinstance(rows, dict) or any(key not in SECTIONS or item not in allowed for key, item in rows.items()):
+            rows = {key: item for key, item in rows.items() if key not in retired}
+        if not isinstance(rows, dict) or any(key not in sections or item not in allowed for key, item in rows.items()):
             raise ValueError("Invalid dashboard display preference")
         result[field] = dict(rows)
     return result

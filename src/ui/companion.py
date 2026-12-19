@@ -2,8 +2,8 @@
 import json
 from urllib.parse import urlsplit
 import requests
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QApplication
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QDialog, QGridLayout, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QApplication
 from .tasks import LatestTask
 from .discover import taste_preferences
 from ..anime.companion import viewer, library
@@ -41,6 +41,104 @@ def refresh_cloud_library(session):
         except (ValueError,requests.RequestException):pass
 
 
+class PlaybackHandoff(QDialog):
+    """Explicit, versioned position sharing independent of watch history."""
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.setWindowTitle("Playback handoff")
+        self.panel = panel
+        self.ctrl = panel.owner.controller
+        self.generation = self.ctrl._account_generation
+        self.epoch = self.ctrl.privacy.epoch
+        self.session = panel.session()
+        self.account = panel.account()
+        self.record = None
+        self.task = LatestTask(self)
+        self.task.completed.connect(self.received)
+        body = QVBoxLayout(self)
+        hint = QLabel("Share the current anime ID, episode, time and duration with paired devices for seven days.")
+        hint.setWordWrap(True)
+        body.addWidget(hint)
+        self.notice = QLabel("Load the last shared position before making changes.")
+        self.notice.setTextFormat(Qt.PlainText)
+        self.notice.setWordWrap(True)
+        body.addWidget(self.notice)
+        grid = QGridLayout()
+        self.actions = {}
+        for i, (key, caption) in enumerate((("load", "Load handoff"), ("share", "Share position"),
+                                            ("resume", "Resume here"), ("clear", "Clear handoff"))):
+            button = QPushButton(caption)
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, op=key: self.run(op))
+            button.setEnabled(key == "load")
+            self.actions[key] = button
+            grid.addWidget(button, i // 2, i % 2)
+        body.addLayout(grid)
+        self.resize(390, 210)
+        panel.owner.bridge.privacy_changed.connect(self.reject)
+        panel.owner.bridge.recent.connect(self.check_account)
+
+    def check_account(self, *_):
+        if (self.ctrl._account_generation != self.generation or self.ctrl.privacy.epoch != self.epoch
+                or self.ctrl.privacy.active() or self.panel.account() != self.account
+                or any(self.panel.session().get(k) != self.session.get(k) for k in ("url", "token"))):
+            self.reject()
+            return False
+        return True
+
+    def run(self, operation):
+        if not self.check_account() or self.task.running:
+            return
+        ctrl, epoch, account, session = self.ctrl, self.epoch, self.account, self.session
+        payload = None
+        if operation != "load":
+            if not self.record:
+                return
+            payload = {"version": self.record["version"], "position": None}
+            if operation in ("resume", "share"):
+                snapshot = ctrl.playback_snapshot()
+                if not snapshot or snapshot["generation"] != self.generation:
+                    self.notice.setText("Open a matched episode first.")
+                    return
+                current = snapshot["body"]
+                try:
+                    if operation == "resume":
+                        point = self.record["position"]
+                        if not point or any(point[k] != current[k] for k in ("media", "unit")):
+                            raise ValueError("Open the shared episode in your browser before resuming.")
+                        ctrl.request_player_action("seekTo", self.generation, dict(current, **point))
+                        self.notice.setText("Resume requested in the matching player.")
+                        return
+                    payload["position"] = ctrl.handoff_position(self.generation, current["media"], current["unit"])
+                except ValueError as exc:
+                    self.notice.setText(str(exc))
+                    return
+        for button in self.actions.values():
+            button.setEnabled(False)
+        self.notice.setText("Contacting Companion…")
+
+        def work():
+            from ..core.continuity import validate_response
+            from ..core.privacy import outbound_context
+            with outbound_context(ctrl.privacy, epoch, "cloud"):
+                return validate_response(companion_request(session["url"], "continuity", session["token"], payload), account)
+
+        self.task.submit(epoch, work)
+
+    def received(self, epoch, result):
+        if not self.check_account() or epoch != self.epoch:
+            return
+        self.record = None if result.get("error") else result
+        point = result.get("position")
+        for key, button in self.actions.items():
+            button.setEnabled(key == "load" or bool(self.record and (key == "share" or point)))
+        if point:
+            minutes, seconds = divmod(int(point["timestamp"]), 60)
+            self.notice.setText(f"AniList #{point['media'].split(':')[-1]} · Episode {point['unit']} · {minutes}:{seconds:02}")
+        else:
+            self.notice.setText(result.get("error") or "No shared position.")
+
+
 class CompanionPanel(QWidget):
     def __init__(self,window):
         super().__init__();self.owner=window;self.sequence=0;self.busy=False
@@ -59,9 +157,20 @@ class CompanionPanel(QWidget):
         self.link=QLineEdit();self.link.setReadOnly(True);self.link.setPlaceholderText("Your one-time pairing link appears here")
         self.link.setAccessibleName("One-time device pairing link");body.addWidget(self.link)
         copy=QPushButton("Copy pairing link");copy.clicked.connect(lambda:QApplication.clipboard().setText(self.link.text()));body.addWidget(copy)
+        handoff = QPushButton("Playback handoff…")
+        handoff.clicked.connect(self.open_handoff)
+        body.addWidget(handoff)
         self.task=LatestTask(self);self.task.completed.connect(self.receive)
         self.timer=QTimer(self);self.timer.setInterval(90000);self.timer.timeout.connect(self.sync);self.timer.start()
         self.expiry=QTimer(self);self.expiry.setSingleShot(True);self.expiry.timeout.connect(self.link.clear)
+
+    def open_handoff(self):
+        if self.owner.controller.privacy.active() or not self.session().get("token"):
+            self.message.setText("Connect this desktop and leave Incognito to share playback.")
+            return
+        dialog = PlaybackHandoff(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def account(self):return self.owner.controller.active_anilist_account.casefold()
     def account_changed(self):

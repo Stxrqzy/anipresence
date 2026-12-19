@@ -483,16 +483,10 @@ class Controller:
         elif job["command"] == "openDetails":
             self.bridge.open_media.emit({"generation": self._account_generation,
                                          "entry": {"anilist_id": key.anilist_id, "media_type": key.kind.value, "title": state["title"]}})
-        elif job["command"] == "bookmark":
-            from .bookmarks import Bookmarks
-            from .private_store import PrivateStore
-            Bookmarks(PrivateStore(self.private_path, self._active_account)).save({
-                "media": key.key, "title": state["title"], "unit": state["unit"],
-                "timestamp": state.get("position"), "url": state["url"], "spoiler": True})
         return {"message": "Done"}
 
     @history_locked
-    def bookmark_snapshot(self):
+    def playback_snapshot(self):
         """Capture the shared controller once; no second detection or tracking loop."""
         if not self.cfg.data.detection_enabled:
             return None
@@ -521,7 +515,7 @@ class Controller:
     @history_locked
     def handoff_position(self, generation, media, unit):
         from .continuity import position
-        snapshot = self.bookmark_snapshot()
+        snapshot = self.playback_snapshot()
         if (self.privacy.active() or not snapshot or generation != snapshot["generation"]
                 or snapshot["body"]["media"] != media or snapshot["body"]["unit"] != unit
                 or not self._current.detection.video or self._current.detection.video.seeking):
@@ -545,7 +539,7 @@ class Controller:
         return self.integrations.collection_plans()
 
     @history_locked
-    def request_player_action(self, action, generation, bookmark=None):
+    def request_player_action(self, action, generation, point=None):
         if generation != self._account_generation:
             raise ValueError("Account changed")
         if self.privacy.blocked("detection"):
@@ -557,13 +551,13 @@ class Controller:
         if not video:
             raise ValueError("Active video is unavailable")
         position = None
-        if bookmark:
+        if point:
             media = f"anilist:ANIME:{self._current.media.id}" if self._current.media else ""
-            if (bookmark["media"] != media or bookmark["unit"] != str(self._current.detection.episode)
-                    or bookmark.get("url") != self._current.detection.url):
-                raise ValueError("Open the bookmark's exact episode before restoring its timestamp")
-            position = bookmark.get("timestamp")
-            if bookmark.get("duration") is not None and abs(bookmark["duration"]-video.duration) > 2:
+            if (point["media"] != media or point["unit"] != str(self._current.detection.episode)
+                    or point.get("url") != self._current.detection.url):
+                raise ValueError("Open the matching episode before restoring its timestamp")
+            position = point.get("timestamp")
+            if point.get("duration") is not None and abs(point["duration"]-video.duration) > 2:
                 raise ValueError("The active player has a different episode duration")
         return self.player_commands.submit(self._player_binding(), targets[0], action, position, video.duration)
 

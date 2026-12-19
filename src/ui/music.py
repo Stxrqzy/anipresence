@@ -101,8 +101,6 @@ class MusicDialog(QDialog):
                 label += " · "+row["title"]
                 label += "\n"+(" · ".join(f"{c['name']} ({c['role']})" for c in row["credits"]) or "Credits unavailable")
                 label += "\nEpisodes: "+(", ".join(row["episodes"]) or "Unknown")
-                if row["spoiler"]:
-                    label += " · Provider spoiler flag"
             else:
                 label += " · Details hidden"
             item = QListWidgetItem(label); item.setData(Qt.UserRole, row); self.list.addItem(item)

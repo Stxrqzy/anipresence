@@ -3,7 +3,6 @@ from PySide6.QtCore import Qt, QTimer, QRect
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QCheckBox, QApplication
 from .polish import controls_qss
 from .theme_art import surface_color
-from .spoilers import present
 from ..core.media import MediaKey
 
 
@@ -24,9 +23,8 @@ class MiniCompanion(QDialog):
         body.addLayout(row)
         row = QHBoxLayout()
         self.open = QPushButton("Details"); self.open.clicked.connect(self.open_title)
-        self.bookmark = QPushButton("Bookmark"); self.bookmark.clicked.connect(owner._bookmark_current)
         queue = QPushButton("Queue"); queue.clicked.connect(lambda: owner._open_organization())
-        for button in (self.open, self.bookmark, queue):
+        for button in (self.open, queue):
             row.addWidget(button)
         body.addLayout(row)
         row = QHBoxLayout()
@@ -71,7 +69,7 @@ class MiniCompanion(QDialog):
         if self.generation != owner.controller._account_generation:
             self.generation = owner.controller._account_generation
             self.command = None; self.notice.setText("Uses the active AniPresence session.")
-        self.snapshot = owner.controller.bookmark_snapshot()
+        self.snapshot = owner.controller.playback_snapshot()
         self.account.setText(owner.controller.active_anilist_account or "Local profile")
         self.incognito.setText("Incognito · On" if owner.controller.privacy.active() else "Incognito · Off")
         self.incognito.setToolTip(owner.controller.privacy.description())
@@ -94,8 +92,8 @@ class MiniCompanion(QDialog):
                 self.command = None
         self.title.setText(body.get("title") or "Waiting for a supported session")
         self.position.setText("Episode "+body.get("unit", "") if body else "Start watching to see it here.")
-        self.open.setEnabled(bool(body)); self.bookmark.setEnabled(bool(body))
-        entry = present(owner, owner._current_payload or {})
+        self.open.setEnabled(bool(body))
+        entry = owner._current_payload or {}
         url = entry.get("cover") or entry.get("cover_url") or ""
         self.cover.clear()
         if url:

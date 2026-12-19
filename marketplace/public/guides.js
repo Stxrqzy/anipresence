@@ -18,7 +18,7 @@ export const developers = `<div class="wrap page guide">
   </div>
   <section>
     <h2>Create an extension</h2>
-    <p>In AniPresence, choose <strong>Extensions → Developer → Open Developer Studio</strong>. The <a href="${repo}/blob/main/docs/sdk/1.0.0/BUILDER.md">Visual builder guide</a> walks you through selecting a title, episode and player with Bridge 2.2.0. You can also use the CLI with Python 3.11+ and Git.</p>
+    <p>In AniPresence, choose <strong>Extensions → Developer → Open Developer Studio</strong>. The <a href="${repo}/blob/main/docs/sdk/1.0.0/BUILDER.md">Visual builder guide</a> walks you through selecting a title, episode and player with Bridge 2.2.1. You can also use the CLI with Python 3.11+ and Git.</p>
     <div class="panel"><div class="row spread"><strong>PowerShell</strong><button class="quiet" data-copy="${esc(commands)}">${icon('copy', 16)}Copy commands</button></div>
     <pre tabindex="0"><code>${esc(commands)}</code></pre></div>
     <p>Replace the example domain, rules, icon and author before submitting. The CLI writes a local review folder. Nothing is uploaded.</p>
@@ -42,7 +42,7 @@ export const developers = `<div class="wrap page guide">
     <p>Use schema 1, a lowercase hyphenated ID, a major.minor.patch version, name, description, publisher and kind. The <code>data</code> field depends on the kind:</p>
     <ul>
       <li><strong>theme</strong> — base palette, accent and embedded images.</li>
-      <li><strong>preset</strong> — Rich Presence templates, timing, buttons, artwork and spoiler settings.</li>
+      <li><strong>preset</strong> — Rich Presence templates, timing, buttons and artwork.</li>
       <li><strong>layout</strong> — section order, hidden and pinned sections, sizes and densities.</li>
     </ul>
     <p><a href="${repo}/blob/main/docs/v4/CREATIVE.md">Create and export a design ${icon('external', 16)}</a></p>

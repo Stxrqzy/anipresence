@@ -108,6 +108,8 @@ def resolve(manager, kind, identity, raw=None, cancel=None):
     checkpoint(cancel)
     if kind != "extension":
         from .creative import builtins, encode
+        if (kind, identity) == ("preset", "spoiler-free"):
+            raise ValueError("This preset was retired. Choose Quiet Mode in the presence designer.")
         item = next((i for i in builtins() if (i["kind"], i["id"]) == (kind, identity)), None)
         if item:
             data = encode(item)

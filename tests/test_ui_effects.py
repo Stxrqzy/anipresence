@@ -172,7 +172,7 @@ def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     privacy.deleteLater()
 
 
-def test_arc_navigation_and_spoilers(make_window, tmp_path, monkeypatch):
+def test_arc_navigation_with_legacy_preferences(make_window, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
     from test_arcs import fixture_data, client_for
     from src.anime.tmdb_arcs import TMDBArcProvider
@@ -196,15 +196,13 @@ def test_arc_navigation_and_spoilers(make_window, tmp_path, monkeypatch):
     nav = page.arc_navigator; nav.mode.setCurrentIndex(1)
     root = nav.tree.topLevelItem(0); arc = root.child(0)
     assert root.isExpanded() and arc.isExpanded()
-    assert arc.text(0) == "Arc 1" and root.child(1).text(0) == "Arc 2"
-    assert "Episode 1/1" not in arc.child(0).text(0)
-    assert nav.art.isHidden() and not nav.art.toolTip()
-    assert nav.description.isHidden()
+    assert arc.text(0) == document["arcs"][0]["name"]
+    assert "Episode 1/1" in arc.child(0).text(0)
     assert [card[0] for card in page.cards] == [1, 3, 4]
     assert len(page.cards) <= 12
     nav.tree.setCurrentItem(root.child(1)); app.processEvents()
     assert [card[0] for card in page.cards] == [2, 5, 6]
-    page.spoiler_reveal.setChecked(True)
+    assert not hasattr(page, "spoiler_reveal")
     assert nav.tree.topLevelItem(0).child(1).text(0) == "Second Arc"
     assert not nav.art.isHidden() and "Episode still" in nav.art.toolTip()
     assert not nav.description.isHidden()
@@ -291,9 +289,12 @@ def test_cinema_episode_cards_stay_compact_with_loaded_metadata(make_window, mon
             page.reflow(); app.processEvents()
             assert [c[0] for c in page.cards] == [1153, 1154]
             for _, art, _, _, card in page.cards:
-                assert 145 <= card.height() <= 280
-                assert art.height() == 145
-                assert card.layout().itemAt(1).layout().itemAt(4).widget().height() >= 24
+                assert card.height() == 116 and art.height() == 100
+                assert 130 <= art.width() <= 178
+                assert card.title.x() > art.geometry().right()
+                assert card.description.isVisible() and card.description.height() >= 24
+                assert card.rect().contains(card.description.geometry())
+                assert art.episode_toggle.isVisible()
             assert page.ranges.width() >= page.ranges.minimumSizeHint().width()
         page.verticalScrollBar().setValue(page.verticalScrollBar().maximum())
         app.processEvents()
@@ -576,7 +577,8 @@ def test_all_anime_home_modules_load(make_window, monkeypatch, tmp_path):
         assert not task.running
     sections = home.workspace.sections
     assert sections["statistics"].results.count() == 1, sections["statistics"].notice.text()
-    assert sections["journals"].results.count() == 1
+    assert not {"journals", "bookmarks"} & sections.keys()
+    assert Journal(path, "Alice").get(MediaKey("ANIME", 7), "12.50")["body"]["note"] == "Private note"
     assert sections["recommendations"].results.count() == 1
     assert sections["trending"].results.count() == 1
     assert "chapters" not in sections and "reading" not in home.sections
@@ -587,34 +589,22 @@ def test_all_anime_home_modules_load(make_window, monkeypatch, tmp_path):
         window.grab().save(str(tmp_path / f"home-{theme}.png"))
 
 
-def test_scene_bookmarks_mini_and_spoiler_account_boundary(make_window, monkeypatch, tmp_path):
+def test_mini_account_boundary_and_retired_bookmarks(make_window, monkeypatch, tmp_path):
     from src.core.bookmarks import Bookmarks
     from src.core.private_store import PrivateStore
-    from src.core.spoilers import set_level
-    from src.ui.bookmarks import BookmarkDialog
     app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice", smooth_animations=False)
     service = Bookmarks(PrivateStore(window.controller.private_path, "Alice"))
     row = service.save({"media": "anilist:ANIME:1", "title": "Saved scene", "unit": "3", "timestamp": 42,
                         "note": "Secret scene", "url": "https://show.example/3", "spoiler": True})
-    set_level(window.cfg, "Alice", "strict")
-    dialog = BookmarkDialog(window, identity=row["identity"])
-    if dialog.task.running:
-        loop = QEventLoop(); dialog.task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
-        dialog.task.completed.disconnect(loop.quit)
-    assert dialog.results.count() == 1
-    assert "Secret scene" not in dialog.preview.text()
-    opened = []
-    monkeypatch.setattr("src.ui.bookmarks.webbrowser.open", lambda url: opened.append(url))
-    dialog.restore()
-    assert opened == ["https://show.example/3"] and "requires support" in dialog.notice.text()
-    dialog.seek()
-    assert "Requires one matching" in dialog.notice.text()
+    assert not hasattr(window, "_bookmark_current")
+    assert not hasattr(window, "_open_bookmarks")
     generation = window.controller._account_generation
-    monkeypatch.setattr(window.controller, "bookmark_snapshot", lambda: {
+    monkeypatch.setattr(window.controller, "playback_snapshot", lambda: {
         "generation": generation, "account": "Alice", "body": row["body"]}
         if window.controller._account_generation == generation else None)
     window._open_mini_companion()
     mini = window._mini_companion
+    assert not hasattr(mini, "bookmark")
     assert mini.title.text() == "Saved scene" and mini.timer.isActive()
     for theme in ("dark", "light", "oled"):
         window.cfg.set(theme=theme); window._apply_stylesheet(); mini.refresh()
@@ -624,10 +614,9 @@ def test_scene_bookmarks_mini_and_spoiler_account_boundary(make_window, monkeypa
     window.controller.switch_anilist_account("Bob"); app.processEvents(); mini.refresh()
     assert "Saved scene" not in mini.title.text()
     assert not mini.open.isEnabled()
-    assert not dialog.current_account()
+    assert service.records()[0]["body"]["note"] == "Secret scene"
     mini.hide(); assert not mini.timer.isActive()
     assert window.cfg.data.mini_companion["geometry"]
-    dialog.close(); dialog.deleteLater()
 
 
 def test_rewind_resolution_provenance_and_backup_restore_ui(make_window, tmp_path):
@@ -770,10 +759,7 @@ def test_expansion_insights_dashboard_settings_and_commands(make_window, tmp_pat
     search.deleteLater()
 
 
-def test_expansion_narrow_layouts_and_spoiler_boundaries(make_window, tmp_path, monkeypatch):
-    from src.core.journal import Journal
-    from src.core.media import MediaKey
-    from src.ui.journal import JournalDialog
+def test_expansion_narrow_layouts_and_retired_controls(make_window, tmp_path, monkeypatch):
     app, window = make_window(ui_layout="cinema", smooth_animations=False, spoiler_protection=True)
     def wait(task):
         if task.running:
@@ -794,18 +780,9 @@ def test_expansion_narrow_layouts_and_spoiler_boundaries(make_window, tmp_path, 
         row, episode_title="Secret reveal", episode_description="Hidden plot", episode_art="https://example.org/episode.jpg"))
     window._open_anime(entry); wait(window._details.task); app.processEvents()
     details = window._details
-    assert "Plot spoiler" not in details.synopsis.text()
-    assert details.cards and all("Secret" not in title.text() and "Hidden plot" not in card.toolTip()
-                                 and not art.url for _, art, title, _, card in details.cards)
-    details.spoiler_reveal.setChecked(True)
+    assert not any(hasattr(details, name) for name in ("spoiler_reveal", "journal", "timeline", "franchise"))
     assert details.synopsis.text() == "Plot spoiler"
     assert details.cards[0][2].text().endswith("Secret reveal")
-    Journal(tmp_path / "private.sqlite3", "").save(MediaKey("ANIME", 20), "", "Private spoiler", [], spoiler=True)
-    dialog = JournalDialog(window, entry); wait(dialog.task)
-    assert dialog.note.isHidden() and not dialog.save_button.isEnabled()
-    dialog.reveal_note()
-    assert not dialog.note.isHidden() and dialog.save_button.isEnabled()
-    dialog.close(); dialog.deleteLater()
 
 
 def test_sidebar_custom_order_resource_profile_and_controller_actions(make_window):
@@ -837,6 +814,42 @@ def test_sidebar_custom_order_resource_profile_and_controller_actions(make_windo
     window._controller_navigation.send(0x1000, window)
     assert target.isChecked()
     target.deleteLater()
+
+
+def test_companion_handoff_tracks_live_player_and_rejects_stale_accounts(make_window, monkeypatch):
+    from src.ui.companion import PlaybackHandoff
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice")
+    panel = window._companion
+    panel.save_session("alice", {"url": "https://example.com", "token": "test-session"})
+    ctrl = window.controller
+    dialog = PlaybackHandoff(panel)
+    point = dict(media="anilist:ANIME:1", unit="3", timestamp=42, duration=1080)
+    player = dict(point, url="https://example.org/3", title="Show")
+    requests, seeks = [], []
+    monkeypatch.setattr(ctrl, "playback_snapshot", lambda: dict(body=player, generation=ctrl._account_generation))
+    monkeypatch.setattr(ctrl, "handoff_position", lambda *args: point)
+    monkeypatch.setattr(ctrl, "request_player_action", lambda *args: seeks.append(args))
+    def request(base, path, token, payload):
+        assert path == "continuity"
+        requests.append(payload)
+        return dict(account="Alice", version=len(requests), position=(payload or {}).get("position"))
+    monkeypatch.setattr("src.ui.companion.companion_request", request)
+    monkeypatch.setattr(dialog.task, "submit", lambda epoch, work: dialog.received(epoch, work()))
+    dialog.run("share")
+    assert not requests
+    dialog.run("load")
+    dialog.run("share")
+    assert requests == [None, {"version": 1, "position": point}]
+    player["unit"] = "4"
+    dialog.run("resume")
+    assert not seeks
+    player["unit"] = "3"
+    dialog.run("resume")
+    assert seeks == [("seekTo", ctrl._account_generation, player)]
+    ctrl.switch_anilist_account("Bob")
+    dialog.run("clear")
+    assert len(requests) == 2
+    dialog.deleteLater()
 
 
 def test_companion_rejects_old_account_callbacks_and_preserves_inflight_edits(make_window, monkeypatch):
@@ -1024,22 +1037,14 @@ def test_reminder_timer_delivers_once_per_account_and_keeps_schedule_on_error(ma
     window._tray = None
 
 
-def test_franchise_curated_order_and_presence_designer_save(make_window,monkeypatch):
-    from src.ui.franchise import FranchiseDialog
+def test_presence_designer_save(make_window):
     from src.ui.presence_designer import PresenceDesigner
     from src.core.presence import build_presence
     app,window=make_window(anilist_accounts=["Alice"],anilist_username="Alice",smooth_animations=False)
-    graph={"root":1,"nodes":{1:{"anilist_id":1,"title":"First","season_year":2020},
-                            2:{"anilist_id":2,"title":"Second","season_year":2021}},
-           "edges":[(1,2,"SEQUEL")],"truncated":False}
-    monkeypatch.setattr(FranchiseDialog,"load",lambda self:None)
-    dialog=FranchiseDialog(window,graph["nodes"][1]);dialog.graph=graph;dialog.render();dialog.show()
-    app.processEvents()
-    assert len(dialog.scene.items())>2
-    dialog.mode.setCurrentIndex(3);dialog.list.setCurrentRow(1);dialog.move(-1);dialog.save_order()
-    assert window.cfg.data.franchise_orders["alice:1"] == [2,1]
-    dialog.close();dialog.deleteLater()
     designer=PresenceDesigner(window);designer.enabled.setChecked(True)
+    assert not hasattr(designer, "spoiler")
+    assert designer.mode.findData("spoiler") < 0
+    assert designer.presets.findData(":spoiler-free") < 0
     designer.details.setText("{title} · {site}");designer.save()
     assert window.cfg.data.presence_design["enabled"]
     data={"title":"Example","website":"Test","episode":1,"session_start":10}
@@ -1162,6 +1167,22 @@ def test_detail_navigation_stale_results_pagination_and_watch(make_window, monke
     window._open_anime({"title": "Again"})
     window._navigate(window.tabbar.currentIndex())
     assert window.stack.currentWidget() is not page
+
+
+def test_account_switch_discards_detail_history_and_stale_results(make_window):
+    app, window = make_window(anilist_accounts=["Alice", "Bob"], anilist_username="Alice", smooth_animations=False)
+    window.show()
+    window._open_anime({"title": "First", "anilist_id": 1, "episodes": 1})
+    window._open_anime({"title": "Second", "anilist_id": 2, "episodes": 1})
+    page = window._details
+    generation = page.generation
+    assert page.history and window._page_heading.isHidden()
+    window.controller.switch_anilist_account("Bob")
+    app.processEvents()
+    page.receive(generation, {"title": "Old account"})
+    assert not page.entry and not page.history
+    assert window.stack.currentWidget() is window._cinema_overview
+    assert window._page_heading.isVisible()
 
 
 def test_one_cinema_stack_keeps_details_and_playback(make_window):

@@ -1097,7 +1097,6 @@ class MainWindow(QMainWindow):
     _HOTKEY_PAUSE_ID = 0xAF02    # toggle detection
     _HOTKEY_CLEAR_ID = 0xAF03    # clear presence
     _HOTKEY_NEXT_ID = 0xAF04     # next episode
-    _HOTKEY_BOOKMARK_ID = 0xAF05
     _HOTKEY_INCOGNITO_ID = 0xAF06
     # hotkey_id -> config field holding its spec string.
     _HOTKEY_CONFIG = {
@@ -1105,7 +1104,6 @@ class MainWindow(QMainWindow):
         _HOTKEY_PAUSE_ID: "hotkey_pause",
         _HOTKEY_CLEAR_ID: "hotkey_clear",
         _HOTKEY_NEXT_ID: "hotkey_next",
-        _HOTKEY_BOOKMARK_ID: "hotkey_bookmark",
         _HOTKEY_INCOGNITO_ID: "hotkey_incognito",
     }
     _HOTKEY_LABELS = {
@@ -1113,7 +1111,6 @@ class MainWindow(QMainWindow):
         _HOTKEY_PAUSE_ID: "Pause / resume detection",
         _HOTKEY_CLEAR_ID: "Clear presence",
         _HOTKEY_NEXT_ID: "Next episode",
-        _HOTKEY_BOOKMARK_ID: "Bookmark current scene",
         _HOTKEY_INCOGNITO_ID: "Toggle Incognito",
     }
 
@@ -1170,8 +1167,6 @@ class MainWindow(QMainWindow):
             self._notify("AniPresence", "Presence cleared.")
         elif hotkey_id == self._HOTKEY_NEXT_ID and self._current_payload:
             self._next_episode()
-        elif hotkey_id == self._HOTKEY_BOOKMARK_ID:
-            self._bookmark_current()
         elif hotkey_id == self._HOTKEY_INCOGNITO_ID:
             self._toggle_incognito()
 
@@ -2381,13 +2376,6 @@ class MainWindow(QMainWindow):
             spin.setValue(getattr(self.cfg.data, setting))
             spin.valueChanged.connect(lambda value, name=setting: self.cfg.set(**{name: value}))
             row.addWidget(spin); art_layout.addLayout(row)
-        for label, setting in (("Hide future arc names", "spoiler_arc_names"),
-                               ("Hide future arc artwork", "spoiler_arc_artwork"),
-                               ("Hide future arc descriptions", "spoiler_arc_descriptions")):
-            check = QCheckBox(label+" · Spoiler Shield")
-            check.setChecked(getattr(self.cfg.data, setting))
-            check.toggled.connect(lambda enabled, name=setting: self.cfg.set(**{name: enabled}))
-            art_layout.addWidget(check)
         attribution = QLabel('This product uses the TMDB API but is not endorsed or certified by TMDB.')
         attribution.setWordWrap(True); attribution.setObjectName("subLabel")
         art_layout.addWidget(attribution)
@@ -2753,7 +2741,6 @@ class MainWindow(QMainWindow):
             self._HOTKEY_PAUSE_ID: "Ctrl+Alt+P",
             self._HOTKEY_CLEAR_ID: "Ctrl+Alt+X",
             self._HOTKEY_NEXT_ID: "Ctrl+Alt+N",
-            self._HOTKEY_BOOKMARK_ID: "Ctrl+Alt+M",
         }
         for hotkey_id, spec in defaults.items():
             field = self._HOTKEY_CONFIG[hotkey_id]
@@ -3036,8 +3023,9 @@ class MainWindow(QMainWindow):
             self._details.history.clear()
             self._details.entry = {}
         self._tab_anim_stop()
+        self._details_account_generation = self.controller._account_generation
         self.stack.setCurrentWidget(self._details)
-        self._page_heading.show()
+        self._page_heading.hide()
         self._page_title.setText("Anime details")
         self._page_description.setText(entry.get("title") or "")
         self._details.open(entry)
@@ -3069,33 +3057,6 @@ class MainWindow(QMainWindow):
         dialog = AnimeHub(self, page)
         dialog.exec()
         dialog.deleteLater()
-
-    def _open_bookmarks(self, entry=None, identity=None):
-        from .bookmarks import BookmarkDialog
-        dialog = BookmarkDialog(self, entry, identity)
-        dialog.exec(); dialog.deleteLater()
-
-    def _bookmark_current(self):
-        from .tasks import LatestTask
-        if not hasattr(self, "_bookmark_writer"):
-            self._bookmark_writer = LatestTask(self)
-            def saved(generation, result):
-                if generation == self.controller._account_generation:
-                    self._notify("Scene bookmark", result.get("error") or "Saved privately. Progress is unchanged.")
-                    if hasattr(self, "_mini_companion"):
-                        self._mini_companion.notice.setText(result.get("error") or "Scene saved privately.")
-            self._bookmark_writer.completed.connect(saved)
-        if self._bookmark_writer.running:
-            return
-        snapshot = self.controller.bookmark_snapshot()
-        if not snapshot:
-            self._notify("Scene bookmark", "No supported active anime session.")
-            return
-        from ..core.bookmarks import Bookmarks
-        from ..core.private_store import PrivateStore
-        path = self.controller.private_path
-        self._bookmark_writer.submit(snapshot["generation"], lambda: Bookmarks(
-            PrivateStore(path, snapshot["account"])).save(snapshot["body"]))
 
     def _open_mini_companion(self):
         from .mini_companion import MiniCompanion
@@ -3568,6 +3529,8 @@ class MainWindow(QMainWindow):
         self._theme_settings.refresh()
         self._brand.configure(self.cfg.data.accent, self._applied_theme)
         self._library_modern.configure(self._applied_theme == "light")
+        if self._details.isVisible():
+            self._details.reflow()
         if self._extensions:
             self._extensions.apply_theme()
         self._sync_navigation(self.tabbar.currentIndex())
@@ -4025,8 +3988,6 @@ class MainWindow(QMainWindow):
             return
         self._raw_detection_payload = payload
         payload = self._artwork.enrich(payload, episode=True, priority=0)
-        from .spoilers import present
-        payload = present(self, payload)
         previous = self._current_payload or {}
         self._current_payload = payload
         self._load_banner(payload.get("banner_url") or "")
@@ -4444,6 +4405,23 @@ class MainWindow(QMainWindow):
         self._tray.setIcon(app_icon(64, self.cfg.data.accent))
 
     def _on_recent(self, entries):
+        if self._assistant and not self._assistant._current():
+            self._assistant.account_changed()
+        # Details may carry private resume URLs, pending status edits and a
+        # back stack. Invalidate those even if switching via the tray.
+        if getattr(self, "_details_account_generation", None) not in (None, self.controller._account_generation):
+            self._details_account_generation = None
+            self._details.generation += 1
+            self._details.task.cancel_pending()
+            self._details.entry = {}
+            self._details.history.clear()
+            self._details._episode_undo = None
+            if self.stack.currentWidget() is self._details:
+                self._tab_anim_stop()
+                index = self.tabbar.currentIndex()
+                self.stack.setCurrentIndex(index)
+                self._page_heading.setVisible(index not in (self._extensions_tab_index, self._assistant_tab_index))
+                self._sync_navigation(index)
         self._last_recent = entries
         state = (id(self.controller.watchlog), self.controller.watchlog.revision, entries)
         if state != self._history_state and self.stack.currentWidget() is self._cinema_history:

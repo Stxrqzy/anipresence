@@ -79,14 +79,6 @@ class ArcNavigator(QWidget):
         w.cfg.set(episode_views=prefs)
         self.render()
 
-    def hidden(self, field, arc):
-        from .spoilers import policy
-        episode = (arc["artwork"].get("episode") if field == "arc_art" else None) or min(arc["episode_numbers"])
-        ref = dict(self.details.entry, episode=episode, progress=self.state.get("progress", 0))
-        if self.state.get("episodes", {}).get(episode, {}).get("watched"):
-            ref["progress"] = episode
-        return policy(self.details.window()).hides(field, ref, revealed=self.details.spoiler_reveal.isChecked())
-
     def render(self):
         d = self.details; w = d.window()
         d._arc_numbers = None
@@ -114,9 +106,9 @@ class ArcNavigator(QWidget):
         if grouped:
             root = QTreeWidgetItem(self.tree, [d.entry.get("title") or "Series"])
             chosen = None
-            for index, arc in enumerate(self.rows):
+            for arc in self.rows:
                 stats = w.controller.arcs.completion(arc, self.state)
-                name = f"Arc {index+1}" if self.hidden("arc_name", arc) else arc["name"]
+                name = arc["name"]
                 status = "Completed" if stats["complete"] else "Watching" if active is arc else "In progress" if stats["watched"] else "Upcoming"
                 span = ", ".join(str(a) if a == b else f"{a}–{b}" for a, b in arc["ranges"])
                 percentage = f" · {stats['percentage']:g}%" if stats["percentage"] is not None else " · partial mapping"
@@ -157,10 +149,7 @@ class ArcNavigator(QWidget):
             return
         for ep in arc["episodes"][offset:offset+40]:
             label = f"Episode {ep['anilist_episode']}"
-            from .spoilers import policy
-            ref = dict(self.details.entry, episode=ep["anilist_episode"], progress=self.state.get("progress", 0))
-            if ep["title"] and not policy(self.details.window()).hides("episode_title", ref,
-                                                                   revealed=self.details.spoiler_reveal.isChecked()):
+            if ep["title"]:
                 label += " · "+ep["title"]
             child = QTreeWidgetItem(item, [label])
             child.setData(0, Qt.UserRole, ("episode", arc["id"], ep["anilist_episode"]))
@@ -205,6 +194,8 @@ class ArcNavigator(QWidget):
         if not hasattr(d, "episode_count"):
             return
         numbers = d._arc_numbers if d._arc_numbers is not None else list(range(1, d.episode_count+1))
+        if hasattr(d, "matching_episodes"):
+            numbers = d.matching_episodes(numbers)
         target = target or self.current_episode
         d.ranges.blockSignals(True); d.ranges.clear()
         for offset in range(0, len(numbers), 12):
@@ -233,9 +224,9 @@ class ArcNavigator(QWidget):
             return
         ids = [a["id"] for a in self.rows]; index = ids.index(arc["id"])
         self.previous.setEnabled(index > 0); self.next.setEnabled(index+1 < len(ids))
-        if not self.hidden("arc_art", arc) and arc["artwork"]["url"]:
+        if arc["artwork"]["url"]:
             self.art.url = arc["artwork"]["url"]
             self.art.setToolTip(arc["artwork"]["kind"]+" · TMDB · not dedicated arc artwork")
             self.art.show(); self.art.update()
-        if arc["description"] and not self.hidden("arc_description", arc):
+        if arc["description"]:
             self.description.setText(arc["description"]); self.description.show()

@@ -7,10 +7,8 @@ from .tasks import LatestTask
 from .quick_search import SearchResultDelegate
 from ..core.dashboard import SECTIONS
 from ..core.private_store import PrivateStore
-from ..core.organization import Organization
 from ..core.workspace import build_workspace
 from ..core.collections import collection_entries
-from ..core.media import MediaKey
 
 
 class HomeSection(QWidget):
@@ -55,12 +53,6 @@ class HomeSection(QWidget):
             owner._open_organization("Collections", collection_id=row.get("workspace_id"))
         elif action == "statistics":
             owner._open_insights()
-        elif action == "journal":
-            from .journal import JournalDialog
-            row = dict(row, episode=row.get("unit", ""))
-            dialog = JournalDialog(owner, row); dialog.exec(); dialog.deleteLater()
-        elif action == "bookmark":
-            owner._open_bookmarks(identity=row["workspace_id"])
         elif action == "queue":
             owner._open_organization()
         else:
@@ -117,15 +109,13 @@ class HomeSections(QObject):
             log, recent = owner.controller.watchlog, owner.controller.recent
             anime = [dict(e) for e in owner._library_modern.entries]
             hide_adult = owner.cfg.data.hide_adult_content
-            orders = {key.split(":", 1)[1]: list(value) for key, value in owner.cfg.data.franchise_orders.items()
-                      if key.startswith(account.casefold()+":")}
             def work():
-                store = PrivateStore(path, account); service = Organization(store)
+                store = PrivateStore(path, account)
                 history = log.history(recent.items()) if local & {"queue", "activity"} else []
-                snapshot = build_workspace(store, anime, history, hide_adult=hide_adult, saved_orders=orders, sections=local,
+                snapshot = build_workspace(store, anime, history, hide_adult=hide_adult, sections=local,
                     corrections={e["anilist_id"]: log.progress_edit(e["anilist_id"]) for e in anime
                                  if "queue" in local and e.get("anilist_id")})
-                entries = snapshot["entries"]; reference = {e["media_key"]: e for e in entries}
+                entries = snapshot["entries"]
                 result = {}
                 if "queue" in local:
                     result["queue"] = [dict(e, search_source="Episode "+e["unit"]+
@@ -151,28 +141,6 @@ class HomeSections(QObject):
                     result["statistics"] = [
                         {"title": "Recorded anime playback", "search_source": format_hours(sum(log.days().values()))+" measured",
                          "home_action": "statistics"}]
-                for section, collection in (("journals", "journal"), ("bookmarks", "bookmarks")):
-                    if section not in local:
-                        continue
-                    if section == "bookmarks":
-                        from ..core.bookmarks import Bookmarks
-                        records = Bookmarks(store).records(limit=6)
-                    else:
-                        records = store.list(collection, 6)
-                    result[section] = []
-                    for record in records:
-                        body = record["body"]
-                        try:
-                            media = MediaKey.parse(body["media"])
-                        except (ValueError, KeyError):
-                            continue
-                        if media.kind.value != "ANIME":
-                            continue
-                        entry = reference.get(media.key) or {"anilist_id": media.anilist_id, "media_type": media.kind.value,
-                                                            "title": f"Title #{media.anilist_id}"}
-                        result[section].append(dict(entry, home_action="bookmark" if section == "bookmarks" else "journal",
-                            workspace_id=record["identity"], unit=body.get("unit", ""),
-                            search_source=f"Private {'journal' if section == 'journals' else 'moment'} · {body.get('unit') or 'Whole title'}"))
                 return result
             self.task.submit(signature, work)
         network = [key for key in visible & {"recommendations", "trending"} if time.monotonic()-self.remote_at.get(key, 0) >= 600]

@@ -1,16 +1,18 @@
 """Exercise the real desktop page and async account/privacy transitions without live providers."""
+from datetime import datetime, timedelta
 import threading
 import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage, QDesktopServices
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from test_ui_effects import make_window
 from src.anime import assistant
 from src.core.private_store import PrivateStore
 from src.ui.assistant import GEMINI, LOCAL, OFFLINE, _Cover
+from src.ui.assistant_widgets import Bubble, ChatButton
 
 
 def wait(page):
@@ -88,8 +90,7 @@ def test_cached_posters_online_fetch_and_destination_search(make_window, monkeyp
 
 
 def test_desktop_conversation_switch_temporary_incognito_clear(make_window, monkeypatch):
-    owner, page = open_page(make_window, spoiler_protection=True)
-    assert page.safe.isChecked() and not page.safe.isEnabled()
+    owner, page = open_page(make_window)
     page.mode.setCurrentIndex(OFFLINE)
     send(page, "What should I continue?")
     assert page.turns[0]["cards"][0]["title"] == "Alice example"
@@ -99,8 +100,10 @@ def test_desktop_conversation_switch_temporary_incognito_clear(make_window, monk
     assert page.revision == 2 and len(page.turns) == 1
     page.new.click()
     send(page, "my taste")
-    assert page.chats.count() == 2
-    page.chats.setCurrentIndex(1)
+    assert len(page.rail.rows) == 2
+    page.rail.search.setText("continue")
+    assert page.rail.rows[0][0].isHidden() and not page.rail.rows[1][0].isHidden()
+    page.rail.rows[1][0].findChild(ChatButton).click()
     assert page.turns[0]["question"] == "What should I continue?"
     page.input.setPlainText("draft")
     owner._populate_anilist_accounts()
@@ -108,6 +111,7 @@ def test_desktop_conversation_switch_temporary_incognito_clear(make_window, monk
     owner._switch_account_menu("Bob")
     wait(page)
     assert not page.turns and not page.input.toPlainText() and page.mode.currentIndex() == LOCAL
+    assert not page.rail.search.text()
     assert not any("Alice" in label.text() for label in page.findChildren(QLabel))
     page.temporary.setChecked(True)
     send(page, "my taste")
@@ -115,7 +119,7 @@ def test_desktop_conversation_switch_temporary_incognito_clear(make_window, monk
     assert not PrivateStore(owner.controller.private_path, "Bob").get("assistant", "conversations")
     owner._switch_account_menu("Alice")
     wait(page)
-    assert page.chats.count() == 2
+    assert len(page.rail.rows) == 2
     owner.controller.set_incognito(True)
     wait(page)
     assert not page.turns and not page.mode.isEnabled() and page.temporary.isChecked()
@@ -124,15 +128,69 @@ def test_desktop_conversation_switch_temporary_incognito_clear(make_window, monk
     wait(page)
     assert len(page.records) == 2 and "Recommend anime" not in str(page.records)
     monkeypatch.setattr(page, "_confirm", lambda *a: True)
-    page.remove.trigger()
+    page.rail.rows[0][0].findChild(QPushButton, "chatTool").menu().actions()[0].trigger()
     wait(page)
     assert len(page.records) == 1
-    page.clear.trigger()
+    page.rail.clear.trigger()
     wait(page)
     assert not page.records and not PrivateStore(owner.controller.private_path, "Alice").get("assistant", "conversations")
 
 
-def test_reply_guard_and_explicit_actions(make_window, monkeypatch):
+def test_chat_rail_layout_dates_search_and_composer(make_window, monkeypatch):
+    owner, page = open_page(make_window)
+    owner.resize(1400, 850)
+    page.mode.setCurrentIndex(OFFLINE)
+    page.ideas.menu().actions()[3].trigger()
+    assert page.input.toPlainText() == "What should I continue?"
+    page.send_button.click()
+    wait(page)
+    turn = page.turns[0]
+    now = datetime.now()
+    page.records.extend({"id": str(i)*32, "turns": [dict(turn, question="Plan tonight",
+                         at=int((now - timedelta(days=i)).timestamp()))]} for i in (1, 4, 8))
+    page._sync_chats()
+    QTest.qWait(40)
+    assert list(page.rail.groups) == ["Today", "Yesterday", "Last 7 days", "Older"]
+    assert page.rail.isVisible() and page.new.height() >= 36
+    bubble = page.findChild(Bubble)
+    assert bubble.height() >= bubble.heightForWidth(bubble.width())
+    assert page.send_button.height() >= 36
+    copied = []
+    monkeypatch.setattr(QApplication.clipboard(), "setText", copied.append)
+    next(b for b in page.findChildren(QPushButton) if b.accessibleName() == "Copy reply").click()
+    assert "Alice example" in copied[0]
+    page.rail.search.setText("ALICE EXAMPLE")
+    assert all(not row.isHidden() for row, *_ in page.rail.rows)
+    page.rail.search.setText("no match")
+    assert page.rail.empty.isVisible()
+    assert all(label.isHidden() for label in page.rail.groups.values())
+    page.rail.search.clear()
+    page.rail.collapse.click()
+    assert not page.rail.isVisible() and page.expand.isVisible()
+    page.expand.click()
+    assert page.rail.isVisible()
+    page.input.setPlainText("Draft")
+    QTest.keyClick(page.input, Qt.Key_Return, Qt.ShiftModifier)
+    assert "\n" in page.input.toPlainText() and not page.pending
+    monkeypatch.setattr(page, "_confirm", lambda *a: True)
+    page.rail.rows[-1][0].findChild(QPushButton, "chatTool").menu().actions()[0].trigger()
+    wait(page)
+    assert len(page.records) == 3 and "Draft" in page.input.toPlainText()
+    owner.resize(760, 650)
+    QTest.qWait(40)
+    assert page.expand.isVisible() and not page.rail.isVisible()
+    page.expand.click()
+    assert page.rail.isVisible() and not page.main.isVisible()
+    page.rail.rows[0][0].findChild(ChatButton).click()
+    assert page.main.isVisible() and "Draft" in page.input.toPlainText()
+    send(page, "What should I continue? " + "Pick something short. " * 15)
+    QTest.qWait(40)
+    bubble = page.findChildren(Bubble)[-1]
+    assert bubble.height() >= bubble.heightForWidth(bubble.width())
+    assert bubble.height() > 60 and bubble.width() < page.scroll.viewport().width()
+
+
+def test_reply_and_explicit_actions(make_window, monkeypatch):
     owner, page = open_page(make_window)
     owner.cfg.data.gemini_keys = {"alice": "example-only-key"}
     owner.cfg.data.recommendation_settings = {"alice": {"enabled": True}}
@@ -145,8 +203,7 @@ def test_reply_guard_and_explicit_actions(make_window, monkeypatch):
     page.mode.setCurrentIndex(GEMINI)
     send(page, "Recommend anime")
     assert page.turns[0]["provider"] == "Gemini" and not changes
-    page.safe.setChecked(True)
-    assert not any("strong match" in label.text() for label in page.findChildren(QLabel))
+    assert any("strong match" in label.text() for label in page.findChildren(QLabel))
     row = page.turns[0]["cards"][0]
     page._act(row, "similar")
     assert page.input.toPlainText() == "More like New show"
@@ -188,4 +245,4 @@ def test_switch_discards_inflight_lookup_before_gemini_or_storage(make_window, m
     assert not PrivateStore(owner.controller.private_path, "Alice").get("assistant", "conversations")
     page.shutdown()
     owner.bridge.privacy_changed.emit()
-    assert page.closed and page.chats.count() == 0
+    assert page.closed and not page.rail.rows

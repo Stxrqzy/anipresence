@@ -127,10 +127,13 @@ def test_decision_filters_feedback_mood_and_deterministic_surprise():
     assert not decide([manga()], [], minutes=15)
 
 
-def test_saved_franchise_continuation_requires_resolved_completed_prefix():
-    completed, next_entry = anime(1, status="COMPLETED"), anime(2, status="PLANNING", progress=0)
-    rules = {"planned": False, "continue": False, "neglected": False}
-    queue = generate_queue([completed], rules=rules, franchise=[[completed, next_entry]])
-    assert len(queue) == 1 and queue[0]["anilist_id"] == 2
-    assert "saved franchise" in queue[0]["reasons"][0]
-    assert not generate_queue([completed], rules=rules, franchise=[[None, next_entry]])
+def test_queue_ignores_retired_rules_and_preserves_saved_preferences(tmp_path):
+    service = Organization(PrivateStore(tmp_path / "private.sqlite3", "Alice"))
+    saved = {"planned": False, "franchise": True, "guides": True, "rewatch": True}
+    service.store.put("workspace", "queue", saved)
+    rules = service.rules()
+    assert rules == queue_rules({"planned": False, "rewatch": True})
+    assert "franchise" not in rules and "guides" not in rules
+    entries = [anime(1, status="COMPLETED"), anime(2, status="PLANNING", progress=0)]
+    assert [row["queue_id"] for row in generate_queue(entries, rules=rules)] == ["anilist:ANIME:1:1"]
+    assert service.store.get("workspace", "queue")["body"] == saved

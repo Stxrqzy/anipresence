@@ -32,7 +32,7 @@ class AISettings(QFrame):
         layout.addWidget(self.model, 0, 3)
         disclosure = QLabel("Optional · For you sends Google selected AniList titles, IDs, ratings, list status, "
                             "rewatches, themes, studios, public favorites, recent interests, feedback and candidate metadata. "
-                            "No journals, browsing links or account names. Free-tier data may improve Google's "
+                            "No private notes, browsing links or account names. Free-tier data may improve Google's "
                             "products. Your key's quota and billing apply. Incognito uses local ranking.")
         disclosure.setWordWrap(True)
         layout.addWidget(disclosure, 1, 0, 1, 4)

@@ -25,8 +25,6 @@ class AnimeDelegate(QStyledItemDelegate):
         window = self.parent().window()
         if hasattr(window, "_artwork"):
             entry = window._artwork.enrich(entry, episode=self.parent().property("variant") == "history", priority=5)
-            from .spoilers import present
-            entry = present(window, entry)
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         opt.text = ""

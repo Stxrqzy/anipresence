@@ -2,7 +2,7 @@
 import math
 import time
 from collections import OrderedDict
-from PySide6.QtCore import Qt, QRect, QRectF, QPointF, QSize, Signal, QTimer
+from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QListView,
@@ -74,9 +74,11 @@ class LibraryFilter(QPushButton):
 
 def draw_status(p, c, status):
     if status in ("Watching", "CURRENT"):
-        path = QPainterPath(c+QPointF(-4,-7))
-        path.lineTo(c+QPointF(7,0)); path.lineTo(c+QPointF(-4,7)); path.closeSubpath()
+        path = QPainterPath(c + QPointF(-9, 0))
+        path.quadTo(c + QPointF(0, -10), c + QPointF(9, 0))
+        path.quadTo(c + QPointF(0, 10), c + QPointF(-9, 0))
         p.drawPath(path)
+        p.drawEllipse(c, 3, 3)
     elif status == "REPEATING":
         p.drawArc(QRectF(c.x()-7,c.y()-7,14,14),30*16,270*16)
         p.drawLine(c+QPointF(7,-3),c+QPointF(7,-8));p.drawLine(c+QPointF(7,-3),c+QPointF(2,-3))
@@ -106,19 +108,49 @@ def status_icon(status, light):
 
 
 class StatusMenu(QMenu):
+    """Frosted popup shared by poster corner actions and the details eye."""
     def __init__(self, parent, light):
         super().__init__(parent)
         self.light = light
         self.setMinimumWidth(230)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowFlag(Qt.FramelessWindowHint)
+        self.frost = QPixmap()
+        self.setStyleSheet(f"""
+            QMenu {{background:transparent;color:{'#24202b' if light else 'white'};
+                   border:0;padding:7px;font-size:14px;}}
+            QMenu::item {{padding:10px 32px 10px 10px;border-radius:9px;}}
+            QMenu::item:selected {{background:rgba(130,125,150,60);}}
+            QMenu::item:disabled {{color:#9797a2;}}
+            QMenu::separator {{height:1px;background:rgba(130,125,150,80);margin:5px;}}
+        """)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Capture only this application's content under the popup, once per opening.
+        owner = self.parentWidget().window()
+        local = owner.mapFromGlobal(self.mapToGlobal(QPoint()))
+        background = owner.grab(self.rect().translated(local))
+        self.frost = background.scaled(16, 22, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
     def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 16, 16)
+        p.setClipPath(clip)
+        p.drawPixmap(self.rect(), self.frost)
+        p.fillPath(clip, QColor(248, 248, 252, 222) if self.light else QColor(20, 21, 29, 207))
+        p.setPen(QColor(125, 120, 140, 155) if self.light else QColor(255, 255, 255, 110))
+        p.drawPath(clip)
+        p.end()
         super().paintEvent(event)
         painter = QPainter(self);painter.setRenderHint(QPainter.Antialiasing)
         for action in self.actions():
             if action.isChecked():
                 rect = self.actionGeometry(action)
                 center = QPointF(rect.right()-16, rect.center().y())
-                color = QColor("#332b40" if self.light and action != self.activeAction() else "#f3eff9")
+                color = QColor("#332b40" if self.light else "#f3eff9")
                 painter.setPen(QPen(color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                 path=QPainterPath(center+QPointF(-4,0));path.lineTo(center+QPointF(-1,3));path.lineTo(center+QPointF(5,-4))
                 painter.drawPath(path)
@@ -240,12 +272,7 @@ class PosterDelegate(QStyledItemDelegate):
         p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255,255,255,150),1)); p.drawRoundedRect(badge,12,12)
         p.setPen(QPen(QColor("#20232d"), 1.8,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
         status = entry.get("library_section")
-        if entry.get("status") in ("CURRENT","REPEATING") or status=="Watching":
-            c=badge.center();eye=QPainterPath()
-            eye.moveTo(c.x()-9,c.y());eye.quadTo(c.x(),c.y()-10,c.x()+9,c.y());eye.quadTo(c.x(),c.y()+10,c.x()-9,c.y())
-            p.drawPath(eye);p.drawEllipse(c,3,3)
-        else:
-            draw_status(p,badge.center(),entry.get("status") or status)
+        draw_status(p, badge.center(), entry.get("status") or status)
         p.setClipping(False)
         from PySide6.QtWidgets import QStyle
         if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
@@ -398,11 +425,9 @@ class LibraryPanel(QWidget):
         window=self.window();account=window.controller.active_anilist_account
         light=window._applied_theme=="light"
         menu=StatusMenu(self.grid,light)
-        menu.setStyleSheet(f"QMenu {{background:{'#faf8fd' if light else '#19171e'};color:{'#302a39' if light else '#e5e1eb'};border:1px solid #635770;padding:8px;font-size:14px;}} "
-                          "QMenu::item {padding:12px 28px 12px 12px;} QMenu::item:selected {background:#6d38a1;color:white;} QMenu::separator {height:1px;background:#635770;margin:8px;}")
         current=entry.get("status") or next((s for s,section in SECTIONS.items() if section==entry.get("library_section")),"")
         def change(status):
-            if window.controller.active_anilist_account == account:
+            if window.controller.active_anilist_account == account and media_id(entry) not in self.pending_edits:
                 self.status_changed.emit(entry,status)
         for status,label in STATUSES:
             action=menu.addAction(status_icon(status,light),label)

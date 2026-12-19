@@ -66,20 +66,14 @@ def snapshot(store, library, preferences, *, hide_adult=True, now=None):
                and not (hide_adult and entry.get("is_adult"))]
     titles = {media_id(row): row for row in library}
     enabled = (store.get("workspace", "achievements") or {}).get("body", {}).get("enabled") is True
-    reactions, music = [], []
-    for category, results in (("reactions", reactions), ("soundtracks", music)):
-        for row in store.list(category, 500):
-            body = row["body"]
-            anime = MediaKey.parse(body["media"]).anilist_id
-            if hide_adult and (body.get("adult") or anime not in titles):
-                continue
-            results.append(dict(body, anime=anime, identity=row["identity"], revision=row["revision"]))
+    music = []
+    for row in store.list("soundtracks", 500):
+        body = row["body"]
+        anime = MediaKey.parse(body["media"]).anilist_id
+        if hide_adult and (body.get("adult") or anime not in titles):
+            continue
+        music.append(dict(body, anime=anime, identity=row["identity"], revision=row["revision"]))
     weights = profile(library, preferences)
-    for row in reactions:
-        score = row.get("rating")
-        weight = (score-5)/5 if score is not None else 0
-        for genre in titles.get(row["anime"], {}).get("genres") or []:
-            weights[genre] += weight + int(row["favorite"])
     dna = [(key, round(weight, 2)) for key, weight in weights.most_common() if weight]
     signals = trait_profile(library, preferences)
     for kind, caption in (("tags", "Theme"), ("studios", "Studio"), ("source", "Source"), ("format", "Format")):
@@ -104,4 +98,4 @@ def snapshot(store, library, preferences, *, hide_adult=True, now=None):
                       ("Ten stories", len(complete), 10), ("A day of anime", int(elapsed/3600), 24),
                       ("Encore", sum(complete.values()), 100)]
     return dict(titles=titles, dna=dna, universe=universe(library), radar=radar(library, now),
-                achievements=milestones, enabled=enabled, reactions=reactions, music=music)
+                achievements=milestones, enabled=enabled, music=music)

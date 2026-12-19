@@ -20,7 +20,7 @@ class PeopleDialog(QDialog):
         self.section = QComboBox(); self.section.addItem("Characters & voice actors", "characters"); self.section.addItem("Staff", "staff")
         self.language = QComboBox(); self.language.addItems(LANGUAGES)
         row.addWidget(self.section); row.addWidget(self.language); body.addLayout(row)
-        self.notice = text("Credits from AniList · Character descriptions are hidden to avoid spoilers.")
+        self.notice = text("Credits from AniList")
         body.addWidget(self.notice)
         self.list = QListWidget(); self.list.setWordWrap(True); body.addWidget(self.list, 1)
         self.list.itemActivated.connect(self.open_credit)

@@ -35,8 +35,6 @@ def builtins() -> list[dict]:
 
     add("preset", "classic", "Classic", "Episode, title and next airing with playback progress.",
         design_defaults())
-    add("preset", "spoiler-free", "Spoiler-free", "Hide episode details, covers and progress.",
-        dict(design_defaults(), spoiler_free=True, timing="hidden", watch_button=False))
     quiet = dict(design_defaults(), timing="hidden", watch_button=False, anilist_button=False)
     for mode in ("watching", "paused", "rewatching"):
         quiet["profiles"][mode]["state"] = "{status}"
@@ -48,7 +46,7 @@ def builtins() -> list[dict]:
     for identity, sections in dashboard.PRESETS.items():
         add("layout", identity, identity.replace("-", " ").title(),
             "Show " + ", ".join(dashboard.SECTIONS[key] for key in sections) + ".",
-            dashboard.preset(identity))
+            dashboard.preset(identity, portable=True))
     return result
 
 
@@ -119,7 +117,7 @@ def _validate(package):
         # Legacy layout migration tolerates retired keys, duplicates and missing
         # sections. Portable files must instead be complete and unambiguous.
         try:
-            if dashboard.validate_layout(data) != data:
+            if dashboard.validate_layout(data, portable=True) != data:
                 raise ValueError("Expected each dashboard section exactly once")
         except TypeError as exc:
             raise ValueError("Invalid dashboard sections") from exc

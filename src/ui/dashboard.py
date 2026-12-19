@@ -4,7 +4,7 @@ from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
                                QAbstractItemView, QDialogButtonBox, QPushButton, QLabel, QComboBox, QCheckBox,
                                QStyledItemDelegate, QStyle, QWidget)
-from ..core.dashboard import SECTIONS, PRESETS, layout_for, save_layout, preset
+from ..core.dashboard import SECTIONS, PRESETS, layout_for, save_layout, preset, validate_layout
 from .dialogs import ReferenceDialog
 from .sidebar import colors, font
 from .modern import navigation_icon
@@ -160,7 +160,7 @@ class DashboardEditor(ReferenceDialog):
         if identity:
             from .creative import installed_package
             try:
-                self.profile = installed_package(self.owner, "layout", identity)["data"]
+                self.profile = validate_layout(installed_package(self.owner, "layout", identity)["data"])
             except ValueError as exc:
                 self.notice.setText(str(exc))
                 return

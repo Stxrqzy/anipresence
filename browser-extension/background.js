@@ -40,7 +40,7 @@ async function panelRequest(msg) {
     current.payload.url === state.url;
   if (msg.type === "panel-command") {
     if (!valid || msg.tab !== key || msg.session !== state.session || msg.document !== state.document ||
-        !["togglePause", "bookmark", "openDetails", "skip"].includes(msg.command))
+        !["togglePause", "openDetails", "skip"].includes(msg.command))
       throw new Error("Active tab or playback session changed.");
     return runOverlayCommand(msg, {tab: {id: tab.id}, frameId: 0}, true);
   }
@@ -392,7 +392,7 @@ async function runDesktopAction(action, config) {
 async function runOverlayCommand(msg, sender, panel = false) {
   const tab = String(sender.tab.id);
   const state = overlayStates.get(tab);
-  const allowed = new Set(["togglePause", "bookmark", "openDetails", "hide", "theme", "position", "skip", "autoSkip"]);
+  const allowed = new Set(["togglePause", "openDetails", "hide", "theme", "position", "skip", "autoSkip"]);
   const current = lastPerTab.get(tab);
   if (!allowed.has(msg.command) || !state || (!panel && state.overlayVisible === false) || msg.session !== state.session ||
       Date.now()-state.receivedAt >= 20000 ||

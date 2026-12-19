@@ -30,7 +30,7 @@ the rating. These actions write directly to AniList from the browser.
   theme, notification and supported streaming-service preferences.
 - Local-time airing calendar from your library, seasonal discovery, trailers,
   and recommendations explained using your ratings and taste.
-- Explicit **Share position** from the desktop timeline stores a single encrypted
+- **Settings → Cloud Companion → Playback handoff → Share position** stores a single encrypted
   handoff in the paired vault: anime ID, episode label, position and duration.
   Authenticated `GET /api/continuity` loads the current revision; a write must
   match that revision. Load again after a conflict. Positions expire after seven

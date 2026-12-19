@@ -74,7 +74,7 @@ def test_cover_is_bound_to_anilist_identity_even_when_reopening_history():
     assert "malicious" not in str(restored)
 
 
-def test_catalogue_seeds_filters_exclusions_and_franchise(monkeypatch):
+def test_catalogue_seeds_filters_and_exclusions(monkeypatch):
     filters = []
     candidates = [entry(10, "A", status="", genres=["Fantasy"], media_status="FINISHED"),
                   entry(11, "B", status="", genres=["Fantasy"], media_status="FINISHED")]
@@ -90,10 +90,6 @@ def test_catalogue_seeds_filters_exclusions_and_franchise(monkeypatch):
     result = assistant.answer("Anime like Frieren", LIBRARY, {})
     assert [r["anilist_id"] for r in seeds] == [2]
     assert {r["anilist_id"] for r in result["cards"]} == {10, 11}
-    monkeypatch.setattr(assistant, "load_franchise", lambda *args: {
-        "nodes": {2: LIBRARY[1], 10: candidates[0]}, "edges": [(2, 10, "PREQUEL")]})
-    order = assistant.answer("Watch order for Frieren", LIBRARY, {})
-    assert [r["anilist_id"] for r in order["cards"]] == [10, 2]
 
 
 def test_real_gemini_transport_context_and_redaction(monkeypatch):
@@ -104,7 +100,7 @@ def test_real_gemini_transport_context_and_redaction(monkeypatch):
         assert not kwargs["allow_redirects"] and not kwargs["json"]["store"]
         payload = json.loads(kwargs["json"]["input"])
         sent.append(payload)
-        reply = {"reply": "" if payload["metadata_only"] else "Choose Orbit for its sci-fi setting.", "ids": [3]}
+        reply = {"reply": "Choose Orbit for its sci-fi setting.", "ids": [3]}
         response = requests.Response()
         response.status_code = 200
         response._content = json.dumps({"status": "completed", "steps": [{"type": "model_output",
@@ -113,14 +109,14 @@ def test_real_gemini_transport_context_and_redaction(monkeypatch):
         return response
     monkeypatch.setattr(requests, "post", post)
     question = "Pick from my library"
-    one = assistant.answer(question, LIBRARY, {}, key="fake-key", protected=False)
+    one = assistant.answer(question, LIBRARY, {}, key="fake-key")
     assert one["provider"] == "Gemini" and one["cards"][0]["anilist_id"] == 3
     assert one["cards"][0]["cover"] == LIBRARY[2]["cover"]
-    two = assistant.answer(question, LIBRARY, {}, [local("my stats"), one], key="fake-key", protected=False)
+    legacy = dict(one, question="Old question", protected=True)
+    restored = notebook([{"id": "f"*32, "turns": [legacy, local("my stats"), one]}])
+    assert restored[0]["turns"][0] == legacy
+    assistant.answer(question, LIBRARY, {}, restored[0]["turns"], key="fake-key")
     assert sent[-1]["conversation"] == [{"question": question, "reply": one["text"]}]
-    guarded = assistant.answer(question, LIBRARY, {}, [two], key="fake-key", protected=True)
-    assert guarded["provider"] == "Gemini" and guarded["cards"][0]["anilist_id"] == 3
-    assert "sci-fi setting" not in guarded["text"] and not sent[-1]["conversation"]
     for secret in ("Hidden", "Old record", "fake-key", "Secret twist", "personal journal", "example.invalid",
                    "plot twist", "anilistcdn", "abCd12", "https://"):
         assert secret not in str(sent)
@@ -129,12 +125,12 @@ def test_real_gemini_transport_context_and_redaction(monkeypatch):
 @pytest.mark.parametrize("reply", [
     {"reply": "Unexpected title", "ids": [12345]}, {"reply": "Duplicate", "ids": [3, 3]},
     {"reply": "I added it to your account.", "ids": [3]}, {"reply": "Click https://example.com", "ids": []},
-    {"reply": "Reveal the ending", "ids": [3]}, {"reply": "Hello", "ids": [True]},
+    {"reply": " ", "ids": [3]}, {"reply": "Hello", "ids": [True]},
     {"reply": "Hi", "ids": [3], "action": "delete"}, {"reply": "<img>", "ids": []}, ["bad"],
 ])
-def test_reject_model_actions_unknown_ids_spoilers_and_markup(monkeypatch, reply):
+def test_reject_model_actions_unknown_ids_empty_text_and_markup(monkeypatch, reply):
     monkeypatch.setattr(assistant, "call_gemini", lambda *a, **kw: (reply, "Connected"))
-    result = assistant.answer("Pick from my library", LIBRARY, {}, key="fake-key", protected=False)
+    result = assistant.answer("Pick from my library", LIBRARY, {}, key="fake-key")
     assert result["provider"] == "Local" and result["cards"] and "unusable" in result["notice"]
 
 

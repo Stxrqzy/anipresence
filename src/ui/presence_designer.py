@@ -80,10 +80,8 @@ class PresenceDesigner(QDialog):
         row.addWidget(load)
         body.addLayout(row)
         self.enabled=QCheckBox("Use my presence design");self.enabled.setChecked(self.draft.get("enabled",False));body.addWidget(self.enabled)
-        self.spoiler=QCheckBox("Spoiler-free: hide episode details, artwork and playback progress")
-        self.spoiler.setChecked(self.draft.get("spoiler_free",False));body.addWidget(self.spoiler)
         row=QHBoxLayout();self.mode=QComboBox()
-        for key,caption in (("watching","Watching"),("paused","Paused"),("rewatching","Rewatching"),("spoiler","Spoiler-free")):self.mode.addItem(caption,key)
+        for key,caption in (("watching","Watching"),("paused","Paused"),("rewatching","Rewatching")):self.mode.addItem(caption,key)
         row.addWidget(QLabel("Edit & preview"));row.addWidget(self.mode,1)
         self.source=QComboBox();self.source.addItems(["Current playback","Sample anime"]);row.addWidget(self.source);body.addLayout(row)
         self.preview=PresenceCard(owner);body.addWidget(self.preview)
@@ -127,7 +125,7 @@ class PresenceDesigner(QDialog):
         close=QPushButton("Close");close.clicked.connect(self.accept);row.addWidget(close);outer.addLayout(row)
         self.mode.currentIndexChanged.connect(self.change_profile)
         self.source.currentIndexChanged.connect(self.refresh)
-        for control in (self.enabled,self.spoiler,self.watch,self.anilist):control.toggled.connect(self.refresh)
+        for control in (self.enabled,self.watch,self.anilist):control.toggled.connect(self.refresh)
         self.timing.currentIndexChanged.connect(self.refresh)
         self.details.textChanged.connect(self.refresh);self.state.textChanged.connect(self.refresh)
         self.overrides.currentIndexChanged.connect(self.select_art)
@@ -153,7 +151,7 @@ class PresenceDesigner(QDialog):
             return
         self.draft = copy.deepcopy(package["data"])
         with ExitStack() as stack:
-            for widget, field in ((self.enabled, "enabled"), (self.spoiler, "spoiler_free"),
+            for widget, field in ((self.enabled, "enabled"),
                                   (self.watch, "watch_button"), (self.anilist, "anilist_button")):
                 stack.enter_context(QSignalBlocker(widget))
                 widget.setChecked(self.draft[field])
@@ -177,7 +175,7 @@ class PresenceDesigner(QDialog):
         self.draft["profiles"][self.profile]=dict(PROFILES[self.profile]);self.load_profile()
 
     def refresh(self,*_):
-        self.draft.update(enabled=self.enabled.isChecked(),spoiler_free=self.spoiler.isChecked(),
+        self.draft.update(enabled=self.enabled.isChecked(),
                           timing=self.timing.currentData(),watch_button=self.watch.isChecked(),anilist_button=self.anilist.isChecked())
         self.draft["profiles"][self.profile]={"details":self.details.text(),"state":self.state.text()}
         sample=dict(title="Frieren: Beyond Journey's End",anilist_id=154587,episode=4,episodes_total=28,

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .community import LINKS, open_resource, resources
-from .extension_catalogue import LEGACY, domains, kind, status, summary
+from .extension_catalogue import LEGACY, domains, kind, prepare_popups, snapshot_only, status, summary
 from .extension_health import guidance, health_state, stamp, timeline
 from .marketplace import button, label
 
@@ -63,6 +63,8 @@ class ExtensionDetails(QScrollArea):
         controls.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.layout_box.addLayout(controls)
         actions = []
+        if snapshot_only(row):
+            actions.append(("Remove snapshot", "uninstall"))
         if (not row.get("unavailable") and not row.get("development") and not installed.get("pending")
                 and package["version"] != row["installed_version"]):
             actions.append(("Restore" if not installed else "Update" if row["update_available"] else "Install version", "install"))
@@ -169,6 +171,7 @@ class ExtensionDetails(QScrollArea):
                 self.layout_box.addWidget(button("Validate and save settings",
                                                  lambda: self.configure("settings", editor.toPlainText())))
         self.layout_box.addStretch()
+        prepare_popups(self)
 
     def refresh_diagnostics(self):
         row = self.row
@@ -176,18 +179,19 @@ class ExtensionDetails(QScrollArea):
         state = status(row)
         detail = health_state(row) if row["health"].startswith("Enabled") else row["health"]
         self.notice.setText(detail if detail.startswith(state) else state+"   ·   "+detail)
-        if not row["is_installed"]:
+        if snapshot_only(row):
+            self.notice.setText("Not installed · Saved development snapshot")
+            text = "Import the project again to use it. Removing the snapshot keeps your original files."
+        elif not row["is_installed"]:
             text = "Restore this extension to start detection."
-        elif row.get("private"):
+        elif row.get("private") or self.page.private():
             text = "Session diagnostics are hidden in private modes."
         else:
-            from ..core.spoilers import level_for
-            text = f"{health_state(row)} · {guidance(row)}\n{timeline(row)}\nCurrent session only."
+            text = f"{health_state(row)} · {guidance(row, include_check=False)}\n{timeline(row)}\nCurrent session only."
             owner = self.page.owner
-            if level_for(owner.cfg.data, self.page.account) == "off":
-                sample = owner.controller.integrations.extracted(self.page.account, row["package"]["id"])
-                if sample:
-                    text += "\nLast extraction: " + sample
+            sample = owner.controller.integrations.extracted(self.page.account, row["package"]["id"])
+            if sample:
+                text += "\nLast extraction: " + sample
         self.diagnostic_text.setText(text)
 
     def section(self, title):

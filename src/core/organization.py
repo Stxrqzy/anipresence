@@ -12,7 +12,7 @@ from .media_identity import media_id, MediaIdentity
 from .playback import playback_state, resume_entry
 
 QUEUE_RULES = {"mode": "automatic", "continue": True, "planned": True, "neglected": True,
-               "franchise": True, "rewatch": False, "inactive_days": 30}
+               "rewatch": False, "inactive_days": 30}
 
 
 def number(value):
@@ -112,12 +112,10 @@ def backlog(entries, now=None, inactive_days=30):
 
 
 def queue_rules(values=None):
-    if values and "guides" in values and "franchise" not in values:
-        values = dict(values, franchise=values["guides"])
     result = dict(QUEUE_RULES, **{k: v for k, v in (values or {}).items() if k in QUEUE_RULES})
     if result["mode"] not in {"automatic", "manual"}:
         raise ValueError("Invalid queue mode")
-    for field in ("continue", "planned", "neglected", "franchise", "rewatch"):
+    for field in ("continue", "planned", "neglected", "rewatch"):
         if type(result[field]) is not bool:
             raise ValueError("Invalid queue rule")
     for field, low, high in (("inactive_days", 1, 3650),):
@@ -127,7 +125,7 @@ def queue_rules(values=None):
 
 
 def generate_queue(entries, history=(), manual=(), rules=None, controls=None, now=None, corrections=None,
-                   franchise=(), *, backlog_rows=None):
+                   *, backlog_rows=None):
     rules = queue_rules(rules)
     now = time.time() if now is None else now
     controls = controls or {}
@@ -188,24 +186,6 @@ def generate_queue(entries, history=(), manual=(), rules=None, controls=None, no
             identity = key+":"+unit
             rows[identity] = dict(item, queue_id=identity, unit=unit, reasons=reasons,
                                   minutes=minutes, time_estimated=False, automatic=True)
-        if rules["franchise"]:
-            for route in franchise:
-                completed = False
-                for candidate in route:
-                    if not is_anime_entry(candidate):  # unresolved saved IDs cannot establish an order
-                        break
-                    entry = references.get(candidate["media_key"], candidate)
-                    if entry["status"] == "COMPLETED":
-                        completed = True
-                        continue
-                    if completed:
-                        unit = str(int(entry.get("progress") or 0)+1)
-                        identity = entry["media_key"]+":"+unit
-                        if identity not in rows:
-                            rows[identity] = dict(entry, queue_id=identity, unit=unit,
-                                minutes=entry.get("duration_minutes"), automatic=True, time_estimated=False, reasons=[])
-                        rows[identity]["reasons"].append("Next in your saved franchise watch order")
-                    break
     for item in manual:
         if not is_anime_entry(item):
             continue

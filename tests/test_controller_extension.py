@@ -181,13 +181,14 @@ def test_overlay_controller_validates_skips_bookmarks_and_account_boundary(tmp_p
         return ctrl.overlay.submit(request)
     assert command("auto-disabled", "skip", automatic=True)["status"] == "error"
     assert command("manual-skip", "skip")["playerAction"] == "seek"
-    assert command("bookmark", "bookmark")["status"] == "done"
+    with pytest.raises(ValueError):
+        command("bookmark", "bookmark")
     from src.core.bookmarks import Bookmarks
     from src.core.private_store import PrivateStore
     records = Bookmarks(PrivateStore(tmp_path / "private.sqlite3", "")).records()
-    assert len(records) == 1 and records[0]["body"]["timestamp"] == 45
+    assert not records
     assert Journal(tmp_path / "private.sqlite3", "").get(MediaKey("ANIME", 20), "5") is None
-    request = dict(id="stale-bookmark", command="bookmark", tab="1", session=state["session"])
+    request = dict(id="stale-open", command="openDetails", tab="1", session=state["session"])
     ctrl.overlay.submit(request)
     ctrl.switch_anilist_account("Bob")
     assert not ctrl.overlay.states([("1", payload)])
@@ -204,7 +205,7 @@ def test_desktop_player_restore_requires_matching_episode_document_and_account(t
     payload = dict(_payload(), documentID="document-one", tab="1", playerVersion=1,
                    playerDocument="video-one", playerURL="https://player.example/watch")
     ctrl.extension.report(payload); ctrl._tick_extension([("1", payload)])
-    snapshot = ctrl.bookmark_snapshot()
+    snapshot = ctrl.playback_snapshot()
     assert snapshot["body"]["unit"] == "5"
     identity = ctrl.request_player_action("seekTo", ctrl._account_generation, snapshot["body"])
     assert ctrl.desktop_actions()[0]["id"] == identity
@@ -220,7 +221,7 @@ def test_desktop_player_restore_requires_matching_episode_document_and_account(t
     with pytest.raises(ValueError):
         ctrl.desktop_command({"id": pending, "command": "desktopConfirm"})
     ctrl.switch_anilist_account("Bob")
-    assert ctrl.bookmark_snapshot() is None
+    assert ctrl.playback_snapshot() is None
 
 
 def test_handoff_and_replaced_player_do_not_create_coverage_or_sync(tmp_path, app, monkeypatch):

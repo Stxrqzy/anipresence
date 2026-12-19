@@ -7,6 +7,11 @@
   for deduplication and rate limits. GitHub gist verification is for community
   interactions. Ratings, reviews and GitHub profile information are public.
   [Service details](../../marketplace/API.md).
+- **Extension health:** [Run Health Check](HEALTH.md) visits selected public
+  episode pages in a separate temporary browser profile. These sites receive
+  ordinary web requests, including your IP address. Checks use no saved sign-ins,
+  block player loads and stop when you switch profiles or enter Incognito.
+  Opening the Health tab alone does not start these visits.
 - **AI Assistant:** Local + AniList uses title queries and catalogue IDs;
   Library only uses cached data. Selecting Gemini in chat shares your question,
   selected recent Gemini exchanges and relevant anime facts with Google.

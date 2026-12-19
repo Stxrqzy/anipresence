@@ -8,7 +8,7 @@ from .tasks import LatestTask
 from .anime_list import OwnedList
 from .details import artwork_placeholder
 from .poster import draw_filled_pixmap
-from ..core.palette import parse_query
+from ..core.palette import SCOPES, parse_query
 from .dialogs import ReferenceDialog
 from .sidebar import colors
 
@@ -97,7 +97,7 @@ class QuickSearch(ReferenceDialog):
         self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
         layout.addWidget(self.search)
         scopes = QHBoxLayout(); self.scope_buttons = {}
-        for scope in ("anime", "queue", "settings", "collections"):
+        for scope in SCOPES:
             button = QPushButton("@"+scope); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, value=scope: self.set_scope(value))
             scopes.addWidget(button); self.scope_buttons[scope] = button
@@ -152,8 +152,9 @@ class QuickSearch(ReferenceDialog):
     def changed(self):
         self.generation+=1;self.timer.stop();self.task.cancel_pending();self.retry.hide()
         query=self.search.text().strip()
-        for scope, button in self.scope_buttons.items():
-            button.setChecked(parse_query(query)[0] == scope)
+        scope, term = parse_query(query)
+        for key, button in self.scope_buttons.items():
+            button.setChecked(scope == key)
         if query.startswith(">"):
             words = query[1:].casefold().split()
             commands = [(f"page:{i}", f"Go to {name}") for i, name in enumerate(self.owner._page_names)]
@@ -167,17 +168,21 @@ class QuickSearch(ReferenceDialog):
                              ("editor", "Open advanced library editor"), ("sync", "Review pending anime updates"),
                              ("library_sync", "Review pending library changes"), ("diagnostics", "Open detection diagnostics"),
                              ("account", "Open account and sync settings")])
-            commands.extend([("mini", "Open floating mini companion"), ("bookmarks", "Open Scene Bookmarks"),
+            commands.extend([("mini", "Open floating mini companion"),
                              ("incognito", "Toggle Incognito privacy"), ("privacy", "Configure Incognito protections"),
-                             ("bookmark_current", "Bookmark current scene"), ("rewind", "Open cinematic Rewind"),
-                              ("backup", "Backup and restore private data")])
+                             ("rewind", "Open cinematic Rewind"), ("backup", "Backup and restore private data")])
             from .anime_hub import AnimeHub
             commands.extend(("hub:"+page, "Open Anime "+page) for page in AnimeHub.PAGES)
             commands.sort(key=lambda pair: self.recent_commands.index(pair[0]) if pair[0] in self.recent_commands else 100)
             self.local = [{"title": title, "command": key, "search_source": "Command"}
                           for key, title in commands if all(word in title.casefold() for word in words)]
             self.render(self.local); self.status.setText("Commands · Enter to run"); return
-        scope, term = parse_query(query)
+        # Never send a private search to AniList if its scope is no longer available.
+        if query.startswith("@") and not scope:
+            self.local = []
+            self.render([])
+            self.status.setText("Choose a search scope above.")
+            return
         index = [(text, e) for text, e in [*self.index, *self.workspace_index]
                  if not scope or e.get("search_scope", "anime") == scope]
         self.local=local_matches(index,term,40)
@@ -193,7 +198,7 @@ class QuickSearch(ReferenceDialog):
 
     def request(self):
         query=self.search.text().strip()
-        if len(query)<2 or query.startswith(">") or parse_query(query)[0] or not self.isVisible():return
+        if len(query)<2 or query.startswith((">", "@")) or not self.isVisible():return
         self.retry.hide();self.status.setText("Searching AniList…")
         filters={"search":query,"adult":False if self.owner.cfg.data.hide_adult_content else None,"sort":["SEARCH_MATCH"]}
         self.task.submit(self.generation,lambda:catalogue(filters,1))
@@ -243,12 +248,6 @@ class QuickSearch(ReferenceDialog):
         if kind in {"collections", "queue"}:
             self.owner._open_organization("Collections" if kind == "collections" else "Queue",
                                           collection_id=entry["workspace_id"] if kind == "collections" else None)
-        elif kind == "bookmarks":
-            self.owner._open_bookmarks(identity=entry["workspace_id"])
-        elif kind == "journals":
-            from .journal import JournalDialog
-            dialog = JournalDialog(self.owner, dict(entry, episode=entry.get("unit", "")))
-            dialog.exec(); dialog.deleteLater()
         elif not command:
             self.owner._open_anime(entry)
         elif command.startswith("page:"):
@@ -272,10 +271,6 @@ class QuickSearch(ReferenceDialog):
             self.owner._open_notifications()
         elif command == "mini":
             self.owner._open_mini_companion()
-        elif command == "bookmarks":
-            self.owner._open_bookmarks()
-        elif command == "bookmark_current":
-            self.owner._bookmark_current()
         elif command == "rewind":
             self.owner._open_rewind()
         elif command == "backup":

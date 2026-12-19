@@ -2,11 +2,13 @@
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QHeaderView,
+    QMenu,
     QStyle,
     QStyledItemDelegate,
     QTableView,
@@ -20,6 +22,11 @@ LEGACY = {"official-gogoanime", "official-animetwist"}
 ROOT = QModelIndex()
 INSTALLED, UPDATES, HEALTH, DEVELOPER = range(4)
 TABS = ("Installed", "Updates", "Health", "Developer")
+PANEL_RADIUS = 18
+
+
+def snapshot_only(row):
+    return bool(row.get("development") and not row["is_installed"])
 
 
 def kind(row):
@@ -31,6 +38,8 @@ def kind(row):
 
 
 def status(row):
+    if snapshot_only(row):
+        return "Not installed"
     state = health_state(row)
     if state in ("Incompatible", "Blocked", "Malfunctioning"):
         return state
@@ -119,6 +128,51 @@ def palette(owner):
     return values
 
 
+def prepare_popups(root):
+    """Qt paints menu and combo backgrounds in separate native popup windows."""
+    windows = [root] if isinstance(root, QMenu) else root.findChildren(QMenu)
+    for combo in root.findChildren(QComboBox):
+        view = combo.view()
+        popup = view.window()
+        if popup.windowType() == Qt.WindowType.Popup:
+            # The native combo delegate paints a square selection, and its
+            # container can retain the platform frame despite inherited QSS.
+            view.setItemDelegate(QStyledItemDelegate(view))
+            windows.append(popup)
+    for popup in windows:
+        popup.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        popup.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        popup.setObjectName("extensionPopup")
+        if not isinstance(popup, QMenu):
+            popup.setStyleSheet("QFrame#extensionPopup { background:transparent; border:none; }")
+
+
+def workspace_styles(ink):
+    c = {key: color.name() for key, color in ink.items()}
+    return f"""
+        QMenu#extensionPopup, QFrame#extensionPopup QAbstractItemView {{
+            background:{c['surface']}; color:{c['text']}; padding:6px; outline:0;
+            border:1px solid {c['edge']}; border-radius:14px;
+            selection-background-color:{c['accent']}; selection-color:white; }}
+        QMenu#extensionPopup::item, QFrame#extensionPopup QAbstractItemView::item {{
+            padding:8px 14px; border:none; border-radius:9px; }}
+        QFrame#extensionPopup QAbstractItemView::item {{ padding:4px 12px; }}
+        QMenu#extensionPopup::item:selected, QFrame#extensionPopup QAbstractItemView::item:selected {{
+            background:{c['accent']}; color:white; }}
+        QMenu#extensionPopup::item:disabled {{ color:{c['muted']}; }}
+        QMenu#extensionPopup::separator {{ height:1px; background:{c['edge']}; margin:5px 10px; }}
+        QPlainTextEdit, QTextBrowser {{ background:{c['surface']}; color:{c['text']};
+            border:1px solid {c['edge']}; padding:9px; border-radius:14px; }}
+        QPlainTextEdit:focus, QTextBrowser:focus {{ border-color:{c['highlight']}; }}
+        QScrollBar:vertical {{ background:transparent; border:none; width:10px; margin:10px 2px; }}
+        QScrollBar::handle:vertical {{ background:{c['edge']}; border-radius:3px; min-height:32px; }}
+        QScrollBar::handle:vertical:hover {{ background:{c['muted']}; }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; border:none; }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background:transparent; }}
+    """
+
+
 class CatalogueModel(QAbstractTableModel):
     headers = ("Extension", "Publisher", "Version", "Status", "Type", "")
 
@@ -151,10 +205,13 @@ class CatalogueModel(QAbstractTableModel):
             return row
         if role == Qt.ItemDataRole.ToolTipRole:
             if self.tab == HEALTH:
-                return guidance(row)+"\n"+timeline(row)
+                return guidance(row, include_check=False)+"\n"+timeline(row)
+            if snapshot_only(row):
+                return f"{package['name']} · Not installed\nRemoving this snapshot keeps your original files."
             return f"{package['name']} · {kind(row)}\n{summary(row)}\n{row['health']}"
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
             action = ("More actions" if self.tab in (INSTALLED, HEALTH) else
+                      "Remove snapshot" if snapshot_only(row) else
                       "Open Studio" if self.tab == DEVELOPER and row.get("folder") else
                       "Review update" if self.tab == UPDATES and status(row) == "Outdated" else "View Details")
             state = health_state(row) if self.tab == HEALTH else status(row)
@@ -175,16 +232,17 @@ class RowPainter(QStyledItemDelegate):
         text, col, tab = index.data(), index.column(), table.catalogue.tab
         rect = option.rect
         p.save()
-        p.setClipRect(rect)
+        p.setClipRect(rect, Qt.ClipOperation.IntersectClip)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fill = QColor(c["surface"])
-        p.fillRect(rect, fill)
+        p.fillRect(rect, c["surface"])
         if option.state & (QStyle.State_Selected | QStyle.State_MouseOver):
             fill = QColor(c["accent"])
-            fill.setAlpha(38 if table.hasFocus() or option.state & QStyle.State_MouseOver else 16)
-            p.fillRect(rect, fill)
-        p.setPen(c["edge"])
-        p.drawLine(rect.bottomLeft(), rect.bottomRight())
+            fill.setAlpha(50 if table.hasFocus() or option.state & QStyle.State_MouseOver else 26)
+            # Paint a single inset highlight across the visible columns. Each
+            # delegate clips its slice, including during pixel scrolling.
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(fill)
+            p.drawRoundedRect(QRectF(5, rect.y()+4, table.viewport().width()-10, rect.height()-8), 14, 14)
         inner = rect.adjusted(12, 0, -8, 0)
         size = 16 if page.owner.cfg.data.tv_mode else 14
         if col == 0:
@@ -223,7 +281,7 @@ class RowPainter(QStyledItemDelegate):
             bg.setAlpha(33 if col == 5 else 24)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(bg)
-            p.drawRoundedRect(pill, 9 if col == 5 else 13, 9 if col == 5 else 13)
+            p.drawRoundedRect(pill, pill.height()/2, pill.height()/2)
             p.setPen(c[tone])
             p.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
         elif col == 5:
@@ -270,12 +328,17 @@ class CatalogueTable(QTableView):
         for col, (size, show) in enumerate((
                 (155, tab == INSTALLED and w >= 810), (94, tab == INSTALLED and w >= 810),
                 (154, w >= (450 if compact else 595)), (132, tab == INSTALLED and w >= 900),
-                (54 if compact else 144, True)), 1):
+                (54 if compact else 164 if tab == DEVELOPER else 144, True)), 1):
             self.setColumnHidden(col, not show)
             self.setColumnWidth(col, size)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # QSS border-radius only rounds the frame. Clip the viewport, the
+        # optional header and the scrollbar together at the outer edge.
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), PANEL_RADIUS, PANEL_RADIUS)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
         self.arrange()
 
     def activate(self, index):
@@ -285,6 +348,9 @@ class CatalogueTable(QTableView):
         if index.column() == 5:
             if self.catalogue.tab in (INSTALLED, HEALTH):
                 self.page.context(row, self.viewport().mapToGlobal(self.visualRect(index).center()))
+                return
+            if snapshot_only(row):
+                self.page.run("uninstall", row)
                 return
             if self.catalogue.tab == DEVELOPER and row.get("folder"):
                 self.page.open_studio(row.get("folder"))

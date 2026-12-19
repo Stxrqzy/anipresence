@@ -13,8 +13,8 @@ creations and Marketplace installs. **Browse Marketplace** opens the matching
    For a downloaded Marketplace file, choose **Manage… → Import verified…**.
 2. Installing adds the package to the active account's library. Choose **Apply**
    to copy its settings into the live editor. Themes pin the accent; presence
-   changes take effect on the next playback update. The existing spoiler and
-   privacy controls still apply.
+   changes take effect on the next playback update. Existing limits on public
+   sharing still apply.
 3. You can also select an installed theme in **Atmospheric artwork**, load a
    preset into the **Presence designer** draft, or use **Customize dashboard →
    Layout preset → Apply preset to draft**. Save the draft to keep edits.
@@ -95,6 +95,10 @@ characters respectively. For example:
   `medium` or `large`; `densities` maps them to `comfortable` or `compact`.
   Export a built-in layout to get the section IDs. No library entries or
   watch history are included.
+
+Schema 1 retains legacy presence fields and dashboard slots so previously
+published file hashes remain valid. The editor skips retired sections when
+previewing or applying a layout. Old public sharing restrictions remain in place.
 
 ## Catalogue integration
 
