@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QColor, QImageReader, QPixmap
-from .theme_portable import PALETTES, style_options
+from .theme_portable import EFFECTS, PALETTES, style_options
 
 SCENES = tuple(PALETTES)
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "themes"
@@ -21,6 +21,7 @@ def theme_definition(config):
         except ValueError:
             definition.pop("colors", None)
             definition.pop("transparency", None)
+            definition.pop("effects", None)
         return definition
     return {"name": name if name in PALETTES else "Midnight Violet",
             "base": name if name in PALETTES else "Midnight Violet"}
@@ -29,6 +30,21 @@ def theme_definition(config):
 @lru_cache(maxsize=40)
 def _pixmap(path):
     return QPixmap(path)
+
+
+def effects(config):
+    selected = theme_definition(config).get("effects", {}) if hasattr(config, "artwork_theme") else {}
+    return {k: selected.get(k, default) for k, (default, _) in EFFECTS.items()}
+
+
+@lru_cache(maxsize=2)
+def wallpaper(path):
+    if not path or not isinstance(path, str):
+        return QPixmap()
+    try:
+        return QPixmap.fromImage(read_art(path))
+    except (OSError, ValueError):
+        return QPixmap()
 
 
 def theme_art(name, sidebar=False, custom=None):
@@ -101,6 +117,7 @@ def atmospheric_qss(theme, accent, definition=None):
     base, panel, raised = (surface_color(theme, accent, i).name() for i in range(3))
     base, panel = colors.get("background", base), colors.get("surface", panel)
     transparency = options.get("transparency", {}).get("panels", 0)
+    radius = min(14, options.get("effects", {}).get("radius", 19))
     if transparency:
         rgb = QColor(panel)
         panel = f"rgba({rgb.red()},{rgb.green()},{rgb.blue()},{round(255*(1-transparency/100))})"
@@ -112,7 +129,7 @@ def atmospheric_qss(theme, accent, definition=None):
     rules = f"""
     ROOT {{background:{base};}}
     ROOT QFrame#card, ROOT QFrame#controls, ROOT QFrame#preview, ROOT QFrame#continueStrip {{
-        background:{panel};border:1px solid {edge};border-radius:14px;}}
+        background:{panel};border:1px solid {edge};border-radius:{radius}px;}}
     ROOT QFrame#sidebar {{background:{base};border:1px solid {edge};}}
     ROOT QPushButton#navButton {{background:{nav};color:{ink};border:1px solid transparent;}}
     ROOT QPushButton#navButton:hover {{background:{raised};color:{ink};}}

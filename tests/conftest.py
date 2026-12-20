@@ -28,6 +28,9 @@ def qt_deferred_deletes(qt_application, monkeypatch):
     # Registered credentials persist for the process lifetime. Synthetic tokens
     # such as "other" must not redact unrelated later tests' activity messages.
     monkeypatch.setattr(credentials, "_known", set())
+    # MainWindow applies its stylesheet to the shared QApplication. Restore
+    # standalone widget metrics even in tests that build the window directly.
+    previous_stylesheet = qt_application.styleSheet()
     enabled=gc.isenabled()
     gc.disable()
     yield
@@ -38,4 +41,6 @@ def qt_deferred_deletes(qt_application, monkeypatch):
     # during a later native Qt model reset or paint operation.
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     gc.collect()
+    if qt_application.styleSheet() != previous_stylesheet:
+        qt_application.setStyleSheet(previous_stylesheet)
     if enabled:gc.enable()

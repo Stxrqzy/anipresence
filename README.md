@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.2.5](CHANGELOG.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.3.0](docs/RELEASE_4.3.0.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -62,10 +62,14 @@ in the top bar to customize the dashboard or switch back to the sidebar.
 In **Browse**, open **Advanced** for recommendations, seasonal picks, the
 airing schedule, minimum score and story search.
 
-Choose **Overview → Edit widgets** to rearrange your dashboard, then **Save**
-to keep the layout for the current account. In **Settings**, press **Ctrl+F**
-to find a control. Search for **Dynamic anime background** to change how
-the current anime’s artwork appears behind the interface.
+Type in the top bar or press **Ctrl+K** to search. Hover over a poster or
+press **P** to preview it. Open an anime to browse episodes in groups of 50,
+jump to a number or play an available trailer.
+
+On **Overview**, scroll through the featured titles and recommendations.
+Choose **Edit widgets** to drag sections into place, then **Save** to keep
+the layout for this account. In Settings, press **Ctrl+F** to find keyboard
+shortcuts, theme controls and the dynamic anime background.
 
 ## AniList and watch history
 
@@ -95,8 +99,9 @@ explains how to check the detected episode and resolve uncertain matches.
 Browse anime, search and filter titles, explore recommendations, characters,
 staff, themes and related series. Anime Universe includes Taste DNA,
 airing Radar, soundtrack collections and optional achievements. Use reminders and
-the notification inbox to follow upcoming episodes. Optional TMDB metadata adds
-artwork and story arcs where mappings are available.
+**Notifications** (**Ctrl+J**) to follow upcoming episodes, check premiere
+countdowns and review weekly watch time. Optional TMDB metadata adds artwork.
+Press **Ctrl+M** to open the floating mini-player for a compatible Bridge tab.
 
 Bridge offers a toolbar popup, side panel/sidebar, an optional overlay, playback
 controls, desktop details and AniSkip intervals where available. A matching browser

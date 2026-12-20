@@ -9,6 +9,7 @@ from ..ui.theme_portable import PALETTES, decode_images, validate_theme
 from . import dashboard, presence
 
 KINDS = ("theme", "preset", "layout")
+RETIRED_PRESETS = frozenset({"spoiler-free", "arc-tracker"})
 MAX_FILE = 4_000_000
 _SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _FIELDS = {"schema", "kind", "id", "version", "name", "description", "publisher", "data"}
@@ -39,9 +40,6 @@ def builtins() -> list[dict]:
     for mode in ("watching", "paused", "rewatching"):
         quiet["profiles"][mode]["state"] = "{status}"
     add("preset", "quiet-mode", "Quiet Mode", "Just the title and playback state, without buttons or timers.", quiet)
-    arcs = dict(design_defaults(), timing="elapsed")
-    arcs["profiles"]["watching"]["state"] = "{episode} · {arc_name} · Arc {arc_episode}/{arc_total}"
-    add("preset", "arc-tracker", "Arc Tracker", "Show story arc progress when available and elapsed time.", arcs)
 
     for identity, sections in dashboard.PRESETS.items():
         add("layout", identity, identity.replace("-", " ").title(),
@@ -71,7 +69,9 @@ def _preset(data):
         _fields(profile, {"details", "state"})
         for template in profile.values():
             _text(template, 256, optional=True)
-            presence.validate_template(template)
+            # Old signed presets must still round-trip byte-for-byte. Only the
+            # renderer and editable draft remove unsupported placeholders.
+            presence.validate_template(template, legacy=True)
     artwork = data["artwork"]
     if not isinstance(artwork, dict) or len(artwork) > 100:
         raise ValueError("Expected up to 100 artwork overrides")
@@ -106,7 +106,7 @@ def _validate(package):
         raise ValueError("Package metadata must be plain text")
     data = package["data"]
     if package["kind"] == "theme":
-        if not isinstance(data, dict) or data.keys() - {"colors", "transparency"} != {"base", "accent", "images"}:
+        if not isinstance(data, dict) or data.keys() - {"colors", "transparency", "effects"} != {"base", "accent", "images"}:
             raise ValueError("Missing or unsupported theme fields")
         validate_theme(dict(data, schema=1, name=package["name"]))
         decode_images(data["images"])

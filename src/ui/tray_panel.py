@@ -92,7 +92,7 @@ class TrayPanel(QFrame):
                 ("private", "Incognito", owner._toggle_incognito),
                 ("clear", "Clear presence", owner.controller.clear_rpc),
                 ("correct", "Correct match", lambda: self.open_main(owner._on_wrong_match)),
-                ("mini", "Mini Companion", lambda: self.leave(owner._open_mini_companion)),
+                ("mini", "Mini-player", lambda: self.leave(owner._open_mini_companion)),
                 ("settings", "Settings", lambda: self.open_main(lambda: owner._navigate(owner._settings_tab_index))),
                 ("open", "Open AniPresence", self.open_main),
                 ("quit", "Exit AniPresence", lambda: self.leave(owner._quit_app)),
@@ -182,10 +182,7 @@ class TrayPanel(QFrame):
                 QWidget#traySheet {background:%(background)s;border:1px solid %(edge)s;border-radius:15px;}
                 QLabel {color:%(muted)s;background:transparent;font-size:13px;}
                 QLabel#nowTitle {color:%(text)s;font-size:16px;font-weight:700;}
-                QPushButton {color:%(text)s;background:%(surface)s;border:1px solid %(edge)s;
-                             border-radius:9px;padding:6px;font-size:13px;}
-                QPushButton:checked,QPushButton:focus,QPushButton:hover {border:1px solid %(accent)s;}
-                QPushButton:disabled {color:%(muted)s;background:%(background)s;}
+                QPushButton {padding:6px;font-size:13px;}
                 QProgressBar {background:%(surface)s;border:0;}
                 QProgressBar::chunk {background:%(accent)s;}
             """ % c)  # noqa: UP031

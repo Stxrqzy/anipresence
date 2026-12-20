@@ -717,7 +717,7 @@ class _HotkeyButton(QPushButton):
             self._end_record(cancel=True)
             return
         self._recording = True
-        self.setText("Press keys… (Esc to cancel)")
+        self.setText("Press keys…")
         self.setProperty("recording", True)
         self.style().unpolish(self)
         self.style().polish(self)
@@ -733,6 +733,17 @@ class _HotkeyButton(QPushButton):
             self.setText(self._spec or "Not set")
         if self._on_record_end:
             self._on_record_end()
+
+    def focusOutEvent(self, event):
+        if self._recording:
+            self._end_record(cancel=True)
+        super().focusOutEvent(event)
+
+    def event(self, event):
+        if event.type() == QEvent.ShortcutOverride and getattr(self, "_recording", False):
+            event.accept()
+            return True
+        return super().event(event)
 
     def keyPressEvent(self, event):
         if not self._recording:
@@ -863,12 +874,10 @@ class MainWindow(QMainWindow):
         self._system_refresh.timeout.connect(self._maybe_resync_system_theme)
         from .marketplace_install import MarketplaceInstaller
         self.marketplace = MarketplaceInstaller(self)
+        from . import shortcuts
+        self._shortcut_specs = shortcuts.bindings(cfg.data, self._HOTKEY_CONFIG.values())
         self._build_ui()
-        from PySide6.QtGui import QShortcut, QKeySequence
-        self._search_shortcut = QShortcut(QKeySequence("Ctrl+K"),self)
-        self._search_shortcut.activated.connect(self._open_quick_search)
-        self._sidebar_shortcut = QShortcut(QKeySequence("Ctrl+B"),self)
-        self._sidebar_shortcut.activated.connect(self._toggle_sidebar)
+        shortcuts.install(self)
         self._connect_signals()
         self._scrolling.install()
         self._populate_anilist_accounts()
@@ -1054,8 +1063,9 @@ class MainWindow(QMainWindow):
             label.setVisible(not narrow and self.height() >= 850)
         w = self.width()
         if hasattr(self,"quick_search_button"):
-            self.quick_search_button.setText("Search" if w<760 else "Search · Ctrl+K")
-            self.quick_search_button.setToolTip("Search library, history and AniList · Ctrl+K")
+            spec = self._shortcut_specs["search"]
+            self.quick_search_button.setText("Search" if w<760 or not spec else f"Search · {spec}")
+            self.quick_search_button.setToolTip("Search library, history and AniList" + (f" · {spec}" if spec else ""))
         if hasattr(self, "_sidebar"):
             animation=getattr(self,"_sidebar_animation",None)
             if not animation or animation.state()!=QAbstractAnimation.Running:
@@ -1192,6 +1202,9 @@ class MainWindow(QMainWindow):
     def _refresh_incognito(self, *_):
         if hasattr(self, "_page_heading") and not getattr(self, "_rebuilding", False):
             self._update_ambient()
+            home = self._cinema_overview
+            if home.workspace.current() != home.workspace.session:
+                home.refresh()
         if getattr(self, "_match_panel_url", None) and self.controller.privacy.active():
             self._hide_match_chooser()
         if hasattr(self, "_browse") and self._browse.discovery_mode == "personal":
@@ -1853,7 +1866,8 @@ class MainWindow(QMainWindow):
             self._sidebar.setFixedWidth(self._sidebar_target_width())
             self._sidebar.setVisible(visible)
         self.sidebar_toggle.setChecked(visible)
-        self.sidebar_toggle.setToolTip(("Show" if self.cfg.data.sidebar_hidden else "Hide")+" sidebar · Ctrl+B")
+        spec = self._shortcut_specs["sidebar"]
+        self.sidebar_toggle.setToolTip(("Show" if self.cfg.data.sidebar_hidden else "Hide")+" sidebar" + (f" · {spec}" if spec else ""))
         self.sidebar_toggle.setAccessibleName(self.sidebar_toggle.toolTip())
 
     def _sidebar_target_width(self):
@@ -1862,6 +1876,8 @@ class MainWindow(QMainWindow):
         return 80 if compact else 252
 
     def _open_quick_search(self):
+        if self._topbar.focus_search():
+            return
         from .quick_search import QuickSearch
         if not hasattr(self,"_quick_search"):self._quick_search=QuickSearch(self)
         self._quick_search.present()
@@ -2270,11 +2286,30 @@ class MainWindow(QMainWindow):
             self._hotkey_buttons[hotkey_id] = btn
             hk.addLayout(row)
         hk.addWidget(self._sep())
+        from .shortcuts import COMMANDS
+        hk.addWidget(self._field_label("IN-APP SHORTCUTS"))
+        hk.addWidget(QLabel("These work while the main window is active. Esc cancels recording."))
+        self._shortcut_buttons = {}
+        for key, (caption, _, _) in COMMANDS.items():
+            row = QHBoxLayout()
+            row.addWidget(QLabel(caption), 1)
+            btn = _HotkeyButton(self._shortcut_specs[key],
+                                on_change=lambda spec, k=key: self._change_shortcut(k, spec),
+                                on_record_start=self._on_hotkey_record_start,
+                                on_record_end=self._on_hotkey_record_end)
+            btn.setAccessibleName("Shortcut for " + caption)
+            btn.setFixedWidth(170)
+            row.addWidget(btn)
+            hk.addLayout(row)
+            self._shortcut_buttons[key] = btn
+        self.shortcut_error = QLabel()
+        self.shortcut_error.setWordWrap(True)
+        hk.addWidget(self.shortcut_error)
         reset_row = QHBoxLayout()
         reset_row.addStretch(1)
         reset_btn = QPushButton("Reset to defaults")
         reset_btn.setObjectName("ghost")
-        reset_btn.setToolTip("Restore Ctrl+Alt+A / P / X / N")
+        reset_btn.setToolTip("Restore all global and in-app shortcuts")
         reset_btn.clicked.connect(self._on_reset_hotkeys)
         reset_row.addWidget(reset_btn)
         hk.addLayout(reset_row)
@@ -2363,7 +2398,7 @@ class MainWindow(QMainWindow):
         artwork.setObjectName("card")
         art_layout = QVBoxLayout(artwork)
         art_layout.setContentsMargins(self._pad, self._pad, self._pad, self._pad)
-        art_layout.addWidget(self._field_label("TMDB ARTWORK, EPISODES & STORY ARCS"))
+        art_layout.addWidget(self._field_label("TMDB ARTWORK & EPISODES"))
         self.tmdb_edit = QLineEdit(self.cfg.data.tmdb_credential)
         self.tmdb_edit.setEchoMode(QLineEdit.Password)
         self.tmdb_edit.setPlaceholderText("TMDB API key or API Read Access Token")
@@ -2376,19 +2411,10 @@ class MainWindow(QMainWindow):
         self.cover_source_combo.currentIndexChanged.connect(self._on_cover_source_changed)
         art_layout.addWidget(self._field_label("COVER SOURCE"))
         art_layout.addWidget(self.cover_source_combo)
-        hint = QLabel('Episode names, stills and available Story Arc groups use TMDB with either cover source. '
+        hint = QLabel('Episode names and stills use TMDB with either cover source. '
                       '<a href="https://www.themoviedb.org/settings/api">Get a TMDB key</a>.')
         hint.setWordWrap(True); hint.setOpenExternalLinks(True); hint.setObjectName("subLabel")
         art_layout.addWidget(hint)
-        for label, setting, minimum, maximum, suffix in (
-                ("Airing story-arc refresh", "tmdb_arc_airing_hours", 1, 168, " hours"),
-                ("Completed story-arc refresh", "tmdb_arc_completed_days", 1, 90, " days"),
-                ("Retry titles without story arcs", "tmdb_arc_negative_hours", 1, 168, " hours")):
-            row = QHBoxLayout(); row.addWidget(QLabel(label))
-            spin = QSpinBox(); spin.setRange(minimum, maximum); spin.setSuffix(suffix)
-            spin.setValue(getattr(self.cfg.data, setting))
-            spin.valueChanged.connect(lambda value, name=setting: self.cfg.set(**{name: value}))
-            row.addWidget(spin); art_layout.addLayout(row)
         attribution = QLabel('This product uses the TMDB API but is not endorsed or certified by TMDB.')
         attribution.setWordWrap(True); attribution.setObjectName("subLabel")
         art_layout.addWidget(attribution)
@@ -2728,14 +2754,28 @@ class MainWindow(QMainWindow):
     def _on_hotkey_record_start(self):
         """Global hotkeys must be off while the user composes a new combo."""
         self._unregister_hotkey()
+        self.shortcut_error.clear()
         self.settings_hint.setText("Recording — press a key combination…")
 
     def _on_hotkey_record_end(self):
         self._register_hotkey()
         self.settings_hint.setText("")
 
+    def _change_shortcut(self, name, spec):
+        from .shortcuts import conflict, sync
+        self.shortcut_error.setText(conflict(self, name, spec))
+        if not self.shortcut_error.text():
+            self._shortcut_specs[name] = spec
+            self.cfg.set(shortcuts=dict(self._shortcut_specs))
+        sync(self)
+
     def _on_hotkey_changed(self, hotkey_id, spec):
+        from .shortcuts import conflict
         field = self._HOTKEY_CONFIG[hotkey_id]
+        self.shortcut_error.setText(conflict(self, hotkey_id, spec))
+        if self.shortcut_error.text():
+            self._hotkey_buttons[hotkey_id].set_spec(getattr(self.cfg.data, field))
+            return
         if getattr(self.cfg.data, field) != spec:
             self.cfg.set(**{field: spec})
         self._reload_hotkeys()
@@ -2748,10 +2788,14 @@ class MainWindow(QMainWindow):
             self._HOTKEY_PAUSE_ID: "Ctrl+Alt+P",
             self._HOTKEY_CLEAR_ID: "Ctrl+Alt+X",
             self._HOTKEY_NEXT_ID: "Ctrl+Alt+N",
+            self._HOTKEY_INCOGNITO_ID: "Ctrl+Alt+I",
         }
+        from .shortcuts import COMMANDS, sync
+        self._shortcut_specs = {name: spec for name, (_, spec, _) in COMMANDS.items()}
+        self.cfg.set(shortcuts={}, **{self._HOTKEY_CONFIG[k]: v for k, v in defaults.items()})
+        self.shortcut_error.clear()
+        sync(self)
         for hotkey_id, spec in defaults.items():
-            field = self._HOTKEY_CONFIG[hotkey_id]
-            self.cfg.set(**{field: spec})
             self._hotkey_buttons[hotkey_id].set_spec(spec)
         self._reload_hotkeys()
         self._log_line("Global hotkeys reset to defaults.")
@@ -3139,6 +3183,8 @@ class MainWindow(QMainWindow):
         self._library_modern.set_sections(sections, message)
         self._browse.sync_library()
         self._browse.library_changed()
+        if self._cinema_overview.isVisible():
+            self._cinema_overview.refresh()
         self._maybe_notify_airing(sections)
 
     def _on_library_changed(self, payload):
@@ -3517,7 +3563,7 @@ class MainWindow(QMainWindow):
         self._tab_anim_stop()
         self._applied_theme = resolve_theme(self.cfg.data.theme)
         from .effects import glass_qss
-        from .frost import workspace_style, enabled, translucent
+        from .frost import workspace_style
         self.centralWidget().configure(self.cfg.data.glass_effects, self._applied_theme, self.cfg.data.accent)
         from ..fonts import load_custom_font
         from PySide6.QtGui import QFontDatabase
@@ -3536,7 +3582,7 @@ class MainWindow(QMainWindow):
             from .controller_navigation import ControllerNavigation
             self._controller_navigation = ControllerNavigation(self)
         self._controller_navigation.configure()
-        QApplication.instance().setStyleSheet(neutral_surfaces(
+        sheet = (neutral_surfaces(
             build_theme_qss(
                 self._applied_theme,
                 self.cfg.data.accent,
@@ -3548,12 +3594,15 @@ class MainWindow(QMainWindow):
             + f'\nQWidget {{ font-family: "{family}"; }}',
             self._applied_theme, self.cfg.data.accent)
             + cinema_qss(self._applied_theme)
-            + controls_qss(self._applied_theme,self.cfg.data.accent)
             + sidebar_qss(self._applied_theme,self.cfg.data.accent,self.cfg.data.glass_effects)
             + atmospheric_qss(self._applied_theme, self.cfg.data.accent, theme_definition(self.cfg.data))
             + workspace_style(self)
+            + controls_qss(self)
             + accessibility_qss(self.cfg.data.tv_mode)
         )
+        app = QApplication.instance()
+        if app.styleSheet() != sheet:
+            app.setStyleSheet(sheet)
         self._page_heading.accent = self.cfg.data.accent
         self._page_heading.light = self._applied_theme == "light"
         self._page_heading.scene = self.cfg.data.artwork_theme
@@ -3561,16 +3610,6 @@ class MainWindow(QMainWindow):
         self._sidebar.update()
         self._topbar.reflow()
         self._browse.apply_theme()
-        from .sidebar import colors
-        palette = colors(self)
-        button_surface = translucent(palette["surface"], 190) if enabled(self) else palette["surface"].name()
-        for button in (self.library_refresh_btn, self._airing_button):
-            button.setStyleSheet(f"""
-                QPushButton#libraryAction {{ background: {button_surface}; color: {palette['text'].name()};
-                    border: 1px solid {palette['edge'].name()}; border-radius: 11px; padding: 8px 15px; }}
-                QPushButton#libraryAction:hover, QPushButton#libraryAction:focus {{ border-color: {palette['accent'].name()}; }}
-                QPushButton#libraryAction:disabled {{ color: {palette['muted'].name()}; }}
-            """)
         self._theme_settings.refresh()
         self.connection_card.refresh(self.controller.browser_connection())
         self._render_browser_chip()
@@ -3593,15 +3632,13 @@ class MainWindow(QMainWindow):
 
     def _on_animations_changed(self, enabled):
         self.cfg.set(smooth_animations=enabled)
+        self._cinema_overview.hero.sync_rotation()
         if not enabled:
             self._tab_anim_stop()
             from .library import PosterGrid
             for grid in self.stack.findChildren(PosterGrid):
                 grid.reset_hover()
-            nav = self._topbar.nav
-            if hasattr(nav, "order"):
-                nav.move_line("active", nav.active, False)
-                nav.move_line("hover", -1, False)
+            self._topbar.nav.reset_motion()
             if self._progress_animation.state() == QAbstractAnimation.Running:
                 target = self._progress_animation.endValue()
                 self._progress_animation.stop()
@@ -4286,11 +4323,16 @@ class MainWindow(QMainWindow):
         if ambient is None:
             return
         cfg = self.cfg.data
-        source = self._page_heading.art
-        if source.isNull():
-            source = self._cover_pixmap
+        from .theme_art import effects, theme_definition, wallpaper
+        custom = theme_definition(cfg).get("wallpaper")
+        source = wallpaper(custom) if isinstance(custom, str) and custom else None
+        use_wallpaper = source is not None and not source.isNull()
         payload = self._current_payload or {}
-        if (not payload or not cfg.cinematic_backdrop or self._applied_theme == "oled"
+        if not use_wallpaper:
+            source = self._page_heading.art
+            if source.isNull():
+                source = self._cover_pixmap
+        if ((not use_wallpaper and (not payload or not cfg.cinematic_backdrop)) or self._applied_theme == "oled"
                 or cfg.performance_profile == "low" or self.controller.privacy.active()
                 or payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation
                 or payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch
@@ -4306,13 +4348,18 @@ class MainWindow(QMainWindow):
             return
         # Keep a bounded, softly sampled backdrop even on high-DPI displays.
         # Only the aspect ratio affects the crop, not the physical pixel count.
-        scale = min(1., 768 / max(w, h))
+        blur = effects(cfg)["blur"]
+        scale = min(1., (1536 if blur < 15 else 768) / max(w, h))
         tw, th = max(1, round(w*scale)), max(1, round(h*scale))
-        style = cfg.cinematic_style
-        key = (tw, th, source.cacheKey(), style, self._applied_theme, cfg.accent)
+        style = "wallpaper" if use_wallpaper else cfg.cinematic_style
+        key = (tw, th, source.cacheKey(), style, self._applied_theme, cfg.accent, blur)
         if key != getattr(self, "_ambient_cache_key", None):
             self._ambient_cache_key = key
-            image = self._render_ambient(source, tw, th, style)
+            # Crop first to keep scaling bounded even for panoramic wallpaper.
+            sw, sh = source.width(), source.height()
+            cw, ch = min(sw, max(1, round(sh*tw/th))), min(sh, max(1, round(sw*th/tw)))
+            cropped = source.copy((sw-cw)//2, (sh-ch)//2, cw, ch) if use_wallpaper else source
+            image = self._render_ambient(cropped, tw, th, style)
             layer = QPixmap(tw, th)
             layer.fill(Qt.transparent)
             painter = QPainter(layer)
@@ -4320,7 +4367,8 @@ class MainWindow(QMainWindow):
             painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
             fade = QLinearGradient(0, 0, tw*.25, th)
             light = self._applied_theme == "light"
-            for stop, strength in ((0, 64), (.32, 90), (1, 18)):
+            stops = ((0, 118), (.32, 148), (1, 95)) if use_wallpaper else ((0, 64), (.32, 90), (1, 18))
+            for stop, strength in stops:
                 fade.setColorAt(stop, QColor(0, 0, 0, strength if light else int(strength*.68)))
             painter.fillRect(layer.rect(), fade)
             painter.end()
@@ -4351,6 +4399,8 @@ class MainWindow(QMainWindow):
             return self._flat_gradient(tw, th, _ambient_diagonal_colors(source), diagonal=True)
         if style == "duotone":
             return self._monochrome_tint(source, tw, th)
+        if style == "wallpaper":
+            return self._blur_veil(source, tw, th, scale=8, veil=None)
         if style == "dreamy":
             return self._blur_veil(source, tw, th, scale=5, veil=QColor(255, 255, 255, 110))
         if style == "vignette":
@@ -4378,6 +4428,8 @@ class MainWindow(QMainWindow):
         out.fill(Qt.black)
         p = QPainter(out)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
+        from .theme_art import effects
+        scale = max(1, round(scale * effects(self.cfg.data)["blur"] / 50))
         small = source.scaled(
             max(1, tw // scale), max(1, th // scale),
             Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation,
@@ -4404,8 +4456,10 @@ class MainWindow(QMainWindow):
         p = QPainter(out)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         try:
+            from .theme_art import effects
+            scale = max(1, round(6 * effects(self.cfg.data)["blur"] / 50))
             img = source.toImage().convertToFormat(QImage.Format_ARGB32).scaled(
-                max(1, tw // 6), max(1, th // 6),
+                max(1, tw // scale), max(1, th // scale),
                 Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation,
             ).convertToFormat(QImage.Format_Grayscale8)
             big = img.scaled(

@@ -85,7 +85,6 @@ def render(item, data, icon, preview, thumbnail):
         elif kind == "preset":
             activity = build_presence(dict(title="One Piece", episode=3,
                 current_time=495, duration=1440, session_start=505,
-                arc_name="Romance Dawn", arc_episode=3, arc_total=3,
                 url="https://example.org/", anilist_url="https://anilist.co/anime/21"), Config(), data, now=1000)
             box(116, 70, 728, 400, "#1a1b21", "#353642", 24)
             label(158, 103, 620, "WATCHING ANIME", 16, muted, True)

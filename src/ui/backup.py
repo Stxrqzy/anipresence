@@ -1,7 +1,6 @@
 """Backup preview and additive restore using the shared controller's storage lock."""
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFileDialog, QCheckBox
 from .tasks import LatestTask
-from .polish import controls_qss
 from ..core.backup import read_backup, summary
 
 
@@ -10,7 +9,6 @@ class BackupDialog(QDialog):
         super().__init__(owner)
         self.owner = owner; self.manifest = None
         self.setWindowTitle("Backup & Restore"); self.resize(570, 340)
-        self.setStyleSheet(controls_qss(owner._applied_theme, owner.cfg.data.accent))
         body = QVBoxLayout(self)
         info = QLabel("Back up local profiles, anime workspace records and history.\n"
                       "Credentials, pending sync jobs, caches and external font/theme image files are excluded.\n\n"

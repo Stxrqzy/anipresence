@@ -1,4 +1,5 @@
 """Frozen schema-1 validation that does not import live reading services/models."""
+import json
 import math
 import re
 
@@ -15,6 +16,47 @@ FIELDS = {
     "remaining_minutes": "number", "local_tags": "list", "priority": "number",
 }
 OPERATORS = {"eq", "ne", "contains", "lt", "lte", "gt", "gte", "exists"}
+
+
+def validate_arc_correction(identity, document):
+    """Retain private corrections in backups without loading a metadata provider."""
+    if not isinstance(document, dict) or document.get("schema") != 1:
+        raise ValueError("Expected arc schema 1")
+    if (type(document.get("anilist_id")) is not int or document["anilist_id"] <= 0
+            or identity != str(document["anilist_id"])):
+        raise ValueError("Invalid arc correction identity")
+    if document.get("numbering") != "anilist-entry":
+        raise ValueError("Ranges must use this AniList entry's episode numbers")
+    source = document.get("source")
+    if not isinstance(source, dict) or any(not isinstance(source.get(k), str) or not source[k].strip()
+                                          for k in ("url", "license", "attribution", "accessed")):
+        raise ValueError("Source URL, license, attribution and access date are required")
+    if len(json.dumps(document)) > 200000:
+        raise ValueError("Arc document is too large")
+    arcs = document.get("arcs")
+    if not isinstance(arcs, list) or len(arcs) > 256:
+        raise ValueError("Expected at most 256 arcs")
+    used, ids = set(), set()
+    for arc in arcs:
+        if not isinstance(arc, dict):
+            raise ValueError("Invalid arc")
+        for field in ("id", "name", "saga"):
+            if not isinstance(arc.get(field), str) or not 1 <= len(arc[field]) <= 160:
+                raise ValueError(f"Invalid arc {field}")
+        if arc["id"] in ids:
+            raise ValueError("Duplicate arc ID")
+        ids.add(arc["id"])
+        ranges = arc.get("ranges")
+        if not isinstance(ranges, list) or not 1 <= len(ranges) <= 32:
+            raise ValueError("An arc requires 1–32 episode ranges")
+        for pair in ranges:
+            if (not isinstance(pair, list) or len(pair) != 2 or any(type(n) is not int for n in pair)
+                    or not 1 <= pair[0] <= pair[1] <= 100000):
+                raise ValueError("Invalid episode range")
+            numbers = range(pair[0], pair[1]+1)
+            if not used.isdisjoint(numbers):
+                raise ValueError("Overlapping ranges would assign an episode twice")
+            used.update(numbers)
 
 
 def validate_layout(value):

@@ -117,6 +117,8 @@ class EpisodeCard(QAbstractButton):
 
     def set_metadata(self, row):
         self.art.url = row.get("episode_art") or ""
+        if row.get("episode_title"):
+            self.details._titles[self.number] = row["episode_title"]
         raw = (row.get("episode_title") or f"Episode {self.number}",
                row.get("episode_description") or "", row.get("episode_air_date") or "")
         if self.raw != raw:

@@ -4,7 +4,7 @@ import math
 import re
 
 from .models_v1 import MediaKey, ReadingPosition
-from .documents_v1 import validate_bookmark, validate_collection, validate_integration, validate_layout
+from .documents_v1 import validate_arc_correction, validate_bookmark, validate_collection, validate_integration, validate_layout
 
 PREFERENCE_TYPES = {}
 for kind, names in (
@@ -68,10 +68,7 @@ def _validate_backup(value):
         if len(json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")) > 512000:
             raise ValueError("Legacy document is too large")
         if collection == "arcs":
-            from ..arcs import validate
-            validate(body)
-            if identity != str(body["anilist_id"]):
-                raise ValueError("Invalid arc correction identity")
+            validate_arc_correction(identity, body)
         elif collection == "integrations":
             package = validate_integration(body.get("package"))
             if identity != package["id"] or type(body.get("enabled")) is not bool:

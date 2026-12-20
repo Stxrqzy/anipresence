@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QT
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QListView,
-                              QMenu, QPushButton, QStyledItemDelegate, QStyleOptionViewItem, QStyle, QVBoxLayout, QWidget, QSizePolicy)
+                              QMenu, QPushButton, QStyledItemDelegate, QStyleOptionButton, QStyleOptionViewItem, QStyle, QVBoxLayout, QWidget, QSizePolicy)
 from .poster import draw_filled_pixmap
 from ..core.media_identity import MediaIdentity, normalized_title
 
@@ -40,19 +40,16 @@ class LibraryFilter(QPushButton):
         return self.sizeHint()
 
     def paintEvent(self, event):
+        from .sidebar import colors
         w = self.window()
-        light = getattr(w, "_applied_theme", "dark") == "light"
-        accent = QColor(w.cfg.data.accent)
+        palette = colors(w)
+        ink = palette["text"]
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
-        area = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        fill = QColor("#f0eef4" if light else "#202027")
-        if self.isChecked() or self.underMouse():
-            fill = QColor(accent); fill.setAlpha(45 if self.isChecked() else 24)
-        edge = accent if self.isChecked() or self.hasFocus() else QColor("#d8d5df" if light else "#3a3742")
-        p.setPen(QPen(edge, 1.5 if self.hasFocus() else 1)); p.setBrush(fill)
-        p.drawRoundedRect(area, 12, 12)
-        ink = QColor("#282333" if light else "#ece8f2")
-        p.setPen(QPen(accent if self.isChecked() else ink, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = ""
+        self.style().drawControl(QStyle.CE_PushButton, option, p, self)
+        p.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
         if self.section == "All":
             for x in (16, 23):
@@ -62,8 +59,10 @@ class LibraryFilter(QPushButton):
         count = str(self.count)
         badge_width = max(29, self.fontMetrics().horizontalAdvance(count)+16)
         badge = QRectF(self.width()-badge_width-10, 10, badge_width, 24)
-        p.setPen(Qt.NoPen); p.setBrush(QColor("#ded9e7" if light else "#35313e"))
-        p.drawRoundedRect(badge, 8, 8)
+        tint = palette["muted"]
+        tint.setAlpha(47)
+        p.setPen(Qt.NoPen); p.setBrush(tint)
+        p.drawRoundedRect(badge, 12, 12)
         p.setPen(ink)
         font = QFont(self.font()); font.setWeight(QFont.DemiBold); p.setFont(font)
         p.drawText(badge, Qt.AlignCenter, count)
@@ -364,7 +363,12 @@ class PosterGrid(QListWidget):
         self.setItemDelegate(PosterDelegate(self))
         self.setMinimumHeight(280)
         self.setGridSize(QSize(190, 302))
-        self.loading=False
+        self._loading = False
+        self.skeleton_timer = QTimer(self, interval=50)
+        self.skeleton_timer.timeout.connect(self._skeleton_tick)
+        self.preview = None
+        self.setAccessibleName("Anime posters")
+        self.setAccessibleDescription("Press P for a preview, Enter for details or Space for library actions.")
         self._hover = QPersistentModelIndex()
         self._lifts = {}
         self.hover_timer = QTimer(self, interval=16)
@@ -373,6 +377,39 @@ class PosterGrid(QListWidget):
         self.viewportEntered.connect(self.reset_hover)
         self.verticalScrollBar().valueChanged.connect(self.reset_hover)
         self.model().modelAboutToBeReset.connect(self.reset_hover)
+        self.model().rowsAboutToBeRemoved.connect(self.reset_hover)
+        self.model().rowsInserted.connect(self._describe_posters)
+        self.model().dataChanged.connect(self._poster_changed)
+
+    def _describe_posters(self, parent, first, last):
+        for row in range(first, last+1):
+            item = self.item(row)
+            entry = item.data(Qt.UserRole) or {}
+            item.setData(Qt.AccessibleTextRole, entry.get("title_english") or entry.get("title") or "Anime")
+
+    def _poster_changed(self, first, last, roles):
+        if self.preview and self.preview.grid is self and (not roles or Qt.UserRole in roles):
+            if first.row() <= self.preview.index.row() <= last.row():
+                self.preview.dismiss()
+
+    def _preview_item(self, index, keyboard=False):
+        if self.preview is None:
+            from .poster_preview import PosterPreview
+            owner = self.window()
+            if not hasattr(owner, "_poster_preview"):
+                owner._poster_preview = PosterPreview(owner)
+            self.preview = owner._poster_preview
+        self.preview.target(self, index, keyboard)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        pos = event.position()
+        item = self.itemAt(pos.toPoint())
+        if (item and not event.buttons() and self.poster_rect(self.visualItemRect(item)).contains(pos)
+                and not self.badge_rect(item).contains(pos)):
+            self._preview_item(self.indexFromItem(item))
+        elif self.preview and self.preview.grid is self:
+            self.preview.leave_poster()
 
     def motion_enabled(self):
         cfg = self.window().cfg.data
@@ -413,6 +450,10 @@ class PosterGrid(QListWidget):
             self.hover_timer.stop()
 
     def reset_hover(self):
+        if self.preview and self.preview.grid is self:
+            self.preview.dismiss()
+        if self.skeleton_timer.isActive() and not self.motion_enabled():
+            self.skeleton_timer.stop()
         if self._lifts:
             self.hover_timer.stop()
             self._lifts.clear()
@@ -420,25 +461,67 @@ class PosterGrid(QListWidget):
             self.viewport().update()
 
     def viewportEvent(self, event):
-        if event.type() == QEvent.Leave and getattr(self, "_lifts", None):
-            self._hover_item(QPersistentModelIndex())
+        if event.type() == QEvent.ToolTip:
+            # The interactive preview replaces native (non-hoverable) tooltips.
+            event.ignore()
+            return True
+        if event.type() == QEvent.Leave:
+            if getattr(self, "preview", None) and self.preview.grid is self:
+                self.preview.leave_poster()
+            if getattr(self, "_lifts", None):
+                self._hover_item(QPersistentModelIndex())
         return super().viewportEvent(event)
 
     def hideEvent(self, event):
         self.reset_hover()
+        self.skeleton_timer.stop()
+        self.itemDelegate().reveal_timer.stop()
         super().hideEvent(event)
 
-    def paintEvent(self,event):
+    @property
+    def loading(self):
+        return self._loading
+
+    @loading.setter
+    def loading(self, value):
+        self._loading = value
+        if not value:
+            self.skeleton_timer.stop()
+        self.viewport().update()
+
+    def _skeleton_tick(self):
+        if not self.isVisible() or self.count() or not self.loading or not self.motion_enabled():
+            self.skeleton_timer.stop()
+        self.viewport().update()
+
+    def paintEvent(self, event):
         super().paintEvent(event)
-        if self.count() or not self.loading:return
-        from .details import artwork_placeholder
-        p=QPainter(self.viewport())
-        light=self.window()._applied_theme=="light"
-        width,height=self.gridSize().width(),self.gridSize().height()
-        columns=max(1,self.viewport().width()//max(1,width))
-        for i in range(columns*2):
-            rect=self.poster_rect(QRectF(i%columns*width,i//columns*height,width,height))
-            artwork_placeholder(p,rect,light)
+        if self.count() or not self.loading:
+            return
+        view = self.viewport()
+        width, height = self.gridSize().width(), self.gridSize().height()
+        columns = max(1, view.width()//width)
+        p = QPainter(view)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        light = self.window()._applied_theme == "light"
+        base = QColor("#e5e3ed" if light else "#23232d")
+        fill = base
+        if self.motion_enabled() and self.isVisible() and not self.window().isMinimized():
+            if not self.skeleton_timer.isActive():
+                self.skeleton_timer.start()
+            x = (time.monotonic() % 1.8)/1.8*(view.width()+2*width) - width
+            fill = QLinearGradient(x-width, 0, x+width, -width*.4)
+            fill.setColorAt(0, base)
+            fill.setColorAt(.5, base.lighter(106 if light else 140))
+            fill.setColorAt(1, base)
+        for i in range(columns*math.ceil(view.height()/height)):
+            rect = self.poster_rect(QRectF(i%columns*width, i//columns*height, width, height))
+            p.setBrush(fill)
+            p.drawRoundedRect(rect, 20, 20)
+            p.setBrush(QColor(0, 0, 0, 18) if light else QColor(255, 255, 255, 24))
+            for offset, fraction in ((54, .78), (30, .5)):
+                p.drawRoundedRect(QRectF(rect.left()+12, rect.bottom()-offset, rect.width()*fraction, 12), 6, 6)
         p.end()
 
     def poster_rect(self, rect):
@@ -462,12 +545,20 @@ class PosterGrid(QListWidget):
         super().mousePressEvent(event)
 
     def contextMenuEvent(self, event):
+        self.reset_hover()
         item = self.itemAt(event.pos()) or self.currentItem()
         if item:
             self.status_requested.emit(item.data(Qt.UserRole), event.globalPos())
             event.accept()
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_P and not event.modifiers() and self.currentItem():
+            if not event.isAutoRepeat():
+                self._preview_item(self.currentIndex(), keyboard=True)
+            event.accept()
+            return
+        if self.preview and self.preview.grid is self:
+            self.preview.dismiss()
         if event.key() == Qt.Key_Space and self.currentItem():
             item=self.currentItem()
             self.status_requested.emit(item.data(Qt.UserRole), self.viewport().mapToGlobal(self.badge_rect(item).bottomLeft().toPoint()))
@@ -475,6 +566,7 @@ class PosterGrid(QListWidget):
         super().keyPressEvent(event)
 
     def resizeEvent(self, event):
+        self.reset_hover()
         super().resizeEvent(event)
         self.reflow()
 
@@ -545,12 +637,17 @@ class LibraryPanel(QWidget):
 
     def show_status_menu(self, entry, position):
         from ..core.media_identity import media_id
-        window=self.window();account=window.controller.active_anilist_account
+        window = self.window()
+        controller = window.controller
+        def session():
+            privacy = getattr(controller, "privacy", None)
+            return controller.active_anilist_account, controller._account_generation, getattr(privacy, "epoch", None)
+        opened = session()
         light=window._applied_theme=="light"
         menu=StatusMenu(self.grid,light)
         current=entry.get("status") or next((s for s,section in SECTIONS.items() if section==entry.get("library_section")),"")
         def change(status):
-            if window.controller.active_anilist_account == account and media_id(entry) not in self.pending_edits:
+            if session() == opened and media_id(entry) not in self.pending_edits:
                 self.status_changed.emit(entry,status)
         for status,label in STATUSES:
             action=menu.addAction(status_icon(status,light),label)
@@ -564,7 +661,7 @@ class LibraryPanel(QWidget):
         menu.addSeparator()
         queue = menu.addAction("Add to Smart Queue")
         queue.triggered.connect(lambda: window._open_organization(entry=entry)
-                                if window.controller.active_anilist_account == account else None)
+                                if session() == opened else None)
         menu.aboutToHide.connect(menu.deleteLater)
         self._status_menu=menu
         menu.popup(position)

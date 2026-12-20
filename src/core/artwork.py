@@ -29,31 +29,18 @@ class ArtworkService:
         try:
             saved = json.loads((self.directory / "tmdb.json").read_text(encoding="utf-8"))
             if isinstance(saved, dict) and saved.get("version") == 3:
-                self.cache = saved.get("entries") or {}
-                self.api_cache = saved.get("responses") or {}
+                # Carry forward show/episode caches without retaining obsolete group data.
+                entries, responses = saved.get("entries"), saved.get("responses")
+                if isinstance(entries, dict):
+                    self.cache = {k: v for k, v in entries.items()
+                                  if isinstance(v, dict) and k.startswith(("anime:", "title:"))}
+                if isinstance(responses, dict):
+                    self.api_cache = {k: v for k, v in responses.items()
+                                      if isinstance(v, dict) and "/episode_group" not in k.partition("[")[0]}
         except (OSError, ValueError):
             pass
         self.worker = None
         self._saved_at = 0
-
-    def metadata(self, key, entry, load, ttl, negative_ttl, force=False):
-        """Queue public metadata on the existing single TMDB worker; return stale data."""
-        with self.lock:
-            cached = self.cache.get(key)
-            effective_ttl = ttl if (cached or {}).get("value", {}).get("document") else negative_ttl
-            due = not cached or time.time()-cached.get("at", 0) >= min(cached.get("ttl", effective_ttl), effective_ttl)
-            if (self.credential and not self.closed and key not in self.pending
-                    and (force or due) and (force or not cached or cached.get("retry_at", 0) <= time.time())):
-                try:
-                    self.jobs.put_nowait((2, next(self.sequence), self.generation, self.credential,
-                        key, dict(entry), {"load": load, "ttl": ttl, "negative_ttl": negative_ttl, "force": force}))
-                    self.pending[key] = 2
-                    if self.worker is None:
-                        self.worker = threading.Thread(target=self._run, daemon=True, name="tmdb-artwork")
-                        self.worker.start()
-                except queue.Full:
-                    pass
-            return (cached or {}).get("value")
 
     def configure(self, credential, cover_source=None):
         with self.lock:
@@ -67,9 +54,6 @@ class ArtworkService:
                 self.cache = {k: v for k, v in self.cache.items() if v.get("value")}
                 self.api_cache = {k: {field: value for field, value in v.items() if field != "retry_at"}
                                   for k, v in self.api_cache.items() if v.get("value") is not None}
-                for key, cached in self.cache.items():
-                    if key.startswith("tmdb-arcs:") and not cached["value"].get("document"):
-                        cached.update(at=0, retry_at=0)
 
     @staticmethod
     def key(entry):
@@ -159,9 +143,6 @@ class ArtworkService:
                 continue
             client = TMDBClient(credential)
             client.response_cache = self.api_cache
-            metadata = isinstance(ep, dict)
-            if metadata:
-                client.cache_ttl = 0 if ep["force"] else ep["ttl"]
             show = None
             try:
                 show_key = self.key(entry)
@@ -176,27 +157,14 @@ class ArtworkService:
                             pass  # A missing logo must not discard a confident match.
                     self._download(client, show)
                     self._store(show_key, show, generation)
-                if metadata:
-                    value = ep["load"](client, show or {})
-                    if client.stale and not value.get("document"):
-                        raise RuntimeError("Stale responses cannot invalidate an existing arc mapping")
-                    ttl = 60 if client.stale else ep["ttl"] if value.get("document") else ep["negative_ttl"]
-                    self._store(key, value, generation, ttl=ttl)
-                else:
-                    value = client.episode(show, ep) if ep and show else (show or {})
-                    self._download(client, value)
-                    self._store(key, value, generation)
+                value = client.episode(show, ep) if ep and show else (show or {})
+                self._download(client, value)
+                self._store(key, value, generation)
             except Exception:
                 # Never log requests exceptions: their URL can contain an API key.
                 if show is None:
                     self._store(self.key(entry), {}, generation)
-                if metadata:
-                    with self.lock:
-                        previous = self.cache.get(key, {})
-                    self._store(key, previous.get("value", {}), generation, ttl=60,
-                                retry_at=time.time()+60)
-                else:
-                    self._store(key, {}, generation)
+                self._store(key, {}, generation)
             finally:
                 client.session.close()
                 with self.lock:
@@ -205,11 +173,11 @@ class ArtworkService:
                 if not self.closed and generation == self.generation:
                     self.ready()
 
-    def _store(self, key, value, generation, **extra):
+    def _store(self, key, value, generation):
         with self.lock:
             if generation != self.generation or self.closed:
                 return
-            self.cache[key] = {"at": time.time(), "value": value, **extra}
+            self.cache[key] = {"at": time.time(), "value": value}
             if time.time()-self._saved_at < 2 and len(self.pending) > 1:
                 return
             snapshot = {"version": 3, "entries": dict(self.cache), "responses": dict(self.api_cache)}

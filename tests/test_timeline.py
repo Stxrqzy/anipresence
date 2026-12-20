@@ -81,9 +81,16 @@ def test_timeline_survives_anime_backup_without_activating_reading(tmp_path):
     media = MediaKey("ANIME", 20)
     cycle = service.start_cycle(media)
     service.record(media, "OVA", 100, (0, 20, 10))
+    legacy = dict(media=media.key, kind="arc", unit="1", favorite=True, rating=8)
+    service.store.put("reactions", media.key+":arc:1", legacy)
+    with pytest.raises(ValueError):
+        service.react(media, "arc", "1", 9, True, 1)
+    service.react(media, "episode", "1", 7, True, 0)
     bundle = tmp_path / "profile.anipresence"
     create_backup(cfg, source, bundle)
     restore_backup(ConfigManager(target / "config.json"), target, read_backup(bundle))
     restored = Timeline(PrivateStore(target / "private.sqlite3", ""))
     assert restored.cycles(media)["current"] == cycle
     assert restored.episode(media, "OVA")["intervals"] == [[0, 20]]
+    assert restored.store.get("reactions", media.key+":arc:1")["body"] == legacy
+    assert restored.reaction(media, "episode", "1")["body"]["rating"] == 7

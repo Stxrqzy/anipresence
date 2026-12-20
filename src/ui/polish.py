@@ -1,6 +1,6 @@
 """Shared control geometry and the identical illustrated V2/V3 sidebar."""
 from .modern import modern_qss, revamp_qss, neutral_surfaces
-from .theme_art import surface_color
+from .theme_art import effects
 
 
 def sidebar_qss(theme,accent,glass):
@@ -18,39 +18,48 @@ def sidebar_qss(theme,accent,glass):
     return source+source.replace("#modernRoot","#cinemaRoot")
 
 
-def controls_qss(theme,accent):
+def controls_qss(owner):
+    """Browse's filter controls, shared by all pages and dialogs."""
     from pathlib import Path
-    light=theme=="light"
+    from .sidebar import colors
+    from .frost import enabled, translucent
+    c = colors(owner)
+    cfg = owner.cfg.data
+    light = owner._applied_theme == "light"
     arrow=(Path(__file__).resolve().parents[2]/"assets"/("chevron-light.svg" if light else "chevron-dark.svg")).as_posix()
-    if light:
-        panel,hover,pressed,ink,muted,edge="#f4f4f6","#e9e9ee","#dedee6","#202027","#777780","#dcdce3"
-    elif theme == "oled":
-        panel,hover,pressed,ink,muted,edge="#202024","#2b2b31","#34343c","#eeeef2","#888891","#38383f"
-    else:
-        panel = surface_color(theme, accent, 2).name()
-        hover,pressed,ink,muted,edge="#232329","#303037","#eeeef2","#9999a3","#393940"
+    style = effects(cfg)
+    panel = translucent(c["surface"], round(style["opacity"]*2.55)) if enabled(owner) else c["surface"].name()
+    ink, muted, edge, accent = (c[k].name() for k in ("text", "muted", "edge", "accent"))
+    radius = style["radius"]
+    hover = translucent(c["muted"], 32)
+    pressed = translucent(c["muted"], 58)
+    height, size = (36, 18) if cfg.tv_mode else (22, 14)
+    focus = "3px solid #e5ae44" if cfg.tv_mode else f"1px solid {accent}"
     rules=f"""
-    ROOT QPushButton {{background:{panel};color:{ink};border:1px solid {edge};border-radius:10px;padding:8px 12px;min-height:18px;font-weight:600;}}
-    ROOT QPushButton:hover {{background:{hover};border-color:{muted};}}
-    ROOT QPushButton:pressed {{background:{pressed};}}
-    ROOT QPushButton:checked {{background:{accent};border-color:{accent};color:white;}}
-    ROOT QPushButton:focus, ROOT QLineEdit:focus, ROOT QComboBox:focus, ROOT QSpinBox:focus {{border:1px solid {accent};}}
-    ROOT QPushButton:disabled {{background:{panel};color:{muted};border-color:{edge};}}
-    ROOT QPushButton#ghost {{background:transparent;color:{ink};border:1px solid {edge};border-radius:10px;padding:8px 12px;}}
-    ROOT QPushButton#ghost:hover {{background:{hover};border-color:{accent};}}
-    ROOT QPushButton#ghost:focus {{border-color:{accent};}}
-    ROOT QPushButton#primaryAction, ROOT QPushButton#cinemaPrimary {{background:{accent};color:white;border:1px solid {accent};border-radius:11px;padding:10px 16px;}}
-    ROOT QPushButton#primaryAction:hover, ROOT QPushButton#cinemaPrimary:hover {{background:{pressed};border-color:{accent};color:{ink};}}
-    ROOT QPushButton#cinemaNav {{background:{panel};color:{muted};border:1px solid {edge};border-radius:10px;padding:8px 12px;}}
-    ROOT QPushButton#cinemaNav:checked {{background:{accent};border-color:{accent};color:white;}}
-    ROOT QPushButton#cinemaNav:focus {{border-color:{accent};}}
-    ROOT QLineEdit, ROOT QComboBox, ROOT QComboBox#cinemaFilter, ROOT QSpinBox {{
-        background:{panel};color:{ink};border:1px solid {edge};border-radius:10px;padding:8px 12px;min-height:18px;selection-background-color:{accent};}}
-    ROOT QComboBox, ROOT QComboBox#cinemaFilter {{padding-right:12px;combobox-popup:0;}}
-    ROOT QComboBox:hover, ROOT QComboBox#cinemaFilter:hover {{border-color:{muted};}}
-    ROOT QComboBox#cinemaFilter:focus {{border-color:{accent};}}
-    ROOT QComboBox::drop-down {{border:0;width:26px;background:transparent;}}
+    ROOT QPushButton, ROOT QPushButton#ghost, ROOT QLineEdit, ROOT QComboBox, ROOT QSpinBox, ROOT QDoubleSpinBox {{
+        background:{panel};color:{ink};border:1px solid {edge};border-radius:{radius}px;
+        padding:8px 12px;min-height:{height}px;font-weight:600;font-size:{size}px;selection-background-color:{accent};}}
+    ROOT QLineEdit {{font-weight:400;font-size:{size+1}px;}}
+    ROOT QComboBox {{padding:8px 3px 8px 12px;combobox-popup:0;}}
+    ROOT QComboBox::drop-down {{border:0;width:25px;background:transparent;}}
     ROOT QComboBox::down-arrow {{image:url("{arrow}");width:16px;height:16px;}}
+    ROOT QComboBox QLineEdit, ROOT QAbstractSpinBox QLineEdit {{
+        background:transparent; border:none; padding:0; min-height:0; color:{ink};}}
+    ROOT QPushButton:checked, ROOT QPushButton#ghost:checked {{
+        background:{hover};color:{ink};border:1px solid {muted};}}
+    ROOT QPushButton:hover, ROOT QPushButton#ghost:hover,
+    ROOT QComboBox:hover {{background:{panel};border-color:{accent};color:{ink};}}
+    ROOT QPushButton:pressed, ROOT QPushButton#ghost:pressed {{background:{pressed};}}
+    ROOT QPushButton:focus, ROOT QPushButton#ghost:focus, ROOT QLineEdit:focus, ROOT QComboBox:focus,
+    ROOT QSpinBox:focus, ROOT QDoubleSpinBox:focus {{border:{focus};}}
+    ROOT QPushButton:disabled, ROOT QPushButton#ghost:disabled, ROOT QComboBox:disabled {{
+        background:{panel};color:{muted};border-color:{edge};}}
+    ROOT QSlider::groove:horizontal {{border:0;background:{edge};height:5px;border-radius:2px;}}
+    ROOT QSlider::sub-page:horizontal {{background:{accent};border-radius:2px;}}
+    ROOT QSlider::handle:horizontal {{background:{ink};border:1px solid {edge};width:13px;margin:-5px 0;border-radius:7px;}}
+    ROOT QSlider::handle:horizontal:focus {{border:2px solid {accent};}}
+    ROOT QPushButton#dialogDismiss {{font-size:24px;padding:0;min-height:34px;border-radius:{min(radius,17)}px;}}
+    ROOT QComboBox QAbstractItemView, ROOT QMenu {{font-size:{size}px;font-weight:600;}}
     ROOT QComboBox QAbstractItemView {{background:{panel};color:{ink};border:1px solid {edge};border-radius:8px;padding:6px;outline:0;selection-background-color:{accent};selection-color:white;}}
     ROOT QComboBox QAbstractItemView::item {{min-height:30px;padding:4px 10px;border-radius:6px;}}
     ROOT QTableWidget#activityTable {{background:transparent;color:{ink};border:0;outline:0;selection-background-color:{hover};selection-color:{ink};}}
@@ -62,4 +71,6 @@ def controls_qss(theme,accent):
     ROOT QPushButton#winMin:hover, ROOT QPushButton#winMax:hover {{background:{hover};}}
     ROOT QPushButton#winClose:hover {{background:#b73550;color:white;}}
     """
-    return "\n".join(rules.replace("ROOT",f"QWidget#{root}") for root in ("classicRoot","modernRoot","cinemaRoot","quickSearchDialog","themeEditor","workspaceDialog"))
+    # One fallback covers tool windows and dialogs; the page root also overrides
+    # the base canvas's transparent child-widget rule.
+    return rules.replace("ROOT ", "") + rules.replace("ROOT", "QWidget#cinemaRoot")

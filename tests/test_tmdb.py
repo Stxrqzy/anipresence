@@ -1,4 +1,6 @@
+import json
 import pytest
+import requests
 from src.anime.tmdb import TMDBClient
 from src.core.artwork import ArtworkService
 
@@ -198,3 +200,90 @@ def test_visible_requests_jump_ahead_and_promote_queued_work(artwork, monkeypatc
     artwork.enrich({"title": "Playing"}, priority=0)
     drain(artwork)
     assert calls == ["Playing", "Visible poster", "Old history"]
+
+
+def test_upgrade_keeps_episode_metadata_and_drops_retired_group_cache(tmp_path):
+    old = {"version": 3, "entries": {"anime:42": {}, "anime:42:episode:1": {}, "tmdb-arcs:v1:42": {}},
+           "responses": {"/tv/42[]": {}, "/tv/42/episode_groups[]": {}, "/tv/episode_group/abc[]": {}}}
+    (tmp_path / "tmdb.json").write_text(json.dumps(old))
+    art = ArtworkService(tmp_path, lambda: None)
+    assert set(art.cache) == {"anime:42", "anime:42:episode:1"}
+    assert set(art.api_cache) == {"/tv/42[]"}
+
+
+def test_tmdb_rate_limits_backoff_separate_cache_and_stale(monkeypatch):
+    client = TMDBClient("a"*32)
+    calls, delays = [], []
+
+    class Response:
+        status_code = 429
+        headers = {"Retry-After": "1"}
+
+        def raise_for_status(self):
+            if self.status_code != 200:
+                raise requests.HTTPError("URL with secret")
+
+        def json(self):
+            return {"id": 42, "results": []}
+
+    response = Response()
+
+    def get(*_, **__):
+        calls.append(True)
+        if len(calls) == 3:
+            response.status_code = 200
+        return response
+
+    monkeypatch.setattr(client.session, "get", get)
+    monkeypatch.setattr("src.anime.tmdb.time.sleep", delays.append)
+    assert client.get("/tv/42")["id"] == 42
+    assert delays == [1, 2] and len(calls) == 3
+    client.get("/tv/42/season/1")
+    assert len(client.response_cache) == 2
+    client.cache_ttl = 0
+    response.status_code = 429
+    response.headers["Retry-After"] = "120"
+    assert client.get("/tv/42")["id"] == 42 and client.stale
+    before = len(calls)
+    client.get("/tv/42")
+    assert len(calls) == before
+    with pytest.raises(requests.RequestException, match="temporarily unavailable") as exc:
+        client.get("/tv/99")
+    assert "secret" not in str(exc.value) and "a"*32 not in str(client.response_cache)
+
+
+@pytest.mark.parametrize("failure", ["timeout", "server", "unauthorized", "invalid_json"])
+def test_request_failures_are_bounded_sanitized_and_use_stale_cache(monkeypatch, failure):
+    client = TMDBClient("private-credential")
+    calls, sleeps = [], []
+
+    class Response:
+        status_code = 503 if failure == "server" else 401 if failure == "unauthorized" else 200
+        headers = {}
+
+        def raise_for_status(self):
+            if self.status_code != 200:
+                raise requests.HTTPError("private-credential")
+
+        def json(self):
+            raise ValueError("private-credential")
+
+    def get(*_, **__):
+        calls.append(True)
+        if failure == "timeout":
+            raise requests.Timeout("private-credential")
+        return Response()
+
+    monkeypatch.setattr(client.session, "get", get)
+    monkeypatch.setattr("src.anime.tmdb.time.sleep", sleeps.append)
+    with pytest.raises(requests.RequestException) as exc:
+        client.get("/tv/42")
+    assert "private-credential" not in str(exc.value)
+    assert len(calls) == (3 if failure in ("server", "timeout") else 1)
+    assert len(sleeps) <= 2
+    before = len(calls)
+    with pytest.raises(requests.RequestException):
+        client.get("/tv/42")
+    assert len(calls) == before
+    client.response_cache["/tv/42[]"].update(value={"id": 42, "results": []}, at=0)
+    assert client.get("/tv/42")["id"] == 42 and client.stale

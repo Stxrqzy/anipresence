@@ -20,7 +20,8 @@ class ImageReveal:
 
     def opacity(self, key):
         window=self.widget.window()
-        enabled=hasattr(window,"cfg") and window.cfg.data.smooth_animations
+        enabled=(hasattr(window,"cfg") and window.cfg.data.smooth_animations
+                 and getattr(window.cfg.data, "performance_profile", "") != "low")
         if key!=self.key:
             self.key=key;self.animation.stop()
             if enabled:self.animation.start()
@@ -222,12 +223,9 @@ class DetailsPage(QScrollArea):
         self.expand.clicked.connect(self.toggle_synopsis)
         self.expanded = False
         self.watch = QPushButton("Watch")
-        self.ranges = QComboBox(); self.ranges.currentIndexChanged.connect(self.render_episodes)
-        self.ranges.setMinimumContentsLength(8)
+        self.ranges = QComboBox()
+        self.ranges.setMinimumContentsLength(10)
         self.ranges.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        from .arcs import ArcNavigator
-        self._arc_numbers = None
-        self.arc_navigator = ArcNavigator(self)
         self.episode_note = text()
         self.result_ready.connect(self.receive)
         self.task = LatestTask(self)
@@ -247,7 +245,6 @@ class DetailsPage(QScrollArea):
             self.history.append(dict(self.entry))
             self.history = self.history[-20:]
         self.entry = dict(entry)
-        self._arc_numbers = None
         self.edit_feedback.hide();self._episode_undo=None
         self.generation += 1
         generation = self.generation
@@ -286,15 +283,6 @@ class DetailsPage(QScrollArea):
     def toggle_synopsis(self):
         self.expanded = not self.expanded
         self.render_synopsis()
-
-    def episode_numbers(self):
-        start = self.ranges.currentData()
-        if start is None:
-            return []
-        numbers = self._arc_numbers
-        if numbers is not None and start in numbers:
-            return numbers[numbers.index(start):numbers.index(start)+12]
-        return range(start, min(self.episode_count+1, start+12))
 
     def episode_state(self):
         from .playback import playback_state
@@ -353,9 +341,8 @@ class DetailsPage(QScrollArea):
             self.undo_button.setVisible(bool(self._episode_undo));return
         result=payload["result"]
         self.entry.update(progress=result.get("progress",0),status=result.get("status",""))
-        page=self.ranges.currentIndex();scroll=self.verticalScrollBar().value()
+        scroll=self.verticalScrollBar().value()
         self.render()
-        self.ranges.setCurrentIndex(page)
         self.verticalScrollBar().setValue(scroll)
         restore=payload.get("undo")
         self._episode_undo=(payload["account"],dict(self.entry),payload["episode_edit"],restore) if restore else None
@@ -372,7 +359,6 @@ class DetailsPage(QScrollArea):
     def refresh_artwork(self):
         if not self.entry:
             return
-        self.arc_navigator.refresh_artwork()
         e = self.window()._artwork.enrich(self.entry, priority=0)
         self.poster.url = e.get("cover") or e.get("cover_url") or e.get("anilist_cover") or ""
         self.hero.url = e.get("backdrop") or e.get("banner_url") or self.poster.url
@@ -390,7 +376,6 @@ class DetailsPage(QScrollArea):
             for key, value in (base.get("streaming_stills") or {}).get(number, {}).items():
                 if not row.get(key):
                     row[key] = value
-            row.update({k: v for k, v in self.arc_navigator.episode_metadata(number).items() if v})
             art.fallback_url = self.hero.url
             card.set_metadata(row)
         self.hero.update()

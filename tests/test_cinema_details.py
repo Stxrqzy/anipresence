@@ -5,16 +5,18 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
-from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap, QWindow
+from PySide6.QtNetwork import QTcpSocket
+from PySide6.QtTest import QSignalSpy, QTest
+from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
 
 from src.anime.details import episode_schedule, streaming_stills
 from src.ui.bridge import UiBridge
 from src.ui.cinema_details import CinemaDetails
 from src.ui.details_episodes import broadcast, local_time
 from src.ui.library import LibraryPanel
+from src.ui import trailer
 
 
 @pytest.fixture
@@ -23,11 +25,11 @@ def details(monkeypatch):
     host = QWidget()
     host.bridge = UiBridge()
     host.cfg = SimpleNamespace(data=SimpleNamespace(
-        smooth_animations=False, accent="#8080ff", hide_adult_content=True, episode_views={}))
+        smooth_animations=False, accent="#8080ff", hide_adult_content=True))
     host.controller = SimpleNamespace(
         _account_generation=0, active_anilist_account="Test",
         watchlog=SimpleNamespace(history=lambda *a, **kw: [], progress_edit=lambda identity: None),
-        recent=SimpleNamespace(items=list), arcs=SimpleNamespace(get=lambda *a, **kw: None))
+        recent=SimpleNamespace(items=list))
     host._applied_theme = "dark"
     host._library_modern = LibraryPanel()
     host._library_modern.setParent(host)
@@ -124,7 +126,8 @@ def test_episode_controls_and_cast_lifecycle(details, monkeypatch):
     page.list_button.click()
     assert page.columns() == 1
     page.sort.setCurrentIndex(1)
-    assert [n for n, *_ in page.cards] == [26, 25]
+    assert [n for n, *_ in page.cards] == list(range(26, 0, -1))
+    assert page.ranges.isHidden()
     page.search_episode.setText("battle")
     assert [n for n, *_ in page.cards] == [25]
     page.search_episode.clear()
@@ -139,17 +142,121 @@ def test_episode_controls_and_cast_lifecycle(details, monkeypatch):
     assert not page.cast_panel and page.search_episode.text() == ""
 
 
+def test_metadata_refresh_reuses_episode_cards_until_progress_changes(details):
+    host, page = details
+    page.open(dict(title="Test", anilist_id=8, episodes=125))
+    page.ranges.setCurrentIndex(1)
+    first = page.cards[0][-1]
+    assert first.isVisible()
+    assert first.geometry().bottom() < page.cards[2][-1].geometry().top()
+    page.receive(page.generation, {"streaming_stills": {51: {"episode_title": "A new day"}}})
+    assert page.cards[0][-1] is first and first.raw[0] == "A new day"
+    host._library_modern.entries = [dict(title="Test", anilist_id=8, progress=51, status="CURRENT")]
+    page.render()
+    assert page.cards[0][0] == 51 and page.cards[0][1].watched
+    page.open(dict(title="Different", anilist_id=9, episodes=125, episode=51))
+    assert page.cards[0][-1] is not first and not page.cards[0][1].watched
+
+
 def test_search_recomputes_after_load_and_pages_all_results(details):
     _, page = details
-    page.open({"title": "Test", "episodes": 30, "anilist_id": 8})
+    page.open({"title": "Test", "episodes": 106, "anilist_id": 8})
     page.search_episode.setText("battle")
     assert not page.cards
-    page.receive(page.generation, {"streaming_stills": {n: {"episode_title": "Battle"} for n in range(2, 31, 2)}})
-    assert page.ranges.count() == 2 and len(page.cards) == 12
+    page.receive(page.generation, {"streaming_stills": {n: {"episode_title": "Battle"} for n in range(2, 107, 2)}})
+    assert page.ranges.count() == 2 and len(page.cards) == 50
+    assert [n for n, *_ in page.cards] == list(range(2, 101, 2))
     page.ranges.setCurrentIndex(1)
-    assert [n for n, *_ in page.cards] == [26, 28, 30]
-    page.open({"title": "Next", "episodes": 30, "anilist_id": 9})
+    assert [n for n, *_ in page.cards] == [102, 104, 106]
+    page.sort.setCurrentIndex(1)
+    assert [n for n, *_ in page.cards] == [106, 104, 102]
+    page.open({"title": "Next", "episodes": 109, "anilist_id": 9})
     assert page.ranges.isEnabled() and page.ranges.count() == 3
-    page.search_episode.setText("28")
+    assert page.ranges.currentText() == "1–50"
+    page.search_episode.setText("battle")
+    assert not page.cards
+    page.search_episode.setText("100")
     page.jump_episode()
-    assert 28 in [n for n, *_ in page.cards]
+    QApplication.processEvents()
+    assert page.ranges.currentText() == "51–100"
+    assert not page.cards[-1][-1].visibleRegion().isEmpty()
+    page.receive(page.generation, {"description": "Loaded"})
+    assert page.ranges.currentText() == "51–100"
+    page.sort.setCurrentIndex(1)
+    assert [n for n, *_ in page.cards] == list(range(109, 100, -1))
+    page.search_episode.setText("50")
+    page.jump_episode()
+    assert page.cards[0][0] == 50
+
+
+def test_section_transitions_are_interruptible_and_respect_motion(details):
+    host, page = details
+    page.open(dict(title="Show", episodes=51, episode=51))
+    assert page.ranges.currentText() == "51–51"
+    page.tabs[2].click()
+    assert page._transition is None
+    host.cfg.data.smooth_animations = True
+    page.tabs[3].click()
+    first = page._transition
+    assert first.isVisible()
+    page.tabs[0].click()
+    assert first.isHidden() and page._transition is not first
+    page._transition.animation.setCurrentTime(page._transition.animation.duration())
+    assert page._transition is None
+    host.cfg.data.performance_profile = "low"
+    page.ranges.setCurrentIndex(0)
+    assert page._transition is None
+
+
+def test_trailer_validation_and_fallback(details, monkeypatch):
+    host, page = details
+    opened = []
+    monkeypatch.setattr(trailer.webbrowser, "open", opened.append)
+    attempts = []
+    monkeypatch.setattr(trailer, "_native_view", lambda: attempts.append(True))
+    url = "https://www.youtube.com/watch?v=a-b_C3"
+    for bad in (url + "&redirect=evil", url + "#fragment", url + "\n", "file:///video",
+                "https://www.dailymotion.com/video/abc/../unknown", None, 42):
+        assert not trailer.embed_url(bad)
+        trailer.show_trailer(host, bad)
+    assert not opened and not attempts
+    page.open({"title": "Show", "trailer_url": url})
+    assert page.trailer.isVisible() and not attempts
+    page.trailer.click()
+    assert attempts == [True] and opened == [url]
+    assert trailer.embed_url(url).startswith("https://www.youtube-nocookie.com/embed/a-b_C3?")
+
+
+def test_trailer_player_serves_one_frame_and_stops_on_close(details, monkeypatch):
+    host, _ = details
+    opened = []
+    monkeypatch.setattr(trailer.webbrowser, "open", opened.append)
+
+    class View(QWindow):
+        loadingChanged = Signal(object)
+
+        def setUrl(self, url):
+            self.loaded = url
+
+        def stop(self):
+            self.stopped = True
+
+    view = View()
+    monkeypatch.setattr(trailer, "_native_view", lambda: view)
+    url = "https://www.dailymotion.com/video/abc123"
+    dialog = trailer.show_trailer(host, url)
+    assert dialog.isVisible() and not opened
+    assert view.loaded.host() == "127.0.0.1" and dialog.page.isListening()
+    socket = QTcpSocket()
+    disconnected = QSignalSpy(socket.disconnected)
+    socket.connectToHost(view.loaded.host(), view.loaded.port())
+    assert socket.waitForConnected(1000)
+    socket.write(f"GET {view.loaded.path()} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+    socket.flush()
+    assert disconnected.count() or disconnected.wait(3000)
+    assert b"https://www.dailymotion.com/embed/video/abc123?" in bytes(socket.readAll())
+    assert not dialog.page.isListening()
+    view.loadingChanged.emit(SimpleNamespace(status=lambda: SimpleNamespace(name="Failed")))
+    assert not dialog.timeout.isActive() and dialog.player.isHidden()
+    next(b for b in dialog.findChildren(QPushButton) if b.text() == "Open in browser").click()
+    assert opened == [url] and view.stopped and not dialog.isVisible()

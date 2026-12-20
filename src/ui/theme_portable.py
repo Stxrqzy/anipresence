@@ -15,6 +15,9 @@ MAX_FILE = 24_000_000
 MAX_IMAGE = 8_000_000
 COLOR_ROLES = ("background", "surface", "text", "muted", "border")
 TRANSPARENCY_ROLES = ("top_banner", "sidebar", "panels")
+ART_ROLES = ("top_banner", "sidebar", "wallpaper")
+# Default values keep existing themes visually unchanged.
+EFFECTS = {"opacity": (75, 100), "blur": (50, 100), "radius": (19, 19)}
 
 
 def style_options(value):
@@ -27,7 +30,11 @@ def style_options(value):
     if (not isinstance(transparency, dict) or transparency.keys() - set(TRANSPARENCY_ROLES)
             or any(type(n) is not int or not 0 <= n <= 100 for n in transparency.values())):
         raise ValueError("Use whole percentages from 0 to 100 for theme transparency")
-    return {key: dict(value[key]) for key in ("colors", "transparency") if key in value}
+    effects = value.get("effects", {})
+    if (not isinstance(effects, dict) or effects.keys() - EFFECTS.keys()
+            or any(type(n) is not int or not 0 <= n <= EFFECTS[k][1] for k, n in effects.items())):
+        raise ValueError("Invalid glass opacity, blur or corner radius")
+    return {key: dict(value[key]) for key in ("colors", "transparency", "effects") if key in value}
 
 
 def decode_image(raw):
@@ -67,7 +74,7 @@ def portable_theme(definition):
     from PySide6.QtCore import QBuffer, QIODevice
 
     manifest = dict(validate_theme(dict(definition, schema=1)), schema=1, images={})
-    for role in ("top_banner", "sidebar"):
+    for role in ART_ROLES:
         path = definition.get(role)
         if not path:
             continue
@@ -100,7 +107,7 @@ def import_theme(source, directory):
 
 
 def decode_images(images):
-    if not isinstance(images, dict) or set(images)-{"top_banner", "sidebar"}:
+    if not isinstance(images, dict) or set(images)-set(ART_ROLES):
         raise ValueError("Unsupported theme image fields")
     decoded = {}
     for role, encoded in images.items():

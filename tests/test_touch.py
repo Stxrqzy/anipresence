@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 from PySide6.QtCore import Qt, QPoint
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QScrollArea, QPushButton, QScroller
 from src.ui.touch import TouchController
 
@@ -61,13 +61,15 @@ def test_native_long_press_opens_context_without_click(qt_application):
     items.setContextMenuPolicy(Qt.CustomContextMenu)
     menus, clicks = [], []
     items.customContextMenuRequested.connect(lambda point: menus.append(point))
+    opened = QSignalSpy(items.customContextMenuRequested)
     items.itemClicked.connect(lambda item: clicks.append(item.text()))
     window.resize(400, 300); touch = TouchController(window); touch.configure("always")
     window.show(); qt_application.processEvents()
     viewport = items.viewport(); point = items.visualItemRect(items.item(0)).center()
     device = QTest.createTouchDevice()
     QTest.touchEvent(viewport, device).press(0, point, viewport).commit()
-    QTest.qWait(900)
+    if not opened.count():
+        opened.wait(2500)
     QTest.touchEvent(viewport, device).release(0, point, viewport).commit()
     QTest.qWait(400)
     assert len(menus) == 1

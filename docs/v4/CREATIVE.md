@@ -34,6 +34,9 @@ in the private database, outside portable account backups.
    dashboard arrangement in its editor. In the theme editor, **Colors &
    transparency…** sets the background, panel, text, muted text and border
    colors and the transparency of the banner, sidebar artwork and panels.
+   The preview also shows glass opacity, blur intensity and corner radius.
+   **Wallpaper** replaces playback artwork until reset. Exported themes
+   include a copy of your wallpaper, so check the image before sharing.
 2. Select **Save current as package…**, enter a name, description and version,
    and save. The new local package is selected. **Export…** writes that
    selection as a `.apcontent` file. Review artwork and any custom text or
@@ -77,13 +80,15 @@ characters respectively. For example:
 ```
 
 - **`theme`**: `base` is one of the eight built-in palette names, `accent`
-  is `#RRGGBB`, and `images` optionally contains `top_banner` and `sidebar`
+  is `#RRGGBB`, and `images` optionally contains `top_banner`, `sidebar` and `wallpaper`
   as base64 PNG, JPEG or WebP rasters (up to 40 megapixels each). Omitted
   artwork falls back to the base. `colors` and `transparency` are optional
   maps. Color keys are `background`, `surface`, `text`, `muted`, `border`;
   values are six-digit hex colors. Transparency keys are `top_banner`,
   `sidebar`, `panels`, with integer percentages from 0 (opaque) to 100
-  (hidden). No paths or stylesheets are accepted.
+  (hidden). Optional `effects` accepts integer `opacity` and `blur` values
+  from 0 to 100 and a `radius` from 0 to 19 pixels. No paths or stylesheets
+  are accepted.
 - **`preset`**: `enabled`, `spoiler_free`, `watch_button` and `anilist_button`
   are booleans. `timing` is `progress`, `elapsed` or `hidden`. Each of
   `profiles.watching`, `paused`, `rewatching` and `spoiler` has `details` and

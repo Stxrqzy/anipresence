@@ -1,7 +1,9 @@
 """Keyboard-first local search with debounced, bounded catalogue requests."""
-from PySide6.QtCore import Qt, QEvent, QTimer, QRectF, QSize
+from PySide6.QtCore import Qt, QEvent, QTimer, QPoint, QRectF, QSize, QSignalBlocker
 from PySide6.QtGui import QColor, QPen
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QLabel, QListWidget, QListWidgetItem, QPushButton, QStyledItemDelegate, QStyle
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QVBoxLayout, QHBoxLayout, QLineEdit,
+                               QLabel, QListWidgetItem, QPushButton, QStyledItemDelegate,
+                               QStyle, QWidget)
 from ..anime.browse import catalogue
 from ..core.media_identity import MediaIdentity, media_id, normalized_title
 from .tasks import LatestTask
@@ -84,18 +86,15 @@ def local_matches(index,query,limit=20):
     return matched[:limit]
 
 
-class QuickSearch(ReferenceDialog):
-    def __init__(self,window):
-        super().__init__(window, "Command Palette")
+class _Search:
+    """Shared catalogue, workspace and command handling for both search surfaces."""
+
+    def setup_search(self, window, layout, search):
         self.owner=window;self.generation=0;self.index=[];self.local=[]
+        self.session = None
         self.workspace_index=[]; self.recent_commands=[]
-        self.setWindowTitle("Command Palette");self.setObjectName("quickSearchDialog")
-        self.setWindowModality(Qt.WindowModal)
-        layout=self.body
-        self.notice.hide()
-        self.search=QLineEdit();self.search.setPlaceholderText("Search anime, commands, settings, or collections…")
-        self.search.setClearButtonEnabled(True);self.search.installEventFilter(self)
-        layout.addWidget(self.search)
+        self.search = search
+        self.search.setClearButtonEnabled(True)
         scopes = QHBoxLayout(); self.scope_buttons = {}
         for scope in SCOPES:
             button = QPushButton("@"+scope); button.setCheckable(True)
@@ -118,32 +117,33 @@ class QuickSearch(ReferenceDialog):
         self.search.returnPressed.connect(self.activate_current)
         self.results.itemActivated.connect(self.activate)
         self.results.itemClicked.connect(self.activate)
-        self.finished.connect(self.closed)
         window.bridge.recent.connect(self.account_changed)
+        window.bridge.privacy_changed.connect(self.reject)
 
     def account_changed(self, *_):
         if self.isVisible() and getattr(self, "account_generation", None) != self.owner.controller._account_generation:
             self.index=[]; self.workspace_index=[]; self.results.clear(); self.reject()
 
-    def present(self):
+    def prepare(self):
         w=self.owner
         self.account_generation = w.controller._account_generation
+        self.session = object()
         self.workspace_index=[]; self.recent_commands=[]
-        self.index=search_index(w._library_modern.entries,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
+        library = (w._library_modern.entries if getattr(w, "_library_account_generation", self.account_generation)
+                   == self.account_generation else [])
+        self.index=search_index(library,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
         account, path = w.controller.active_anilist_account, w.controller.private_path
-        anime, hide_adult = [dict(e) for e in w._library_modern.entries], w.cfg.data.hide_adult_content
+        anime, hide_adult = [dict(e) for e in library], w.cfg.data.hide_adult_content
         def work():
             from ..core.private_store import PrivateStore
             from ..core.palette import workspace_entries, recent_commands
             store = PrivateStore(path, account)
             return {"entries": workspace_entries(store, anime, hide_adult), "recent": recent_commands(store)}
-        self.workspace_task.submit(self.account_generation, work)
-        self.resize(min(820,w.width()-40),max(340,min(700,w.height()-60)))
-        self.show();self.raise_();self.activateWindow();self.search.setFocus();self.search.selectAll()
-        self.changed()
+        self.workspace_task.submit(self.session, work)
 
-    def workspace_loaded(self, generation, result):
-        if generation != self.owner.controller._account_generation or not self.isVisible():
+    def workspace_loaded(self, session, result):
+        if (session is not self.session or not self.isVisible()
+                or self.account_generation != self.owner.controller._account_generation):
             return
         self.workspace_index = [(normalized_title(e.get("title") or ""), e) for e in result.get("entries", [])]
         self.recent_commands = result.get("recent", [])
@@ -168,7 +168,7 @@ class QuickSearch(ReferenceDialog):
                              ("editor", "Open advanced library editor"), ("sync", "Review pending anime updates"),
                              ("library_sync", "Review pending library changes"), ("diagnostics", "Open detection diagnostics"),
                              ("account", "Open account and sync settings")])
-            commands.extend([("mini", "Open floating mini companion"),
+            commands.extend([("mini", "Open floating mini-player"), ("presence", "Edit Discord presence"),
                              ("incognito", "Toggle Incognito privacy"), ("privacy", "Configure Incognito protections"),
                              ("rewind", "Open cinematic Rewind"), ("backup", "Backup and restore private data")])
             from .anime_hub import AnimeHub
@@ -176,7 +176,9 @@ class QuickSearch(ReferenceDialog):
             commands.sort(key=lambda pair: self.recent_commands.index(pair[0]) if pair[0] in self.recent_commands else 100)
             self.local = [{"title": title, "command": key, "search_source": "Command"}
                           for key, title in commands if all(word in title.casefold() for word in words)]
-            self.render(self.local); self.status.setText("Commands · Enter to run"); return
+            self.render(self.local)
+            self.status.setText("Commands · Enter to run" if self.local else "No matching commands.")
+            return
         # Never send a private search to AniList if its scope is no longer available.
         if query.startswith("@") and not scope:
             self.local = []
@@ -187,9 +189,14 @@ class QuickSearch(ReferenceDialog):
                  if not scope or e.get("search_scope", "anime") == scope]
         self.local=local_matches(index,term,40)
         self.render(self.local)
-        if not scope and len(query)>=2:
+        if scope:
+            self.status.setText(f"@{scope} · {len(self.local)}" if self.local else f"No matches in @{scope}.")
+        elif self.owner.controller.privacy.active() or self.owner.cfg.data.privacy_mode:
+            self.status.setText("Local search only while privacy is on.")
+        elif len(query)>=2:
             self.status.setText("Local matches ready · Searching AniList…");self.timer.start()
-        else:self.status.setText("Type at least two characters to search AniList." if self.local else "Search by title or an alternate title.")
+        else:
+            self.status.setText("Type two characters for AniList or > for commands.")
 
     def set_scope(self, scope):
         current, term = parse_query(self.search.text())
@@ -198,10 +205,20 @@ class QuickSearch(ReferenceDialog):
 
     def request(self):
         query=self.search.text().strip()
-        if len(query)<2 or query.startswith((">", "@")) or not self.isVisible():return
+        if (len(query)<2 or query.startswith((">", "@")) or not self.isVisible()
+                or self.owner.controller.privacy.active() or self.owner.cfg.data.privacy_mode
+                or self.account_generation != self.owner.controller._account_generation):return
         self.retry.hide();self.status.setText("Searching AniList…")
         filters={"search":query,"adult":False if self.owner.cfg.data.hide_adult_content else None,"sort":["SEARCH_MATCH"]}
-        self.task.submit(self.generation,lambda:catalogue(filters,1))
+        ctrl, cfg = self.owner.controller, self.owner.cfg
+        epoch, account = ctrl.privacy.epoch, self.account_generation
+        def search_catalogue():
+            from ..core.privacy import outbound_context
+            if ctrl._account_generation != account or ctrl.privacy.active() or cfg.data.privacy_mode:
+                return {}
+            with outbound_context(ctrl.privacy, epoch, "sync"):
+                return catalogue(filters, 1)
+        self.task.submit(self.generation, search_catalogue)
 
     def receive(self,generation,result):
         if (generation!=self.generation or not self.isVisible()
@@ -217,18 +234,20 @@ class QuickSearch(ReferenceDialog):
 
     def render(self,entries):
         current=self.results.currentItem()
-        selected=media_id(current.data(Qt.UserRole)) if current else None
+        selected=current.data(Qt.UserRole) if current else None
         self.results.clear()
         for entry in entries:
             item=QListWidgetItem(f"{entry.get('title') or 'Unknown'}\n{entry['search_source']}")
             item.setData(Qt.UserRole,entry);self.results.addItem(item)
             item.setToolTip(entry.get("title") or "")
-        if entries:self.results.setCurrentRow(next((i for i,e in enumerate(entries) if selected and media_id(e)==selected),0))
+        if entries:self.results.setCurrentRow(next((i for i,e in enumerate(entries) if e == selected),0))
 
     def activate_current(self):
         if self.results.currentItem():self.activate(self.results.currentItem())
 
     def activate(self,item):
+        if not self.isVisible() or item is None:
+            return
         entry=item.data(Qt.UserRole)
         if not entry:return
         if self.account_generation != self.owner.controller._account_generation:
@@ -271,6 +290,8 @@ class QuickSearch(ReferenceDialog):
             self.owner._open_notifications()
         elif command == "mini":
             self.owner._open_mini_companion()
+        elif command == "presence":
+            self.owner._open_presence_designer()
         elif command == "rewind":
             self.owner._open_rewind()
         elif command == "backup":
@@ -289,13 +310,141 @@ class QuickSearch(ReferenceDialog):
             dialog.exec(); dialog.deleteLater()
 
     def closed(self,*_):
+        self.session = None
         self.generation+=1;self.timer.stop();self.task.cancel_pending()
         self.workspace_task.cancel_pending()
+        self.index.clear()
+        self.local.clear()
+        self.workspace_index.clear()
+        self.recent_commands.clear()
+        self.results.clear()
+
+
+class QuickSearch(_Search, ReferenceDialog):
+    def __init__(self, window):
+        super().__init__(window, "Command Palette")
+        self.setObjectName("quickSearchDialog")
+        self.notice.hide()
+        search = QLineEdit()
+        search.setPlaceholderText("Search anime, commands, settings, or collections…")
+        search.installEventFilter(self)
+        self.body.addWidget(search)
+        self.setup_search(window, self.body, search)
+        self.finished.connect(self.closed)
+
+    def closed(self, *_):
+        super().closed()
+        with QSignalBlocker(self.search):
+            self.search.setText("")
+
+    def present(self):
+        self.prepare()
+        w = self.owner
+        self.resize(min(820,w.width()-40),max(340,min(700,w.height()-60)))
+        self.show();self.raise_();self.activateWindow();self.search.setFocus();self.search.selectAll()
+        self.changed()
 
     def eventFilter(self,watched,event):
-        if watched is self.search and event.type()==QEvent.KeyPress and event.key() in (Qt.Key_Down,Qt.Key_Up):
+        if event.type()==QEvent.KeyPress and watched is self.search and event.key() in (Qt.Key_Down,Qt.Key_Up):
             if self.results.count():
                 self.results.setFocus()
                 self.results.setCurrentRow(0 if event.key()==Qt.Key_Down else self.results.count()-1)
             return True
         return super().eventFilter(watched,event)
+
+
+class SearchPanel(_Search, QFrame):
+    """In-window dropdown. Keep keyboard focus and the text cursor in the title bar."""
+    row_height = 80
+
+    def __init__(self, window, search):
+        super().__init__(window.centralWidget())
+        self.setObjectName("searchPanel")
+        self.setAccessibleName("Global search results")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(6)
+        self.setup_search(window, layout, search)
+        for control in (*self.scope_buttons.values(), self.results, self.retry):
+            control.setFocusPolicy(Qt.NoFocus)
+        self.results.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.results.setMouseTracking(True)
+        self.results.itemEntered.connect(self.results.setCurrentItem)
+        self.hide()
+
+    def apply_theme(self, c):
+        self.setStyleSheet(f"""
+            QFrame#searchPanel {{background:{c['background'].name()};
+                border:1px solid {c['edge'].name()};border-radius:16px;}}
+            QLabel {{background:transparent;color:{c['muted'].name()};}}
+            QPushButton {{padding:8px 10px;}}
+            QListWidget, QListWidget::item {{background:transparent;border:0;padding:0;outline:0;}}
+        """)
+
+    def present(self):
+        if not self.isVisible() and self.search.isVisible():
+            preview = getattr(self.owner, "_poster_preview", None)
+            if preview:
+                preview.dismiss()
+            self.prepare()
+            self.show()
+            self.raise_()
+            QApplication.instance().installEventFilter(self)
+            self.changed()
+
+    def changed(self):
+        if self.isVisible():
+            super().changed()
+        elif self.search.text():
+            self.present()
+
+    def render(self, entries):
+        super().render(entries)
+        self.reposition()
+
+    def reposition(self):
+        parent = self.parentWidget()
+        anchor = self.search.mapTo(parent, QPoint(0, self.search.height() + 6))
+        width = min(parent.width() - 24, max(500, self.search.width()))
+        height = min(parent.height() - anchor.y() - 12,
+                     132 + self.row_height * min(5, max(1, self.results.count())))
+        self.setGeometry(min(anchor.x(), parent.width() - width - 12), anchor.y(), width, height)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.KeyPress and watched is self.search:
+            key = event.key()
+            if key == Qt.Key_Escape:
+                self.hide()
+                return True
+            if key in (Qt.Key_Down, Qt.Key_Up):
+                count = self.results.count()
+                if count:
+                    step = 1 if key == Qt.Key_Down else -1
+                    self.results.setCurrentRow((self.results.currentRow() + step) % count)
+                return True
+        elif kind == QEvent.MouseButtonPress and isinstance(watched, QWidget):
+            if (watched is not self.search and not self.search.isAncestorOf(watched)
+                    and watched is not self and not self.isAncestorOf(watched)):
+                self.hide()
+        elif kind in (QEvent.Move, QEvent.Resize) and watched in (self.search, self.parentWidget()):
+            self.reposition()
+        elif (kind == QEvent.WindowDeactivate and watched is self.owner
+              or watched is self.search and (kind == QEvent.Hide or
+                  kind == QEvent.FocusOut and event.reason() != Qt.PopupFocusReason)):
+            self.hide()
+        return False
+
+    def hideEvent(self, event):
+        if self.session is not None:
+            QApplication.instance().removeEventFilter(self)
+            self.closed()
+            self.search.setText("")  # Discard undo history and update the clear button.
+            self.search.clearFocus()
+        super().hideEvent(event)
+
+    def accept(self):
+        self.hide()
+
+    def reject(self):
+        self.hide()

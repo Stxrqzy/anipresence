@@ -55,9 +55,9 @@ def verify_files(folder):
         "src.ui.dashboard", "src.ui.dialogs", "src.ui.experience", "src.ui.sidebar", "src.ui.account_transition",
         "src.ui.insights", "src.ui.music",
         "src.ui.smart_search", "src.ui.theme_portable", "sqlite3",
-        "src.core.privacy", "src.core.arcs", "src.core.integrations",
-        "src.ui.incognito", "src.ui.arcs", "src.ui.marketplace", "src.ui.touch",
-        "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.anime.tmdb_arcs",
+        "src.core.privacy", "src.ui.shortcuts", "src.core.integrations",
+        "src.ui.incognito", "src.ui.trailer", "src.ui.marketplace", "src.ui.touch",
+        "src.anime.details", "src.ui.details", "src.ui.cinema_details",
         "src.core.extension_registry", "src.core.extension_developer", "src.core.extension_updates",
         "src.browser.official", "src.core.anime_hub", "src.core.continuity", "src.core.timeline",
         "src.core.local_players", "src.ui.anime_hub", "src.ui.cinema_cast", "src.ui.extension_studio",
@@ -78,20 +78,27 @@ def verify_files(folder):
                  "src.ui.instance", "src.ui.marketplace_install", "src.core.marketplace",
                  "src.ui.creative", "src.core.creative", "src.ui.extension_health",
                  "src.ui.extension_builder", "anipresence_sdk.builder", "src.core.migrations.custom_sites"}
+    ecosystem.update({"src.ui.featured", "src.ui.overview_rows", "src.ui.notification_report",
+                      "src.ui.poster_preview", "src.core.weekly_report", "src.ui.mini_companion",
+                      "src.ui.theme_editor", "src.ui.quick_search", "src.ui.notification_service",
+                      "src.ui.theme_portable", "src.ui.notifications", "src.core.notifications",
+                      "src.core.dashboard", "src.core.backup", "src.core.backup_schema",
+                      "src.core.migrations.backup_v1", "src.core.migrations.documents_v1"})
     expected.update(ecosystem)
     assert expected <= set(archive.toc), f"Missing frozen modules: {expected-set(archive.toc)}"
     removed = {"src.core.guides", "src.ui.guides", "src.core.evidence", "src.ui.evidence",
+               "src.ui.arcs", "src.anime.tmdb_arcs", "src.core.arcs",
                "src.ui.timeline", "src.ui.franchise", "src.ui.spoilers", "src.ui.bookmarks", "src.ui.journal",
                "src.anime.reading", "src.browser.readers", "src.core.reading", "src.core.reading_session",
                "src.core.reading_tracker", "src.ui.reading"}
     assert not removed & set(archive.toc), "Removed feature in package"
     assert not {"numpy", "h2"} & set(archive.toc), "Unused optional modules in package"
     assert __version__ in archive.extract("src").co_consts, "Frozen version mismatch"
-    for module in (*ecosystem, "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.arcs",
+    for module in (*ecosystem, "src.anime.details", "src.ui.details", "src.ui.cinema_details", "src.ui.trailer",
                    "src.ui.ai_settings", "src.ui.tray_panel", "src.anime.recommendation_engine",
                    "src.ui.browse", "src.anime.taste", "src.anime.browse", "src.anime.anilist",
-                   "src.anime.tmdb_arcs", "src.anime.tmdb", "src.anime.music", "src.anime.skip",
-                   "src.core.arcs", "src.core.artwork",
+                   "src.ui.shortcuts", "src.anime.tmdb", "src.anime.music", "src.anime.skip",
+                   "src.ui.polish", "src.core.artwork",
                    "src.core.presence", "src.core.spoilers", "src.core.controller", "src.config",
                    "src.ui.presence_designer", "src.ui.app", "src.core.timeline", "src.core.integrations",
                    "src.core.extension_registry", "src.ui.marketplace", "src.ui.extension_studio",
@@ -115,6 +122,8 @@ def verify_files(folder):
     assert set(roots["community-stable"]["keys"]) == {"anipresence-registry-v1"}
     assert {p.stem for p in icons.glob("*.svg")} == set(packages()) | {"retrocrush-episodes"}
     assert list((folder / "_internal").rglob("qsvg.dll")), "Missing SVG support"
+    for file in ("QtWebView.pyd", "Qt6WebView.dll", "plugins/webview/qtwebview_webview2.dll"):
+        assert (folder / "_internal/PySide6" / file).is_file(), f"Missing trailer dependency: {file}"
     for relative in ("assets/integrations/LICENSE.txt", "docs/sdk/1.0.0/README.md",
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "assets/integrations/icons").glob("*.svg")],
                      *[str(p.relative_to(ROOT)) for p in (ROOT / "anipresence_sdk/schemas").glob("*.json")],
@@ -168,6 +177,13 @@ def launch(folder, output, layout, tab, *, upgrade=False):
     assert settings["update_feed_url"] == "https://api.github.com/repos/Stxrqzy/anipresence/releases/latest"
     assert settings["navigation_version"] == 3 and settings["current_tab"] == (0 if upgrade and tab == 7 else tab)
     assert settings["navigation_layout"] == ("top" if layout == "modern" else "sidebar")
+    layout_settings = settings["dashboard_layouts"]["local"]
+    discovery = {"recommendations", "trending"}
+    assert discovery <= set(layout_settings["order"])
+    if upgrade:
+        assert discovery <= set(layout_settings["hidden"]), "Legacy dashboard enabled new online rows"
+    else:
+        assert discovery.isdisjoint(layout_settings["hidden"]), "New dashboard missing discovery rows"
     with closing(sqlite3.connect(data / "private.sqlite3")) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='reading_sessions'").fetchone()
@@ -346,7 +362,10 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         "custom_sites": sites if version == "4.1.3" else [],
         **({"navigation_layout": "top", "cinematic_style": "diagonal",
             "dashboard_order": ["watching", "hero"], "dashboard_hidden": ["upcoming"]}
-           if version == "4.2.4" else {}),
+           if version in ("4.2.4", "4.2.5") else {}),
+        **({"episode_views": {"local": "grouped"}, "tmdb_arc_airing_hours": 5,
+            "hotkey_toggle": "Ctrl+Alt+W", "mini_companion": {"pinned": True}}
+           if version == "4.2.5" else {}),
     }), encoding="utf-8")
     old = run_application(previous, profile, version)
     before = json.loads(config.read_bytes())
@@ -363,7 +382,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
                 WHERE collection='integrations' ORDER BY identity""").fetchall()
 
     records = inventory()
-    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3", "4.2.4")
+    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3", "4.2.4", "4.2.5")
     assert len(records) == (16 if preserve_private else 17)
     if preserve_private:
         from src.core.private_store import PrivateStore
@@ -393,10 +412,16 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         assert upgraded_secrets.pop("gemini_keys", {}) == {}
         assert upgraded_secrets == secrets
         assert after["ui_layout"] == "cinema"
-        if version == "4.2.4":
+        if version in ("4.2.4", "4.2.5"):
             assert before["navigation_layout"] == after["navigation_layout"] == "top"
             assert before["cinematic_style"] == after["cinematic_style"] == "diagonal"
             assert before["dashboard_layouts"] and before["dashboard_layouts"] == after["dashboard_layouts"]
+        if version == "4.2.5":
+            assert after["hotkey_toggle"] == "Ctrl+Alt+W" and after["mini_companion"]["pinned"]
+            # Opening an existing profile need not rewrite it until a setting changes.
+            from src.config import ConfigManager
+            current = ConfigManager(config).data
+            assert not hasattr(current, "episode_views") and not hasattr(current, "tmdb_arc_airing_hours")
         rows = inventory()
         assert [(key, rev, json.loads(raw)) for key, rev, raw in rows if not key.startswith("local-site-")] == target
         if preserve_private:
@@ -424,6 +449,7 @@ def main():
     parser.add_argument("--v422-directory", type=Path, help="Extracted 4.2.2 application for Bridge upgrade")
     parser.add_argument("--v423-directory", type=Path, help="Extracted 4.2.3 application for navigation upgrade")
     parser.add_argument("--v424-directory", type=Path, help="Extracted 4.2.4 application for dashboard upgrade")
+    parser.add_argument("--v425-directory", type=Path, help="Extracted 4.2.5 application for workspace upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -453,6 +479,8 @@ def main():
             report["navigation_upgrade"] = check_release_feed_profile(args.v423_directory.resolve(), folder, output, "4.2.3")
         if args.v424_directory:
             report["dashboard_upgrade"] = check_release_feed_profile(args.v424_directory.resolve(), folder, output, "4.2.4")
+        if args.v425_directory:
+            report["workspace_upgrade"] = check_release_feed_profile(args.v425_directory.resolve(), folder, output, "4.2.5")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

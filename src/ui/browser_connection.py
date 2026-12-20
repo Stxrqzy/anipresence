@@ -274,8 +274,4 @@ class ConnectionCard(QFrame):
             QFrame#connectionCard QLabel#connectionState {{ color: {ink}; font-size: 21px; font-weight: 700; }}
             QFrame#connectionCard QLabel#connectionBrowser {{ color: {c['muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; }}
             QFrame#connectionCard QLabel#connectionDetail {{ color: {c['muted']}; font-size: 12px; }}
-            QFrame#connectionCard QPushButton {{ background: {c['background']}; color: {c['text']};
-                border: 1px solid {c['edge']}; border-radius: 15px; padding: 7px 14px; min-height: 18px; font-size: 13px; }}
-            QFrame#connectionCard QPushButton#repairConnection {{ background: {c['text']}; color: {c['background']}; font-weight: 600; }}
-            QFrame#connectionCard QPushButton:hover, QFrame#connectionCard QPushButton:focus {{ border-color: {ink}; }}
         """)

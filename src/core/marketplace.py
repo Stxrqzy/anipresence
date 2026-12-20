@@ -107,8 +107,8 @@ def resolve(manager, kind, identity, raw=None, cancel=None):
     parse_link(f"anipresence://install/{kind}/{identity}")
     checkpoint(cancel)
     if kind != "extension":
-        from .creative import builtins, encode
-        if (kind, identity) == ("preset", "spoiler-free"):
+        from .creative import RETIRED_PRESETS, builtins, encode
+        if kind == "preset" and identity in RETIRED_PRESETS:
             raise ValueError("This preset was retired. Choose Quiet Mode in the presence designer.")
         item = next((i for i in builtins() if (i["kind"], i["id"]) == (kind, identity)), None)
         if item:

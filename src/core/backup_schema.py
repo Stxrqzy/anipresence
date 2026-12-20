@@ -12,7 +12,7 @@ for kind, names in (
         (bool, "compact sidebar_hidden tv_mode controller_navigation dashboard_migrated spoiler_protection "
                "spoiler_synopsis spoiler_episode_titles spoiler_episode_images spoiler_episode_descriptions "
                "smooth_animations glass_effects spoiler_arc_names spoiler_arc_artwork spoiler_arc_descriptions"),
-        (dict, "dashboard_layouts spoiler_profiles taste_profiles franchise_orders mini_companion incognito_profiles episode_views"),
+        (dict, "dashboard_layouts spoiler_profiles taste_profiles franchise_orders mini_companion incognito_profiles episode_views shortcuts"),
         (list, "sidebar_order sidebar_hidden_pages dashboard_order dashboard_hidden"),
         (int, "tmdb_arc_airing_hours tmdb_arc_completed_days tmdb_arc_negative_hours")):
     PREFERENCE_TYPES.update(dict.fromkeys(names.split(), kind))
@@ -115,7 +115,7 @@ def _validate(value):
                 raise ValueError("Invalid soundtrack identity")
         elif collection == "reactions":
             from .timeline import validate_reaction
-            if identity != validate_reaction(body):
+            if identity != validate_reaction(body, legacy=True):
                 raise ValueError("Invalid reaction identity")
         elif collection == "playback":
             from .timeline import validate_record, Timeline
@@ -132,10 +132,8 @@ def _validate(value):
                     or len({c["id"] for c in cycles}) != len(cycles) or body.get("current") not in {c["id"] for c in cycles}):
                 raise ValueError("Invalid viewing cycles")
         elif collection == "arcs":
-            from .arcs import validate
-            validate(body)
-            if identity != str(body["anilist_id"]):
-                raise ValueError("Invalid arc correction identity")
+            from .migrations.documents_v1 import validate_arc_correction
+            validate_arc_correction(identity, body)
         elif collection == "integrations":
             from .integrations import validate
             from .migrations.native_v400 import historical

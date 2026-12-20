@@ -1,16 +1,82 @@
 """Compact navigation embedded in the draggable title bar."""
 from PySide6.QtCore import Qt, QEvent, QEasingCurve, QVariantAnimation, QPoint, QRectF
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
 from ..logo import OrbitWordmark
 from .experience import navigation_order
 from .library import StatusMenu
 from .modern import navigation_icon
-from .sidebar import colors, font, avatar
+from .quick_search import SearchPanel
+from .sidebar import colors, avatar
+
+
+def motion_enabled(owner):
+    data = owner.cfg.data
+    return data.smooth_animations and data.performance_profile != "low"
+
+
+class SearchField(QLineEdit):
+    def __init__(self, owner):
+        super().__init__()
+        self.owner = owner
+        self.setObjectName("topbarSearch")
+        self.setAccessibleName("Search anime, commands, settings, or collections")
+        self.setMinimumWidth(145)
+        self.setMaximumWidth(400)
+        self.panel = SearchPanel(owner, self)
+        self.shortcut = ""
+        self.magnifier = None
+        self.palette_key = None
+
+    def configure(self):
+        from .shortcuts import bindings
+        self.shortcut = bindings(self.owner.cfg.data, self.owner._HOTKEY_CONFIG.values())["search"]
+        self.setToolTip(" · ".join(filter(None, (self.accessibleName(), self.shortcut))))
+        self.update_placeholder()
+        c = colors(self.owner)
+        key = tuple(color.name() for color in c.values())
+        if key != self.palette_key:
+            self.palette_key = key
+            icon = navigation_icon(1, c["muted"].name())
+            if self.magnifier is None:
+                self.magnifier = self.addAction(icon, QLineEdit.LeadingPosition)
+                self.magnifier.triggered.connect(self.focus_search)
+            else:
+                self.magnifier.setIcon(icon)
+            self.panel.apply_theme(c)
+
+    def update_placeholder(self):
+        available = self.width() - 78
+        labels = ["Search anime…", "Search…"]
+        if self.shortcut:
+            labels = [f"{label}    {self.shortcut}" for label in labels] + labels
+        self.setPlaceholderText(next((text for text in labels
+                                      if self.fontMetrics().horizontalAdvance(text) <= available), "Search…"))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_placeholder()
+
+    def focus_search(self):
+        self.setFocus(Qt.ShortcutFocusReason)
+        self.selectAll()
+        self.panel.present()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if event.reason() not in (Qt.ActiveWindowFocusReason, Qt.PopupFocusReason):
+            self.panel.present()
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if event.button() == Qt.LeftButton:
+            self.panel.present()
 
 
 class IconButton(QAbstractButton):
+    lift = 0.
+
     def __init__(self, owner, caption, icon, action):
         super().__init__()
         self.owner = owner
@@ -33,8 +99,7 @@ class IconButton(QAbstractButton):
             p.drawLine(40, 20, 44, 24)
             p.drawLine(44, 24, 48, 20)
         else:
-            lookup = self.symbol == "search"
-            if lookup or (self.hasFocus() and not self.isCheckable()):
+            if self.hasFocus() and not self.isCheckable():
                 p.setBrush(c["surface"])
                 p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 4, -1, -4), 11, 11)
             ink = c["text"] if self.isChecked() or self.underMouse() else c["muted"]
@@ -42,16 +107,14 @@ class IconButton(QAbstractButton):
                 ink = c["accent"]
             key = (self.symbol, ink.name())
             if key != getattr(self, "_icon_key", None):
-                self.setIcon(navigation_icon(1 if lookup else self.symbol, ink.name()))
+                self.setIcon(navigation_icon(self.symbol, ink.name()))
                 self._icon_key = key
-            x = 10 if lookup else (self.width() - 21)//2
-            self.icon().paint(p, x, 11, 21, 21)
-            if lookup and self.width() >= 180:
-                p.setPen(c["muted"])
-                p.setFont(font(self, 13))
-                p.drawText(38, 27, "Search anime…")
-                p.setFont(font(self, 11, True))
-                p.drawText(self.width()-47, 26, "Ctrl K")
+            p.save()
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.translate(self.width()/2, 22 - 2*self.lift)
+            p.scale(1 + .14*self.lift, 1 + .14*self.lift)
+            self.icon().paint(p, -11, -11, 22, 22)
+            p.restore()
             if self.symbol == 14 and "·" in self.owner.notifications_button.text():
                 p.setBrush(c["accent"])
                 p.setPen(Qt.NoPen)
@@ -61,6 +124,39 @@ class IconButton(QAbstractButton):
                 p.setPen(Qt.NoPen)
                 p.drawEllipse(23, 6, 8, 8)
         p.end()
+
+
+class NavigationButton(IconButton):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setCheckable(True)
+        self.motion = QVariantAnimation(self)
+        self.motion.setEasingCurve(QEasingCurve.OutCubic)
+        self.motion.setDuration(150)
+        self.motion.valueChanged.connect(self.set_lift)
+        self.pressed.connect(self.animate)
+        self.released.connect(self.animate)
+        self.toggled.connect(self.animate)
+
+    def set_lift(self, value):
+        self.lift = value
+        self.update()
+
+    def reset_motion(self):
+        self.motion.stop()
+        self.set_lift(0.)
+
+    def animate(self):
+        if not self.isVisible() or not motion_enabled(self.owner):
+            self.reset_motion()
+            return
+        target = (-.7 if self.isDown() else 1. if self.underMouse() or self.hasFocus()
+                  else .45 if self.isChecked() else 0.)
+        self.motion.stop()
+        if target != self.lift:
+            self.motion.setStartValue(self.lift)
+            self.motion.setEndValue(target)
+            self.motion.start()
 
 
 class Navigation(QWidget):
@@ -74,10 +170,9 @@ class Navigation(QWidget):
         self.buttons = {}
         for i, title in enumerate(owner._page_names):
             icon = {7: 9, 8: 13}.get(i, i)
-            button = IconButton(owner, title, icon, lambda checked=False, index=i: owner._navigate(index))
+            button = NavigationButton(owner, title, icon, lambda checked=False, index=i: owner._navigate(index))
             button.setParent(self)
             button.installEventFilter(self)
-            button.setCheckable(True)
             self.buttons[i] = button
         self.active = self.hover = -1
         self.lines = {}
@@ -101,8 +196,7 @@ class Navigation(QWidget):
             self.update()
             return
         target = (self.order.index(index) + .5) * self.cell
-        if (animate and self.owner.cfg.data.smooth_animations
-                and self.owner.cfg.data.performance_profile != "low"
+        if (animate and motion_enabled(self.owner)
                 and self.isVisible() and name in self.lines):
             animation.setStartValue(self.lines[name])
             animation.setEndValue(target)
@@ -119,13 +213,23 @@ class Navigation(QWidget):
             if hasattr(self, "order"):
                 self.move_line("active", index)
 
-    def configure(self, width):
+    def reset_motion(self):
+        for button in self.buttons.values():
+            button.reset_motion()
+        if hasattr(self, "order"):
+            self.move_line("active", self.active, False)
+            self.move_line("hover", -1, False)
+
+    def configure(self, width, available):
         cfg = self.owner.cfg.data
         order = [i for i in navigation_order(cfg, top=True) if i not in cfg.sidebar_hidden_pages]
         order += [7, 5]
-        if width < 780:
-            order = order[:max(1, (width-365)//34)]
+        order = order[:max(1, available//34)]
         cell = 56 if width >= 1640 else 46 if width >= 1120 else 38 if width >= 780 else 34
+        # Give the query another 80 px before widening the icon cells.
+        cell = min(cell, max(34, (available - 80)//len(order)))
+        if not motion_enabled(self.owner):
+            self.reset_motion()
         if getattr(self, "order", None) == order and self.cell == cell:
             return
         self.order, self.cell = order, cell
@@ -140,6 +244,10 @@ class Navigation(QWidget):
         self.move_line("hover", -1)
 
     def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Enter, QEvent.Leave, QEvent.FocusIn, QEvent.FocusOut):
+            obj.animate()
+        elif event.type() == QEvent.Hide:
+            obj.reset_motion()
         if event.type() == QEvent.Enter and hasattr(self, "order"):
             self.hover = next(i for i, b in self.buttons.items() if b is obj)
             self.move_line("hover", self.hover)
@@ -177,7 +285,7 @@ class TopBar:
         self.logo.setToolTip("About AniPresence")
         self.logo.mousePressEvent = lambda _: owner._on_about()
         self.nav = Navigation(owner)
-        self.search = IconButton(owner, "Search anime · Ctrl+K", "search", owner._open_quick_search)
+        self.search = SearchField(owner)
         self.inbox = IconButton(owner, "Notifications", 14, owner._open_notifications)
         self.refresh = IconButton(owner, "Refresh AniList library", 12, owner.library_refresh_btn.click)
         self.more = IconButton(owner, "More actions and pages", 15, self.menu)
@@ -187,10 +295,16 @@ class TopBar:
         self.trailing = [self.inbox, self.refresh, self.more, self.profile]
         header = owner._header_layout
         for i, widget in enumerate(self.leading):
-            header.insertWidget(i, widget)
+            header.insertWidget(i, widget, 7 if widget is self.search else 0)
         for i, widget in enumerate(self.trailing):
             header.insertWidget(header.indexOf(owner.discord_chip)+1+i, widget)
         self.mode = None
+
+    def focus_search(self):
+        if not self.search.isVisible():
+            return False
+        self.search.focus_search()
+        return True
 
     def reflow(self):
         w = self.owner
@@ -207,11 +321,21 @@ class TopBar:
         self.logo.configure(w.cfg.data.accent, w._applied_theme)
         self.logo.setFixedSize(157 if width >= 1300 else 114 if width >= 1000 else 40, 46)
         self.logo.setVisible(width >= 720)
-        self.nav.configure(width)
-        self.search.setFixedWidth(240 if width >= 1600 else 187 if width >= 1300 else 40)
-        self.search.setVisible(width >= 700)
+        self.search.configure()
         self.inbox.setVisible(width >= 920)
         self.refresh.setVisible(width >= 1110)
+        # Preserve room for the editor and a draggable gap, including when a
+        # connection chip gains its full caption or the window controls change.
+        header = w._header_layout
+        margins = header.contentsMargins()
+        available = width - margins.left() - margins.right() - 20
+        for i in range(header.count()):
+            item = header.itemAt(i)
+            if item.widget() is not self.nav:
+                available -= item.minimumSize().width()
+                if not item.isEmpty():
+                    available -= header.spacing()
+        self.nav.configure(width, available)
         self.update_actions()
 
     def update_actions(self):
@@ -230,10 +354,11 @@ class TopBar:
             if i not in self.nav.order:
                 menu.addAction(title, lambda checked=False, index=i: w._navigate(index))
         menu.addSeparator()
-        for widget in (self.search, self.inbox, self.refresh):
+        for widget in (self.inbox, self.refresh):
             if widget.isHidden():
                 menu.addAction(widget.accessibleName(), widget.click)
         menu.addAction(w.incognito_button.text(), w._open_incognito)
+        menu.addAction("Mini-player", w._open_mini_companion)
         menu.addAction("Customize dashboard", w._cinema_overview.customize)
         menu.addSeparator()
         menu.addAction("Switch to sidebar", lambda: w.experience.navigation.setCurrentIndex(0))

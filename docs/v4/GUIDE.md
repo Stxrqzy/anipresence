@@ -1,10 +1,10 @@
-# AniPresence 4.2.5
+# AniPresence 4.3.0
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
 installation once. The former default feed migrates to the main repository.
 
-## First steps in 4.2
+## First steps in 4.3
 
 - Exit from the tray before upgrading. Reload Bridge 2.2.3 and refresh open
   tabs. All profiles now open in Cinema. Check [migration and recovery](MIGRATION.md)
@@ -24,7 +24,27 @@ workspace. Hover over an icon for its page name. The accent line marks the
 current page. Turn off smooth animations to keep both indicators stationary
 between selections. On small screens, open **More actions** (⋮) to reach
 additional pages, Incognito, dashboard customization and the sidebar switch.
-**Ctrl+K** opens search in either layout.
+**Ctrl+K** focuses the editable search bar or opens the sidebar's search
+dialog. Local matches appear as you type. Use **↑ / ↓** and **Enter** to
+open a result, or **Esc** to dismiss. Start a query with `>` for commands
+or select `@anime`, `@settings`, `@queue` or `@collections` for local search.
+Ordinary queries of two or more characters also search AniList after a pause.
+
+Use **Settings → Keyboard shortcuts** to change these defaults. Select a
+shortcut, press the new combination or press **Esc** to cancel. Conflicts
+are shown in Settings. Reset restores both in-app and global shortcuts.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+1 through Ctrl+6 | Overview, Browse, History, Library, Statistics, Settings |
+| Ctrl+M | Open the mini-player |
+| Ctrl+J | Open Notifications |
+| Ctrl+Shift+D | Edit Discord presence |
+
+Pin the mini-player with **Always on top**. Pause, resume, drag the time
+slider or skip ten seconds in either direction. Playback commands require
+one matching browser player through Bridge. Seeking leaves unwatched gaps
+in measured progress. **Pause tracking** pauses detection.
 
 Left-click the Windows tray icon for a compact view of the active account,
 playback, Discord status and AniList sync. Choose the account at the top to
@@ -37,7 +57,10 @@ window. Right-click opens the native menu.
 
 ## Personalize your workspace
 
-- Open **Overview → Edit widgets**. Use the arrows to reorder widgets or
+- On Overview, use the arrows to browse featured titles and horizontal rows.
+  Starting playback brings that anime to the front. Use **Edit widgets**
+  to add **Personalized Recommendations** or **Currently Trending** to an
+  older layout. Drag a widget by its handle, use the arrows to move it or
   choose **Hide**. **Add widget** restores a hidden section. **Options**
   lets you pin a section to the top and change its size or density where
   supported. Pinned widgets move within their own group. Choose **Save**
@@ -52,13 +75,43 @@ window. Right-click opens the native menu.
   tint under **Backdrop style**. The background clears when playback clears
   and stays off in Incognito, OLED and Low resource mode. **Frosted glass**
   and **Smooth transitions** control panels and movement separately.
+  A [custom theme](CREATIVE.md) can supply a wallpaper in place of playback
+  artwork. **Reset** beside Wallpaper restores the playback setting.
 - Browse, Library, Related and More Like This use the same poster controls.
   Click the frosted corner button or press **Space** on a focused poster
-  to change its list status.
+  to change its list status. Hover briefly or press **P** to preview a
+  poster. Open details, watch a trailer when available or add it to a queue.
+
+## Episodes and trailers
+
+Open an anime and select a range such as **1–50** or **51–100**. The final
+group contains the remaining episodes. Enter an episode number and press
+**Enter** to jump to its group, or filter by a known title. Episode groups
+replace the story arc view. List and grid views use the same ranges.
+
+**Trailer** opens a YouTube or Dailymotion player using Microsoft Edge WebView2
+on Windows. Choose **Open in browser** if the provider restricts embedding.
+The app uses the browser directly when the embedded view is unavailable.
+
+## Notifications and weekly reports
+
+Open **Notifications → Upcoming** for local broadcast times and countdowns.
+Refresh your AniList library for updated dates. Premiere alerts use scheduled
+first episodes from Watching and Planning. In preferences, choose categories,
+the premiere notice period, desktop alerts, hidden previews and quiet hours.
+
+**Weekly report** opens the last completed Monday–Sunday week. Use **Next**
+for this week or **Previous** for earlier weeks. The report uses measured
+playback on this device, with daily totals, a comparison to the same days
+last week and leading titles where available. Imported list progress and
+estimated episode durations do not add watch time.
 
 ## Discord connection
 
 Click the Discord indicator or open **Settings → Detection & Discord**.
+Press **Ctrl+Shift+D** to preview draft text, artwork, buttons and timers
+with sample anime or current playback. Choose a playback state to edit,
+then **Apply design** to use the design on the next playback update.
 Enable presence and enter the numeric Application ID for Discord desktop.
 **Connected** means that the local connection is ready. The last delivery
 time appears after an activity is acknowledged. Discord's activity privacy
@@ -95,7 +148,7 @@ Incognito is blocking presence. Repair respects that privacy setting.
 
 1. Exit AniPresence, including its tray process. Keep a copy of the entire
    `%APPDATA%\AniPresence` directory before installing.
-2. Start 4.2. It prepares every account before starting detection or sync.
+2. Start 4.3. It prepares every account before starting detection or sync.
    Anime records stay active. Reading records, original mixed records and pending
    reading jobs move to `legacy/reading-v1.sqlite3`. Changed reading preferences
    go to `legacy/preferences-v1.json`. No AniList reading list is changed.

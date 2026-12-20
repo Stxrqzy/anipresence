@@ -47,10 +47,6 @@ class DiagnosticsDialog(QDialog):
             QDialog#browserDialog QLabel {{ background: transparent; color: {c['text']}; font-size: 14px; }}
             QDialog#browserDialog QLabel#cardHeading {{ font-weight: 700; font-size: 18px; }}
             QDialog#browserDialog QLabel#subLabel {{ color: {c['muted']}; font-size: 13px; }}
-            QDialog#browserDialog QPushButton#footerAction {{ color: {c['text']}; background: {c['surface']};
-                border: 1px solid {c['edge']}; border-radius: 14px; padding: 8px 14px; }}
-            QDialog#browserDialog QPushButton#footerAction:hover, QDialog#browserDialog QPushButton#footerAction:focus {{
-                border-color: {c['accent']}; }}
         """)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 16)

@@ -310,7 +310,9 @@ class ExtensionsPage(QWidget):
         from .theme_art import page_title_style
         self.ink = palette(self.owner)
         c = {key: color.name() for key, color in self.ink.items()}
-        panel = surface(c["surface"], self.owner._applied_theme == "light") if enabled(self.owner) else c["surface"]
+        from .theme_art import effects
+        style = effects(self.owner.cfg.data)
+        panel = surface(c["surface"], self.owner._applied_theme == "light", style["opacity"]) if enabled(self.owner) else c["surface"]
         self.symbol.setPixmap(navigation_icon(9, c["highlight"]).pixmap(38, 38))
         self.install_local.setIcon(navigation_icon(8, c["highlight"]))
         self.restore_button.setIcon(navigation_icon(2, c["muted"]))
@@ -333,28 +335,10 @@ class ExtensionsPage(QWidget):
             QWidget#extensionsPage QTabBar::tab:selected {{ color:{c['highlight']}; background:{c['surface']}; }}
             QWidget#extensionsPage QTabBar::tab:selected:focus {{ border-color:{c['highlight']}; }}
             QWidget#extensionsPage QFrame#panel, QWidget#extensionsPage QTableView {{
-                background:{panel}; border:none; border-radius:{PANEL_RADIUS}px; outline:0; }}
+                background:{panel}; border:none; border-radius:{min(PANEL_RADIUS, style["radius"])}px; outline:0; }}
             QWidget#extensionsPage QHeaderView {{ background:{c['surface']}; border:none; }}
             QWidget#extensionsPage QHeaderView::section {{ background:{c['surface']}; color:{c['muted']};
                 font-weight:600; padding:11px 12px; border:none; }}
-            QWidget#extensionsPage QPushButton, QWidget#extensionsPage QComboBox,
-            QWidget#extensionsPage QSpinBox, QWidget#extensionsPage QLineEdit {{
-                min-height:{36 if self.owner.cfg.data.tv_mode or self.owner.cfg.data.touch_mode == 'always' else 30}px;
-                padding:3px 14px; border-radius:17px; }}
-            QWidget#extensionsPage QSpinBox QLineEdit {{ min-height:0; border:none; padding:0; background:transparent; }}
-            QWidget#extensionsPage QComboBox {{ padding-right:28px; }}
-            QWidget#extensionsPage QPushButton#extensionAction {{
-                background:{c['surface']}; color:{c['text']}; border:1px solid {c['edge']}; }}
-            QWidget#extensionsPage QPushButton#extensionAction:hover {{ border-color:{c['highlight']}; }}
-            QWidget#extensionsPage QPushButton#primaryAction {{
-                background:{c['accent']}; color:white; border:1px solid {c['accent']}; font-weight:600; }}
-            QWidget#extensionsPage QPushButton#primaryAction:hover {{ border-color:{c['highlight']}; }}
-            QWidget#extensionsPage QPushButton#extensionAction:disabled,
-            QWidget#extensionsPage QPushButton#primaryAction:disabled {{ color:{c['muted']}; background:{c['surface']};
-                border:1px solid {c['edge']}; }}
-            QWidget#extensionsPage QPushButton:focus, QWidget#extensionsPage QSpinBox:focus,
-            QWidget#extensionsPage QLineEdit:focus,
-            QWidget#extensionsPage QComboBox:focus {{ border:1px solid {c['highlight']}; }}
         """ + workspace_styles(self.ink))
         self.empty_icon.setPixmap(navigation_icon(TAB_ICONS[self.tab], c["highlight"]).pixmap(46, 46))
         self.list.viewport().update()

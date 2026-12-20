@@ -4,7 +4,7 @@ from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtWidgets import (QDialog, QWidget, QLabel, QVBoxLayout, QHBoxLayout,
                               QPushButton, QGraphicsBlurEffect)
 from .sidebar import colors
-from .polish import controls_qss
+from .theme_art import effects
 from ..logo import logo_pixmap
 
 
@@ -18,7 +18,7 @@ class DialogBackdrop(QWidget):
         if snapshot is not None:
             self.image.setPixmap(snapshot)
             self.image.setScaledContents(True)
-            blur = QGraphicsBlurEffect(self.image); blur.setBlurRadius(12)
+            blur = QGraphicsBlurEffect(self.image); blur.setBlurRadius(effects(owner.cfg.data)["blur"]*.24)
             self.image.setGraphicsEffect(blur)
         self.veil = QWidget(self)
         self.veil.setStyleSheet("background:rgba(5,4,14,145);")
@@ -63,21 +63,12 @@ class ReferenceDialog(QDialog):
     def refresh_style(self):
         c = colors(self.owner)
         accent = c["accent"].name()
-        self.setStyleSheet(controls_qss(self.owner._applied_theme, accent) + f"""
+        self.setStyleSheet(f"""
             QDialog#referenceDialog, QDialog#workspaceDialog, QDialog#quickSearchDialog {{
                 color:{c['text'].name()};background:transparent;}}
             QLabel {{background:transparent;color:{c['text'].name()};}}
             QLabel#dialogHeading {{font-size:23px;font-weight:700;}}
             QLabel#dialogSubtitle {{font-size:13px;color:{c['muted'].name()};}}
-            QPushButton {{background:{c['surface'].name()};color:{c['text'].name()};
-                border:1px solid {c['edge'].name()};border-radius:12px;padding:10px 14px;}}
-            QPushButton:hover {{border-color:{accent};}}
-            QPushButton:checked {{background:{c['accent'].darker(220).name()};color:white;border-color:{accent};}}
-            QPushButton#primaryAction {{background:{accent};color:white;border-color:{accent};font-weight:600;}}
-            QPushButton#dialogDismiss {{font-size:24px;padding:0;}}
-            QLineEdit, QComboBox {{background:{c['surface'].name()};color:{c['text'].name()};
-                border:1px solid {c['edge'].name()};border-radius:12px;padding:10px;min-height:22px;}}
-            QLineEdit:focus {{border-color:{accent};}}
             QListWidget {{background:transparent;color:{c['text'].name()};border:0;outline:0;}}
             QListWidget::item {{background:transparent;padding:0;}}
             QListWidget::item:selected {{background:{c['accent'].darker(180).name()};color:white;}}
@@ -109,7 +100,8 @@ class ReferenceDialog(QDialog):
         from .frost import enabled
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         c = colors(self.owner)
+        style = effects(self.owner.cfg.data)
         if enabled(self.owner):
-            c["background"].setAlpha(230 if self.owner._applied_theme == "light" else 222)
+            c["background"].setAlpha(160 + round(style["opacity"]*.95))
         p.setBrush(c["background"]); p.setPen(QPen(c["edge"].lighter(125),1.2))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(1,1,-1,-1),22,22)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1,1,-1,-1),style["radius"],style["radius"])

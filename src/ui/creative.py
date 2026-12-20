@@ -176,7 +176,7 @@ def _activate(owner, package):
     else:
         base = data["base"]
         changes = {"artwork_theme": base}
-        if (data["images"] or data.get("colors") or data.get("transparency")
+        if (data["images"] or data.get("colors") or data.get("transparency") or data.get("effects")
                 or package["name"] != base or data["accent"] != theme_portable.PALETTES[base]):
             directory = owner.cfg.path.parent / "creative" / owner._creative_store.owner
             definition = theme_portable.save_theme(dict(data, schema=1, name=package["name"]), directory)
@@ -323,7 +323,7 @@ class LibraryDialog(AccountDialog):
                                  f"{len(images)} custom images")
         elif self.kind == "preset":
             sample = dict(title="Sample Anime", episode=4, episodes_total=12, episode_title="An adventure",
-                          website="Streaming site", arc_name="First arc", arc_episode=4, arc_total=6)
+                          website="Streaming site")
             payload = presence.build_presence(sample, self.owner.cfg.data, data)
             self.example.setText(f"{payload['details']}\n{payload['state']}\n\nTimer: {data['timing']} · "
                                  f"{len(data['artwork'])} artwork overrides · "

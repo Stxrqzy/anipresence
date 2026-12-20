@@ -218,26 +218,11 @@ class BrowsePanel(QWidget):
     def apply_theme(self):
         from .sidebar import colors
         from .modern import navigation_icon
-        from .frost import enabled, translucent
         c = colors(self.window())
-        fill = translucent(c["surface"], 190) if enabled(self.window()) else c["surface"].name()
-        accent = c["accent"]
         if not hasattr(self, "search_icon"):
             self.search_icon = self.search.addAction(navigation_icon(1, c["muted"].name()), QLineEdit.LeadingPosition)
         self.search_icon.setIcon(navigation_icon(1, c["muted"].name()))
         self.filters_button.setIcon(navigation_icon(16, c["text"].name()))
-        self.filter_bar.setStyleSheet(f"""
-            QLineEdit#catalogueSearch, QComboBox, QPushButton {{
-                background: {fill}; color: {c['text'].name()};
-                border: 1px solid {c['edge'].name()}; border-radius: 19px;
-                min-height: 22px; padding: 8px 12px; font-weight: 600; font-size: 14px; }}
-            QLineEdit#catalogueSearch {{ font-weight: 400; font-size: 15px; }}
-            QComboBox {{padding: 8px 3px 8px 12px; combobox-popup: 0;}}
-            QComboBox::drop-down {{ width: 25px; border: none; }}
-            QComboBox QLineEdit {{ background:transparent; padding:0; border:none; color:{c['text'].name()}; }}
-            QComboBox:hover, QComboBox:focus, QLineEdit#catalogueSearch:focus, QPushButton:hover,
-            QPushButton:focus {{ border-color:{accent.name()}; }}
-        """)
 
     def filters(self):
         values = {key: control.currentData() for key, control in self.controls.items() if isinstance(control, QComboBox)}
@@ -324,6 +309,7 @@ class BrowsePanel(QWidget):
         key=self.library_key()
         if self.discovery_mode=="personal" and key!=self._library_key:
             self._library_key=key;self.generation+=1;self.started=False
+            self.loading = self.grid.loading = False
             self.entries=[];self.grid.clear();self.has_next=False;self.retry.hide()
             self.groups = {}
             self.section.clear()
@@ -359,7 +345,7 @@ class BrowsePanel(QWidget):
 
     def request(self, page):
         self.loading = True; self.retry.hide(); self.message.setText("Loading more anime…" if page>1 else "Searching AniList…")
-        self.grid.loading=True;self.grid.viewport().update()
+        self.grid.loading = True
         generation = self.generation; filters = self.filters()
         if self.discovery_mode=="personal":
             library=[dict(e) for e in self.window()._library_modern.entries]
@@ -414,7 +400,7 @@ class BrowsePanel(QWidget):
             if result.get("entries"):
                 self.window().ai_settings.generated(result)
         self.loading = False
-        self.grid.loading=False;self.grid.viewport().update()
+        self.grid.loading = False
         if result.get("error"):
             self.message.setText("Could not load anime: " + result["error"])
             self.retry.show()

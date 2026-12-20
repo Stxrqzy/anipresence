@@ -32,8 +32,17 @@
   and private Anime Universe ratings are not part of Gemini prompts.
 - **AniList:** lookup, catalogue and optional public favorite queries use
   AniList, including your public account name when looking up favorites.
+  Global search can send ordinary queries of two or more characters to
+  AniList. Commands (`>`) and scoped searches (`@`) stay local. Visible
+  discovery rows and poster previews can request catalogue data and artwork.
   Discord publishing, automatic progress and Incognito retain their own
   controls. The tray uses the desktop's existing playback and artwork state.
+- **Trailers:** selecting a trailer contacts YouTube or Dailymotion through
+  WebView2 or your browser. The provider receives ordinary web requests.
+  The embedded player uses a temporary local page on `127.0.0.1`.
+- **Weekly reports and themes:** reports use the active profile's local
+  measurements. Exported custom themes include selected wallpaper and other
+  artwork. Review these images before sharing a theme.
 - **Google:** only when enabled, the desktop sends selected anime IDs,
   titles, status, ratings, repeats, recent examples, metadata, favorite anime,
   characters and creators, genre feedback, weights and candidate data.

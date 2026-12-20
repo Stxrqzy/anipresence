@@ -67,7 +67,7 @@ def apply_icons(parent, light):
     for control in parent.findChildren(QPushButton):
         glyph = control.property("glyph")
         if glyph is not None:
-            color = "white" if control.objectName() == "chatPrimary" else violet if glyph == "sparkles" else ink
+            color = violet if glyph == "sparkles" else ink
             if (glyph, color) not in icons:
                 icons[glyph, color] = icon(glyph, color)
             control.setIcon(icons[glyph, color])
@@ -255,7 +255,8 @@ class ChatRail(QFrame):
             self.empty.setText("No matching chats" if query else "Your saved chats will appear here.")
 
 
-def stylesheet(theme, glass=False):
+def stylesheet(theme, glass=False, style=None):
+    style = style or {"opacity": 75, "radius": 19}
     light = theme == "light"
     ink, muted, accent = ("#251e35", "#6c617f", "#6b38c7") if light else ("#f6f4ff", "#aaa5bf", "#ba9aff")
     panel, rail, edge = ("#ffffff", "#fefeff", "#ded9e9") if light else ("#1a1926", "#151420", "#302e40")
@@ -263,15 +264,15 @@ def stylesheet(theme, glass=False):
         panel, rail = "#0e0e14", "#08080d"
     if glass:
         from .frost import surface
-        panel, rail = surface(panel, light), surface(rail, light)
+        panel, rail = surface(panel, light, style["opacity"]), surface(rail, light, style["opacity"])
     hover, selected = ("#f2edfa", "#ebe2ff") if light else ("#262337", "#352652")
     return f"""
-    QWidget {{ background: transparent; color: {ink}; font-size: 14px; }}
+    .QWidget, QLabel, QCheckBox, QPlainTextEdit {{ background: transparent; color: {ink}; font-size: 14px; }}
     QLabel {{ border: none; padding: 0; }}
-    QFrame#chatRail {{ background: {rail}; border: 1px solid {edge}; border-radius: 18px; }}
-    QFrame#chatReply, QLabel#chatLogo {{ background: {panel}; border: 1px solid {edge}; border-radius: 15px; }}
+    QFrame#chatRail {{ background: {rail}; border: 1px solid {edge}; border-radius: {style["radius"]}px; }}
+    QFrame#chatReply, QLabel#chatLogo {{ background: {panel}; border: 1px solid {edge}; border-radius: {min(15,style["radius"])}px; }}
     QLabel#chatLogo {{ border-radius: 12px; }}
-    QLabel#chatBubble, QPushButton#chatPrimary {{
+    QLabel#chatBubble {{
         color: white; background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #8954ef,stop:1 #6935cc);
         border-radius: 11px;
     }}
@@ -287,13 +288,6 @@ def stylesheet(theme, glass=False):
     QLabel#chatNotice {{ color: {accent}; font-size: 13px; }}
     QScrollArea, QPlainTextEdit {{ border: none; padding: 0; background: transparent; }}
     QPlainTextEdit {{ selection-background-color: #7043c9; selection-color: white; }}
-    QLineEdit, QPushButton, QComboBox {{
-        background: {panel}; color: {ink}; border: 1px solid {edge}; padding: 7px 10px;
-        min-height: 18px; border-radius: 10px; font-size: 13px;
-    }}
-    QComboBox {{ padding-right: 27px; }}
-    QComboBox QAbstractItemView, QMenu {{ background: {panel}; color: {ink}; }}
-    QPushButton {{ font-weight: 600; }}
     QFrame#chatRow, QFrame#chatCurrent {{ border-radius: 9px; }}
     QFrame#chatRow:hover {{ background: {hover}; }}
     QFrame#chatCurrent {{ background: {selected}; }}
@@ -301,12 +295,9 @@ def stylesheet(theme, glass=False):
         background: transparent; border: 1px solid transparent; padding: 0; min-height: 26px; font-weight: 500;
     }}
     QPushButton#chatChoice {{ text-align: left; padding-left: 7px; min-height: 36px; }}
-    QPushButton#chatTool:hover, QPushButton:hover, QComboBox:hover {{ background: {hover}; }}
-    QPushButton#chatPrimary {{ border: 1px solid transparent; padding: 0; min-height: 38px; font-size: 14px; }}
-    QPushButton#chatPrimary:hover {{ background: #8c57ee; }}
-    QPushButton#chatPrimary:disabled {{ background: #7144c3; }}
-    QPushButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {accent}; }}
-    QPushButton:disabled, QCheckBox, QComboBox:disabled {{ color: {muted}; font-size: 13px; }}
+    QPushButton#chatTool:hover {{ background: {hover}; }}
+    QPushButton#chatPrimary {{ padding: 0; min-height: 38px; }}
+    QCheckBox {{ color: {muted}; font-size: 13px; }}
     QPushButton::menu-indicator {{ image: none; width: 0; }}
     QScrollBar:vertical {{ background: transparent; width: 6px; margin: 0; }}
     QScrollBar::handle:vertical {{ background: {'#cec6dc' if light else '#48425c'}; min-height: 25px; border-radius: 3px; }}

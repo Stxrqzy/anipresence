@@ -196,6 +196,69 @@ def test_editor_drafts_and_live_account_switch(tmp_path, monkeypatch):
         window.deleteLater()
 
 
+def test_designer_inserts_at_selection_previews_draft_and_guards_invalid_profiles(owner):
+    from src.ui.presence_designer import PresenceDesigner
+    from src.core.presence import TOKENS
+    owner._library_modern = SimpleNamespace(entries=[])
+    owner._current_payload = {}
+    editor = PresenceDesigner(owner)
+    assert "Showing sample" in editor.preview_info.text()
+    assert not editor.enabled.isChecked()
+    insert = next(button for button in editor.findChildren(QPushButton)
+                  if button.accessibleName() == "Insert placeholder in title line")
+    actions = {a.data(): a for a in insert.menu().actions()}
+    assert set(actions) == {"{" + token + "}" for token in TOKENS}
+    editor.details.setText("On replace · {title}")
+    editor.details.setSelection(3, 7)
+    actions["{site}"].trigger()
+    assert editor.details.text() == "On {site} · {title}"
+    assert editor.preview.payload["details"].startswith("On Streaming site · ")
+    assert not owner.cfg.data.presence_design
+    editor.enabled.setChecked(True)
+    editor.save()
+    saved = owner.cfg.data.presence_design
+    editor.mode.setCurrentIndex(editor.mode.findData("paused"))
+    editor.state.setText("{unknown}")
+    assert not editor.apply_button.isEnabled() and "Paused · Status line" in editor.validation.text()
+    editor.mode.setCurrentIndex(0)
+    editor.details.setText("a" * 129)
+    assert "Title 128/128" in editor.preview_info.text()
+    editor.save()
+    assert owner.cfg.data.presence_design == saved
+    editor.revert()
+    assert editor.apply_button.isEnabled() and not editor.validation.text()
+    assert editor.details.text() == "On {site} · {title}"
+    editor.close()
+    editor.deleteLater()
+
+
+def test_designer_upgrades_only_editable_copies_and_keeps_custom_preset_bytes(owner):
+    from src.ui.presence_designer import PresenceDesigner
+    preset = dict(package("preset", "classic"), id="custom-old", publisher="local")
+    lines = preset["data"]["profiles"]
+    lines["watching"]["state"] = "{episode} · {arc_name} · Arc {arc_episode}/{arc_total}"
+    lines["rewatching"]["details"] = "{site} · {arc_progress}%"
+    raw = creative.encode(preset)
+    assert creative.encode(creative.decode(raw)) == raw
+    library.install(owner, preset, digest(preset))
+    owner.cfg.set(presence_design=preset["data"])
+    owner._library_modern = SimpleNamespace(entries=[])
+    owner._current_payload = {"title": "Example", "anilist_id": 1, "episode": 2}
+    owner.controller.presence_context = lambda _: {"progress": 1}
+    editor = PresenceDesigner(owner)
+    assert editor.presets.findData(":arc-tracker") < 0
+    assert editor.state.text() == "{episode}"
+    assert editor.preview.payload["state"] == "Episode 2"
+    assert owner.cfg.data.presence_design == preset["data"]
+    editor.presets.setCurrentIndex(editor.presets.findData("custom-old"))
+    editor.load_preset()
+    editor.save()
+    assert owner.cfg.data.presence_design["profiles"]["rewatching"]["details"] == "{site}"
+    assert creative.encode(library.installed_package(owner, "preset", "custom-old")) == raw
+    editor.close()
+    editor.deleteLater()
+
+
 def test_retired_sections_are_only_kept_for_portable_compatibility(owner):
     raw = package("layout", "balanced")
     retired = {"journals", "bookmarks"}
@@ -210,13 +273,13 @@ def test_retired_sections_are_only_kept_for_portable_compatibility(owner):
     exported = library._current(owner, "layout")
     assert retired.issubset(exported["hidden"])
     assert creative.encode(dict(raw, data=exported))
-    assert all(p["id"] != "spoiler-free" for p in creative.builtins())
+    assert all(p["id"] not in creative.RETIRED_PRESETS for p in creative.builtins())
 
 
 def test_install_update_apply_switch_and_remove(owner):
     theme = package("theme")
     theme["name"] = "Custom"
-    preset = package("preset", "arc-tracker")
+    preset = package("preset", "classic")
     preset["data"]["artwork"]["123"] = "https://images.example.com/custom.jpg"
     layout = package("layout", "minimal")
     layout["data"].update(pinned=["queue"], sizes={"hero": "large"}, densities={"queue": "compact"})

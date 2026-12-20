@@ -1,5 +1,39 @@
 # 4.x implementation and verification ledger
 
+## 4.3.0 · Overview, search and episodes
+
+- Checked editable top-bar search at 13 widths from 600 to 1770 px, including
+  keyboard selection, dismissal, privacy changes and late account results.
+  A separate regression covers opening search while a poster preview is pending.
+- Compared Browse, Library, History, anime details, the title bar and
+  Notifications in dark and light modes. Standard controls use a 40 px height
+  and matching font settings. Opened the dropdowns and compared their row
+  heights, fonts and selection styling. Navigation, touch targets and compact
+  icons retain their own sizing.
+- Checked carousel rotation, reduced motion, horizontal poster rows,
+  drag-and-drop drafts and saved account layouts. Inspected the first paint
+  and subsequent metadata refresh of a 130-episode title. A 1,200-episode
+  test covers 24 groups, including episodes 1151–1200.
+- Exercised a local player page using the Windows WebView2 backend and
+  checked trailer URL validation and browser fallback. External providers
+  decide whether an individual trailer can play in an embedded view.
+- Tested custom wallpaper storage and export, Incognito and OLED suppression,
+  shortcut recording and conflicts, mini-player command targeting, premiere
+  reminders, weekly measurements and Discord draft editing. Playback tests
+  use controlled player reports and local data.
+- Replayed upgrades from Classic, Modern and Cinema with HTTP requests
+  intercepted. Older dashboards that omit the discovery rows made no
+  requests to AniList at startup.
+- Passed 1,006 Python tests across five groups and 34 Node tests. Rechecked
+  the affected UI tests after aligning the expanded dropdown fonts.
+- Matched 324 extracted files against the build, checked 137 required frozen
+  modules and passed six startup scenarios. The 4.2.5 upgrade and restart
+  preserved saved layouts, credentials, shortcuts, private records and all
+  16 integrations. Both Bridge 2.2.3 archives matched clean builds.
+- Used Windows UI Automation to type a command in the packaged top bar,
+  save a dashboard edit, find the mini-player in Settings and open Library.
+  Confirmed a clean exit and the saved change in a disposable profile.
+
 ## 4.2.5 · Dashboard editing, Settings search and anime backgrounds
 
 - Compared Browse and Library at 13 widths from 600 to 1770 px. At 1680 px

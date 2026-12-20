@@ -17,8 +17,10 @@ def test_dashboard_legacy_migration_account_persistence(tmp_path):
     assert alice["order"][0] == "hero"
     assert "reading" not in alice["order"]
     assert "watching" in alice["hidden"]
+    assert {"recommendations", "trending"} <= set(alice["hidden"])
     bob = layout_for(cfg, "Bob")
     assert bob == preset()
+    assert {"recommendations", "trending"}.isdisjoint(bob["hidden"])
     minimal = preset("minimal")
     minimal["sizes"]["queue"] = "small"
     save_layout(cfg, "ALICE", minimal)

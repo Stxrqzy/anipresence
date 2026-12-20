@@ -28,6 +28,12 @@ def test_rejects_noncanonical_links(link):
         market.parse_link(link)
 
 
+@pytest.mark.parametrize("identity", ["arc-tracker", "spoiler-free"])
+def test_retired_presets_are_unavailable_without_network(identity):
+    with pytest.raises(ValueError, match="retired"):
+        market.resolve(None, "preset", identity)
+
+
 class Feed:
     def __init__(self, tmp_path):
         self.key = Ed25519PrivateKey.generate()

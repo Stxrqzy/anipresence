@@ -11,16 +11,42 @@ PROFILES = {
     "rewatching": {"details": "{title}", "state": "Rewatching · {episode}"},
     "spoiler": {"details": "{title}", "state": "{status} · Spoiler-free"},
 }
-ARC_TOKENS = ("arc_name", "arc_episode", "arc_total", "arc_progress")
-TOKENS = ("title", "episode", "episode_name", "site", "airing", "status", "progress", "total", *ARC_TOKENS)
+TOKENS = ("title", "episode", "episode_name", "site", "airing", "status", "progress", "total")
+_RETIRED = {"arc_name", "arc_episode", "arc_total", "arc_progress"}
+TEMPLATE_LIMIT = 256
+LINE_LIMIT = 128
 
 
-def validate_template(value):
-    if len(value) > 256:
-        raise ValueError("Keep each template under 256 characters.")
-    for _, field, spec, conversion in string.Formatter().parse(value):
-        if field is not None and (field not in TOKENS or spec or conversion):
+def validate_template(value, *, legacy=False):
+    if not isinstance(value, str) or len(value) > TEMPLATE_LIMIT:
+        raise ValueError(f"Use a template of at most {TEMPLATE_LIMIT} characters.")
+    try:
+        fields = list(string.Formatter().parse(value))
+    except ValueError as exc:
+        raise ValueError("Check the braces around each placeholder, for example {title}.") from exc
+    for _, field, spec, conversion in fields:
+        if field is not None and (spec or conversion or (field not in TOKENS and not (legacy and field in _RETIRED))):
             raise ValueError("Use only the listed placeholders, for example {title} or {episode}.")
+
+
+def upgrade_template(value):
+    """Remove retired clauses from an old design without changing the saved copy."""
+    if not isinstance(value, str) or "{arc_" not in value:
+        return value
+    # Validate even discarded clauses. Never hide an unknown or unsafe field.
+    validate_template(value, legacy=True)
+    kept = []
+    for clause in re.split(r"\s*[·|\n]\s*|\s+[—–-]\s+", value):
+        fields = {field for _, field, _, _ in string.Formatter().parse(clause)}
+        if fields & _RETIRED:
+            if not fields.intersection(TOKENS):
+                continue
+            # Preserve other placeholders sharing a line with the retired one.
+            clause = re.sub(r"(?:\bArc\s+)?(?<!\{)\{arc_(?:name|episode|total|progress)\}(?:%|/)?",
+                            "", clause).strip()
+        if clause:
+            kept.append(clause)
+    return " · ".join(kept)
 
 
 def artwork_url(value):
@@ -33,15 +59,10 @@ def artwork_url(value):
 
 
 def render_template(template, values):
+    template = upgrade_template(template)
     validate_template(template)
-    # Optional arc clauses disappear as a unit, including labels such as
-    # "Arc episode /" or "%" when no confident mapping/progress is available.
-    if any("{"+token+"}" in template for token in ARC_TOKENS):
-        clauses = re.split(r"\s*[·|\n]\s*|\s+[—–-]\s+", template)
-        template = " · ".join(clause for clause in clauses
-            if not any("{"+token+"}" in clause and values.get(token, "") == "" for token in ARC_TOKENS))
     rendered = template.format_map(values)
-    return " · ".join(part.strip() for part in rendered.split("·") if part.strip())[:128]
+    return " · ".join(part.strip() for part in rendered.split("·") if part.strip())[:LINE_LIMIT]
 
 
 def build_presence(data, config, design=None, now=None, mode=None):
@@ -84,9 +105,7 @@ def build_presence(data, config, design=None, now=None, mode=None):
         values = dict(title=title, episode=episode, episode_name=episode_name, site=data.get("website") or "",
                       airing=airing, status="Paused" if paused else "Rewatching" if data.get("rewatching") else "Watching",
                       progress="" if spoiler else str(data.get("episode") or ""),
-                       total="" if spoiler else str(data.get("episodes_total") or ""))
-        values.update({token: "" if spoiler or data.get(token) is None else str(data[token])
-                       for token in ARC_TOKENS})
+                      total="" if spoiler else str(data.get("episodes_total") or ""))
         defaults = PROFILES.get(profile, PROFILES["watching"])
         templates = (design.get("profiles") or {}).get(profile) or defaults
         if spoiler and templates == PROFILES["spoiler"]:
@@ -108,5 +127,5 @@ def build_presence(data, config, design=None, now=None, mode=None):
         details, state = title, "Paused" if paused else "Watching"
         cover = start = end = None
         buttons = [b for b in buttons if b["label"] == "Open AniList"]
-    return dict(details=details[:128], state=state[:128], large_image=cover or None, large_text=title[:128],
+    return dict(details=details[:LINE_LIMIT], state=state[:LINE_LIMIT], large_image=cover or None, large_text=title[:LINE_LIMIT],
                 start=start, end=end, buttons=buttons)

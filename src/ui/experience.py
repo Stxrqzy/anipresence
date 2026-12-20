@@ -161,7 +161,7 @@ class ExperienceSettings(QWidget):
         dashboard = QPushButton("Customize dashboard…")
         dashboard.clicked.connect(lambda: owner._cinema_overview.customize())
         body.addWidget(dashboard)
-        mini = QPushButton("Open floating mini companion"); mini.clicked.connect(owner._open_mini_companion)
+        mini = QPushButton("Open floating mini-player"); mini.clicked.connect(owner._open_mini_companion)
         body.addWidget(mini)
         backup = QPushButton("Backup & Restore"); backup.clicked.connect(owner._open_backup)
         body.addWidget(backup)

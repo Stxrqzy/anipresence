@@ -260,12 +260,14 @@ class AssistantPage(QWidget):
 
     def apply_theme(self):
         from .frost import enabled
+        from .theme_art import effects
         glass = enabled(self.owner)
-        if self.theme == self.owner._applied_theme and getattr(self, "_glass", None) == glass:
+        style = effects(self.owner.cfg.data)
+        if self.theme == self.owner._applied_theme and getattr(self, "_glass", None) == (glass, style):
             return
         self.theme = self.owner._applied_theme
-        self._glass = glass
-        self.setStyleSheet(stylesheet(self.theme, glass))
+        self._glass = glass, style
+        self.setStyleSheet(stylesheet(self.theme, glass, style))
         self.rail.light = self.theme == "light"
         self.spark.setPixmap(icon("sparkles", "#935cff").pixmap(32, 32))
         self.rail.search_icon.setIcon(icon(1, "#877d9a"))

@@ -5,10 +5,10 @@ from PySide6.QtCore import Qt, QRectF, QSize, QSignalBlocker
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QComboBox, QDialog, QLineEdit, QColorDialog, QFileDialog,
-                               QDialogButtonBox, QFormLayout, QSpinBox)
+                                QDialogButtonBox, QFormLayout, QSpinBox, QScrollArea, QFrame, QSlider)
 
-from .theme_art import PALETTES, theme_art, theme_definition, read_art, import_art
-from .theme_portable import COLOR_ROLES, TRANSPARENCY_ROLES, style_options
+from .theme_art import PALETTES, theme_art, theme_definition, read_art, import_art, wallpaper
+from .theme_portable import ART_ROLES, COLOR_ROLES, EFFECTS, TRANSPARENCY_ROLES, style_options
 from .v3_widgets import illustrated_surface
 
 
@@ -16,14 +16,23 @@ class ThemePreview(QWidget):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
-        self.setMinimumHeight(178)
+        self.setFixedHeight(178)
         self.setMinimumWidth(0)
 
     def paintEvent(self, event):
         e = self.editor
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
         colors = e.options.get("colors", {})
         p.fillRect(self.rect(), QColor(colors.get("background", self.palette().window().color())))
+        effects = e.options.get("effects", {})
+        art = e.images["wallpaper"]
+        if not art.isNull():
+            from .poster import draw_filled_pixmap
+            blur = 1 + effects.get("blur", 50) // 6
+            sample = art.scaled(max(1, self.width()//blur), max(1, self.height()//blur),
+                                Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            draw_filled_pixmap(p, QRectF(self.rect()), sample, 0)
         sidebar = QRectF(0, 0, 66, self.height())
         banner = QRectF(74, 0, self.width()-74, 90)
         for rect, role in ((sidebar, "sidebar"), (banner, "top_banner")):
@@ -38,13 +47,13 @@ class ThemePreview(QWidget):
         p.setPen(QColor(ink))
         p.drawText(banner.adjusted(16, 0, -10, 0), Qt.AlignVCenter, e.name.text() or "My theme")
         panel = QColor(colors.get("surface", "#ececf0" if light else "#16161a"))
-        panel.setAlphaF(1 - e.options.get("transparency", {}).get("panels", 0)/100)
+        panel.setAlphaF(effects.get("opacity", 75)/100)
         p.setPen(QColor(colors.get("border", "#888888")))
         p.setBrush(panel)
-        p.drawRoundedRect(QRectF(75, 98, self.width()-76, 76), 8, 8)
+        radius = effects.get("radius", 19)
+        p.drawRoundedRect(QRectF(85, 103, self.width()-101, 63), radius, radius)
         p.setPen(QColor(colors.get("muted", ink)))
-        p.drawText(QRectF(90, 102, self.width()-100, 60), Qt.TextWordWrap,
-                   "Your artwork, framed by quiet surfaces.\nPreview of the top banner and sidebar.")
+        p.drawText(QRectF(102, 103, self.width()-136, 63), Qt.AlignVCenter, "Glass preview")
         p.setPen(Qt.NoPen); p.setBrush(QColor(e.accent))
         p.drawRoundedRect(QRectF(12, 46, 42, 5), 2, 2)
         p.end()
@@ -58,20 +67,23 @@ class ThemeEditor(QDialog):
         owner.bridge.recent.connect(self.account_event)
         self.setObjectName("themeEditor")
         self.setWindowTitle("Customize theme")
-        self.resize(560, 590)
+        self.resize(600, min(770, self.screen().availableGeometry().height()-80))
         definition = theme_definition(owner.cfg.data)
         self.key = owner.cfg.data.artwork_theme if owner.cfg.data.artwork_theme.startswith("custom:") else ""
         self.base = definition.get("base", "Midnight Violet")
         self.accent = owner.cfg.data.accent
         self.options = style_options(definition)
-        self.paths = {role: definition.get(role, "") for role in ("top_banner", "sidebar")}
-        self.images = {role: theme_art(self.base, sidebar=role == "sidebar", custom=definition) for role in self.paths}
-        layout = QVBoxLayout(self); layout.setSpacing(12)
-        title = QLabel("Make it yours"); title.setObjectName("cardHeading"); layout.addWidget(title)
+        self.load_images(definition)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 16)
         self.name = QLineEdit(definition.get("name", "My theme") if self.key else "My " + self.base)
         self.name.setMaxLength(60); self.name.setAccessibleName("Theme name")
+        self.preview = ThemePreview(self); outer.addWidget(self.preview)
+        area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QFrame.NoFrame)
+        form = QWidget(); area.setWidget(form); outer.addWidget(area, 1)
+        layout = QVBoxLayout(form); layout.setSpacing(10)
+        layout.setContentsMargins(0, 8, 12, 8)
         layout.addWidget(QLabel("Theme name")); layout.addWidget(self.name)
-        self.preview = ThemePreview(self); layout.addWidget(self.preview)
         self.name.textChanged.connect(self.preview.update)
         row = QHBoxLayout()
         row.addWidget(QLabel("Fallback artwork"))
@@ -83,20 +95,32 @@ class ThemeEditor(QDialog):
         style = QPushButton("Colors && transparency…")
         style.clicked.connect(self.edit_style)
         layout.addWidget(style)
+        self.sliders = {}
+        for key, caption in (("opacity", "Glass opacity"), ("blur", "Blur intensity"), ("radius", "Corner radius")):
+            row = QHBoxLayout()
+            label = QLabel(caption); label.setMinimumWidth(120); row.addWidget(label)
+            slider = QSlider(Qt.Horizontal); slider.setRange(0, EFFECTS[key][1])
+            slider.setAccessibleName(caption); label.setBuddy(slider)
+            value = QLabel(); value.setMinimumWidth(52)
+            slider.valueChanged.connect(lambda n, k=key: self.change_effect(k, n))
+            row.addWidget(slider, 1); row.addWidget(value)
+            self.sliders[key] = slider, value
+            layout.addLayout(row)
         self.labels = {}
-        for role, title in (("top_banner", "Top banner"), ("sidebar", "Sidebar art")):
+        for role, title in (("wallpaper", "Wallpaper"), ("top_banner", "Top banner"), ("sidebar", "Sidebar art")):
             row = QHBoxLayout()
             label = QLabel(title); label.setMinimumWidth(80); row.addWidget(label)
             pick = QPushButton("Choose image…"); pick.clicked.connect(lambda checked=False, r=role: self.choose_image(r))
             pick.setAccessibleName("Choose " + title.lower()); row.addWidget(pick, 1)
-            reset = QPushButton("Reset"); reset.setToolTip("Use the fallback theme's artwork")
+            reset = QPushButton("Reset"); reset.setAccessibleName("Reset " + title.lower())
             reset.clicked.connect(lambda checked=False, r=role: self.reset_image(r)); row.addWidget(reset)
             layout.addLayout(row)
             self.labels[role] = QLabel(); self.labels[role].setWordWrap(True)
             self.labels[role].setObjectName("subLabel"); layout.addWidget(self.labels[role])
-        hint = QLabel("PNG, JPEG or WebP. Wide banners and portrait sidebars work best. Images are copied into AniPresence when saved.")
+        hint = QLabel("Wallpaper replaces the playback background. Reset it to follow playback again. "
+                      "Images (PNG, JPEG or WebP) are copied when saved and included in exported themes.")
         hint.setWordWrap(True); hint.setObjectName("subLabel"); layout.addWidget(hint)
-        self.message = QLabel(); self.message.setWordWrap(True); layout.addWidget(self.message)
+        self.message = QLabel(); self.message.setWordWrap(True); outer.addWidget(self.message)
         portable = QHBoxLayout()
         import_button = QPushButton("Import theme…"); import_button.clicked.connect(self.import_portable)
         export_button = QPushButton("Export theme…"); export_button.clicked.connect(self.export_portable)
@@ -111,8 +135,19 @@ class ThemeEditor(QDialog):
             copy.clicked.connect(lambda: self.save(as_new=True))
             delete = buttons.addButton("Delete theme", QDialogButtonBox.DestructiveRole)
             delete.clicked.connect(self.delete)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
         self.refresh()
+
+    def load_images(self, definition):
+        self.paths = {role: definition.get(role, "") for role in ART_ROLES}
+        self.images = {role: theme_art(self.base, sidebar=role == "sidebar", custom=definition)
+                       for role in ("top_banner", "sidebar")}
+        self.images["wallpaper"] = wallpaper(self.paths["wallpaper"])
+
+    def change_effect(self, key, value):
+        self.options.setdefault("effects", {})[key] = value
+        self.sliders[key][1].setText(f"{value} px" if key == "radius" else f"{value}%")
+        self.preview.update()
 
     def account_event(self, *_):
         if self.generation != self.owner.controller._account_generation:
@@ -121,7 +156,13 @@ class ThemeEditor(QDialog):
     def refresh(self):
         from pathlib import Path
         for role, label in self.labels.items():
-            label.setText(Path(self.paths[role]).name if self.paths[role] else "Using " + self.base)
+            fallback = "Follow playback settings" if role == "wallpaper" else "Using " + self.base
+            label.setText(Path(self.paths[role]).name if self.paths[role] else fallback)
+        for key, (slider, label) in self.sliders.items():
+            value = self.options.get("effects", {}).get(key, EFFECTS[key][0])
+            with QSignalBlocker(slider):
+                slider.setValue(value)
+            label.setText(f"{value} px" if key == "radius" else f"{value}%")
         self.color.setStyleSheet(f"border: 2px solid {self.accent};")
         self.preview.update()
 
@@ -154,8 +195,7 @@ class ThemeEditor(QDialog):
             self.name.setText(result["name"]); self.base = result["base"]; self.accent = result["accent"]
             self.options = style_options(result)
             self.base_combo.setCurrentText(self.base); self.key = ""
-            self.paths = {role: result.get(role, "") for role in ("top_banner", "sidebar")}
-            self.images = {role: theme_art(self.base, sidebar=role == "sidebar", custom=result) for role in self.paths}
+            self.load_images(result)
             self.refresh(); self.message.setText("Theme imported into this draft. Save & apply to use it.")
         else:
             self.message.setText(result["message"])
@@ -163,7 +203,7 @@ class ThemeEditor(QDialog):
     def change_base(self, name):
         self.base = name
         for role in self.paths:
-            if not self.paths[role]:
+            if role != "wallpaper" and not self.paths[role]:
                 self.images[role] = theme_art(name, sidebar=role == "sidebar")
         self.refresh()
 
@@ -214,7 +254,7 @@ class ThemeEditor(QDialog):
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
         if dialog.exec():
-            self.options = {"colors": colors, "transparency": {k: v.value() for k, v in controls.items()}}
+            self.options.update(colors=colors, transparency={k: v.value() for k, v in controls.items()})
             self.refresh()
         dialog.deleteLater()
 
@@ -230,7 +270,7 @@ class ThemeEditor(QDialog):
 
     def reset_image(self, role):
         self.paths[role] = ""
-        self.images[role] = theme_art(self.base, sidebar=role == "sidebar")
+        self.images[role] = QPixmap() if role == "wallpaper" else theme_art(self.base, sidebar=role == "sidebar")
         self.refresh()
 
     def save(self, as_new=False):
@@ -272,7 +312,7 @@ class ThemeSettings(QWidget):
         row.addWidget(self.combo, 1)
         customize = QPushButton("Customize…"); customize.clicked.connect(self.edit); row.addWidget(customize)
         layout.addLayout(row)
-        hint = QLabel("Eight matching banner & sidebar pairs, or create and save your own.")
+        hint = QLabel("Customize wallpaper, glass opacity, blur, corner radius, accent colors and artwork.")
         hint.setWordWrap(True); hint.setObjectName("subLabel"); layout.addWidget(hint)
         self.reload_installed()
         self.combo.currentIndexChanged.connect(self.select)

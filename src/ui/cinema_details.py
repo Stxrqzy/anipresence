@@ -4,7 +4,7 @@ import time
 import webbrowser
 
 from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit,
                                QListWidgetItem, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..anime.details import episode_schedule, known_episode_count
@@ -14,8 +14,14 @@ from .cinema import action, clear
 from .details import DetailsPage, text
 from .details_episodes import EpisodeCard, broadcast, local_time
 from .details_widgets import Chips, Scene, icon, icon_button
+from .effects import PageTransition
 from .library import PosterGrid, SECTIONS, STATUSES
 from .playback import episode_number, resume_entry
+from .sidebar import colors
+from .trailer import embed_url, show_trailer
+
+
+EPISODES_PER_PAGE = 50
 
 
 class CinemaDetails(DetailsPage):
@@ -27,16 +33,19 @@ class CinemaDetails(DetailsPage):
         self.content_width = 740
         self.facts_expanded = False
         self.cast_panel = None
+        self._transition = None
         self.hero = Scene()
         self.setWidget(self.hero)
         self.body = QVBoxLayout(self.hero)
         self.body.setSpacing(20)
         top = QHBoxLayout()
-        top.addWidget(icon_button(action("", self.go_back), "back", "Back", 36))
+        self.back = icon_button(action("", self.go_back), "back", "Back", 36)
+        top.addWidget(self.back)
         top.addWidget(self.notice, 1)
         top.addWidget(self.retry)
         self.trailer = action("Trailer", self.open_trailer)
-        self.trailer.setStyleSheet("background:rgba(25,26,34,180);color:white;border-radius:17px;")
+        self.trailer.setCursor(Qt.PointingHandCursor)
+        self.trailer.setAccessibleName("Watch trailer")
         top.addWidget(self.trailer)
         top.addWidget(icon_button(self.music, "music", "Music", 36))
         top.addWidget(icon_button(self.queue, "queue", "Smart Queue", 36))
@@ -92,6 +101,9 @@ class CinemaDetails(DetailsPage):
         tabs.addStretch()
         body.addLayout(tabs)
         self._build_episodes()
+        self._icon_ink = None
+        self._icons = [self.back, self.music, self.queue, self.library_action, self.bell,
+                       self.share_action, self.grid_button, self.list_button]
         self.cast = QWidget()
         self.cast_body = QVBoxLayout(self.cast)
         self.cast_body.setContentsMargins(0, 0, 0, 0)
@@ -103,10 +115,14 @@ class CinemaDetails(DetailsPage):
             grid.itemClicked.connect(lambda item: self.open(item.data(Qt.UserRole)))
             grid.itemActivated.connect(lambda item: self.open(item.data(Qt.UserRole)))
             grid.status_requested.connect(self.show_status_menu)
+        self.section = QWidget()
+        section = QVBoxLayout(self.section)
+        section.setContentsMargins(0, 0, 0, 0)
         for page in self.pages:
-            body.addWidget(page)
+            section.addWidget(page)
         self.empty = text("", "cinemaMuted")
-        body.addWidget(self.empty)
+        section.addWidget(self.empty)
+        body.addWidget(self.section)
         body.addStretch()
 
         self.airing_timer = QTimer(self)
@@ -119,16 +135,8 @@ class CinemaDetails(DetailsPage):
         self.select_tab(0)
 
     def _build_actions(self, body):
-        self.watch.setIcon(icon("play", "#111111"))
         self.watch.setIconSize(QSize(20, 20))
         self.watch.setCursor(Qt.PointingHandCursor)
-        self.watch.setFixedHeight(46)
-        self.watch.setStyleSheet("""
-            QPushButton {background:white;color:#0c0d10;border:0;border-radius:23px;
-                         font-size:15px;font-weight:700;padding:0 23px;min-height:46px;}
-            QPushButton:hover, QPushButton:focus {background:#dedee4;}
-            QPushButton:disabled {color:#60616b;background:#d3d3d8;}
-        """)
         self.watch.clicked.connect(lambda: self.window()._watch_anime(self.resume))
         self.library_action = icon_button(action("", self.list_menu), "eye", "Update library")
         self.bell = icon_button(action("", self.reminders), "bell", "Airing reminders for your Watching list")
@@ -138,9 +146,6 @@ class CinemaDetails(DetailsPage):
         for button, label in ((self.anilist, "AniList"), (self.mal, "MyAnimeList")):
             button.setToolTip(f"Open on {label}")
             button.setCursor(Qt.PointingHandCursor)
-            button.setStyleSheet("QPushButton {color:white;background:rgba(35,36,44,190);border-radius:17px;"
-                                 "font-size:13px;min-height:20px;padding:6px 12px;border:1px solid rgba(255,255,255,50);}"
-                                 "QPushButton:hover,QPushButton:focus {border-color:white;}")
         self.buttons = [QHBoxLayout(), QHBoxLayout()]
         self.actions = [self.watch, self.library_action, self.bell, self.share_action, self.anilist, self.mal]
         for row in self.buttons:
@@ -153,6 +158,9 @@ class CinemaDetails(DetailsPage):
     def _build_episodes(self):
         self.episodes = QWidget()
         body = QVBoxLayout(self.episodes)
+        # Never squeeze fixed-height cards into the previous page's height
+        # while the scroll area is negotiating its new range.
+        body.setVerticalSizeConstraint(QLayout.SetMinimumSize)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(10)
         self.toolbar = QGridLayout()
@@ -160,7 +168,7 @@ class CinemaDetails(DetailsPage):
         self.toolbar.setSpacing(8)
         self.search_episode = QLineEdit()
         self.search_episode.setClearButtonEnabled(True)
-        self.search_episode.setPlaceholderText("Search episodes")
+        self.search_episode.setPlaceholderText("Episode number or title")
         self.search_episode.setToolTip("Jump to a number or search available episode titles")
         self.search_episode.addAction(icon("search", "#999aa4"), QLineEdit.LeadingPosition)
         self.search_episode.returnPressed.connect(self.jump_episode)
@@ -170,6 +178,7 @@ class CinemaDetails(DetailsPage):
         self.sort.addItems(["Oldest first", "Newest first"])
         self.sort.currentIndexChanged.connect(self.sort_episodes)
         self.ranges.setAccessibleName("Episode range")
+        self.ranges.currentIndexChanged.connect(self.change_range)
         self.grid_button = icon_button(QPushButton(), "grid", "Grid view", 36)
         self.list_button = icon_button(QPushButton(), "list", "List view", 36)
         for button in (self.grid_button, self.list_button):
@@ -181,7 +190,6 @@ class CinemaDetails(DetailsPage):
         self.toolbar.addWidget(self.grid_button, 0, 3)
         self.toolbar.addWidget(self.list_button, 0, 4)
         body.addLayout(self.toolbar)
-        body.addWidget(self.arc_navigator)
         body.addWidget(self.edit_feedback)
         self.episodes_layout = QGridLayout()
         self.episodes_layout.setHorizontalSpacing(20)
@@ -191,13 +199,17 @@ class CinemaDetails(DetailsPage):
         body.addWidget(self.episode_note)
         self._titles = {}
         self._matches = None
+        self._browse_target = None
         self._light = None
 
     def open(self, entry, remember=True):
         if entry.get("media_type", "ANIME") != "ANIME":
             return
-        self.select_tab(0)
+        self._stop_transition()
+        self.active_tab = 0
         self._titles.clear()
+        self._matches = None
+        self._browse_target = None
         with QSignalBlocker(self.search_episode):
             self.search_episode.clear()
         with QSignalBlocker(self.sort):
@@ -216,6 +228,7 @@ class CinemaDetails(DetailsPage):
         super().receive(generation, result)
 
     def select_tab(self, index):
+        changed = getattr(self, "active_tab", index) != index
         self.active_tab = index
         for i, button in self.tabs.items():
             button.setChecked(i == index)
@@ -228,6 +241,28 @@ class CinemaDetails(DetailsPage):
         self.empty.setText("No related anime." if index == 2 else "No recommendations available.")
         self.reflow()
         self.visible_artwork_timer.start()
+        if changed:
+            self._reveal_section()
+
+    def _stop_transition(self):
+        if self._transition is not None:
+            self._transition.animation.stop()
+            self._transition.hide()
+            self._transition.deleteLater()
+            self._transition = None
+
+    def _reveal_section(self):
+        self._stop_transition()
+        if not self.isVisible():
+            return
+        cfg = self.window().cfg.data
+        if not cfg.smooth_animations or getattr(cfg, "performance_profile", "") == "low":
+            return
+        # Only paint over the visible portion, even for a 50-row list.
+        overlay = self._transition = PageTransition(self.section)
+        overlay.resize(self.content_width, self.viewport().height())
+        overlay.animation.finished.connect(self._stop_transition)
+        overlay.animation.start()
 
     def refresh_artwork(self):
         super().refresh_artwork()
@@ -251,14 +286,13 @@ class CinemaDetails(DetailsPage):
         label = dict(STATUSES).get(status, "Add to library")
         self.library_action.setToolTip(f"Library · {label}")
         self.library_action.setAccessibleName(self.library_action.toolTip())
-        self.trailer.setVisible(bool(entry.get("trailer_url")))
+        self.trailer.setVisible(bool(embed_url(entry.get("trailer_url"))))
         self.anilist.setVisible(bool(identity))
         self.mal.setVisible(bool(episode_number(entry.get("mal_id"))))
         self.share_action.setVisible(bool(identity))
         self.bell.setVisible(bool(self.schedule) or entry.get("media_status") in ("RELEASING", "NOT_YET_RELEASED"))
         self.refresh_airing()
-        # ArcNavigator owns page boundaries for both grouped and ungrouped views.
-        self.arc_navigator.refresh()
+        self.repage(self.ranges.currentData() if self._matches is not None else None)
         for key, grid in (("related", self.related_grid), ("recommendations", self.recommendation_grid)):
             grid.clear()
             for row in entry.get(key) or []:
@@ -311,15 +345,21 @@ class CinemaDetails(DetailsPage):
         self.compact_facts.setText("\n".join(lines))
 
     def render_episodes(self):
-        clear(self.episodes_layout)
-        self.cards = []
         numbers = list(self.episode_numbers())
         if self.sort.currentIndex():
             numbers.reverse()
-        for number in numbers:
-            card = EpisodeCard(self, number)
-            self.cards.append((number, card.art, card.title, card.description, card))
-        self.layout_cards()
+        # A catalogue response often enriches the same visible range. Keep
+        # those widgets (and focus) unless episode identity or progress changed.
+        state = (self.generation, numbers, self.progress_state)
+        if getattr(self, "_card_state", None) != state:
+            self._card_state = state
+            clear(self.episodes_layout)
+            self.cards = []
+            for number in numbers:
+                card = EpisodeCard(self, number)
+                self.cards.append((number, card.art, card.title, card.description, card))
+            self._card_columns = None
+            self.layout_cards()
         self.episode_note.setText("No matches in available episode titles." if self._matches is not None
                                   else "Episode information is not available yet.")
         self.episode_note.setVisible(not numbers)
@@ -336,59 +376,87 @@ class CinemaDetails(DetailsPage):
 
     def layout_cards(self):
         cols = self.columns()
+        if getattr(self, "_card_columns", None) == cols:
+            return
+        self._card_columns = cols
         for column in (0, 1):
             self.episodes_layout.setColumnStretch(column, int(column < cols))
         for index, (*_, card) in enumerate(self.cards):
             self.episodes_layout.addWidget(card, index // cols, index % cols)
+            card.show()
+        self.episodes.layout().activate()
+
+    def change_range(self):
+        if self._matches is None:
+            self._browse_target = self.ranges.currentData()
+        self.render_episodes()
+        self._reveal_section()
 
     def sort_episodes(self):
-        page = self.ranges.count() - 1 if self.sort.currentIndex() else 0
         with QSignalBlocker(self.ranges):
-            self.ranges.setCurrentIndex(page)
+            self.ranges.setCurrentIndex(self.ranges.count() - 1 if self.sort.currentIndex() else 0)
+        self.change_range()
+
+    def repage(self, target=None):
+        """Keep manual navigation across metadata updates and progress edits."""
+        query = self.search_episode.text().strip().casefold()
+        numbers = range(1, self.episode_count + 1)
+        if query and not query.isdecimal():
+            self._matches = self.matching_episodes(query)
+            numbers = self._matches
+        else:
+            self._matches = None
+            target = (target or self._browse_target or episode_number(self.entry.get("episode"))
+                      or episode_number(self.resume.get("episode")) or self.progress_state["progress"] + 1)
+            target = min(target, self.episode_count)
+        with QSignalBlocker(self.ranges):
+            self.ranges.clear()
+            selected = None
+            for offset in range(0, len(numbers), EPISODES_PER_PAGE):
+                chunk = numbers[offset:offset + EPISODES_PER_PAGE]
+                self.ranges.addItem(f"{chunk[0]}–{chunk[-1]}", chunk[0])
+                if target in chunk:
+                    selected = self.ranges.count() - 1
+            if selected is not None:
+                self.ranges.setCurrentIndex(selected)
+            elif self.sort.currentIndex():
+                self.ranges.setCurrentIndex(self.ranges.count() - 1)
+        self.ranges.setVisible(self.ranges.count() > 1)
         self.render_episodes()
 
     def episode_numbers(self):
+        start = self.ranges.currentData()
+        if start is None:
+            return []
         if self._matches is not None:
-            offset = max(0, self.ranges.currentIndex()) * 12
-            return self._matches[offset:offset + 12]
-        return super().episode_numbers()
+            offset = self.ranges.currentIndex() * EPISODES_PER_PAGE
+            return self._matches[offset:offset + EPISODES_PER_PAGE]
+        return range(start, min(self.episode_count + 1, start + EPISODES_PER_PAGE))
 
     def filter_episodes(self, value):
         if self._matches is None and (not value.strip() or value.strip().isdecimal()):
             return
-        self.arc_navigator.repage()
+        self.repage()
 
-    def matching_episodes(self, numbers):
-        value = self.search_episode.text()
-        query = value.strip().casefold()
-        if not query or query.isdecimal():
-            self._matches = None
-            return numbers
-        for number, _, _, _, card in self.cards:
-            if card.raw:
-                self._titles[number] = card.raw[0]
+    def matching_episodes(self, query):
         for number, row in (self.entry.get("streaming_stills") or {}).items():
             if row.get("episode_title"):
-                self._titles[number] = row["episode_title"]
-        for arc in self.arc_navigator.rows:
-            for ep in arc["episodes"]:
-                if ep["title"]:
-                    self._titles[ep["anilist_episode"]] = ep["title"]
-        self._matches = [n for n in numbers if query in self._titles.get(n, "").casefold()]
-        return self._matches
+                self._titles.setdefault(episode_number(number), row["episode_title"])
+        return sorted(n for n, title in self._titles.items()
+                      if 1 <= n <= self.episode_count and query in title.casefold())
 
     def jump_episode(self):
         number = episode_number(self.search_episode.text().strip())
         if 1 <= number <= self.episode_count:
-            if self._arc_numbers is not None:
-                self.arc_navigator.mode.setCurrentIndex(0)
             with QSignalBlocker(self.search_episode):
                 self.search_episode.clear()
-            self.arc_navigator.repage(number)
+            self._browse_target = number
+            self.repage()
             card = next((card for n, *_, card in self.cards if n == number), None)
             if card:
-                self.ensureWidgetVisible(card)
                 card.setFocus()
+                # Wait for the scroll area to lay out the new range.
+                QTimer.singleShot(0, card, lambda: self.ensureWidgetVisible(card) if card.isVisible() else None)
 
     def library_entry(self, entry):
         identity = media_id(entry)
@@ -437,9 +505,7 @@ class CinemaDetails(DetailsPage):
             webbrowser.open(f"https://myanimelist.net/anime/{identity}")
 
     def open_trailer(self):
-        url = self.entry.get("trailer_url") or ""
-        if url.startswith(("https://www.youtube.com/watch?v=", "https://www.dailymotion.com/video/")):
-            webbrowser.open(url)
+        show_trailer(self.window(), self.entry.get("trailer_url"))
 
     def toggle_facts(self):
         self.facts_expanded = not self.facts_expanded
@@ -474,7 +540,9 @@ class CinemaDetails(DetailsPage):
         self.visible_artwork_timer.start()
 
     def hideEvent(self, event):
+        self._stop_transition()
         self.airing_timer.stop()
+        self.visible_artwork_timer.stop()
         super().hideEvent(event)
 
     def reflow(self):
@@ -497,6 +565,13 @@ class CinemaDetails(DetailsPage):
         content = self.content_width
         light = getattr(self.window(), "_applied_theme", "") == "light"
         ink = "#171820" if light else "white"
+        icon_ink = colors(self.window())["text"].name() if hasattr(self.window(), "cfg") else ink
+        if icon_ink != self._icon_ink:
+            self._icon_ink = icon_ink
+            self.watch.setIcon(icon("play", icon_ink))
+            self.trailer.setIcon(icon("trailer", icon_ink))
+            for button in self._icons:
+                button.setIcon(icon(button.property("symbol"), icon_ink))
         if light != self._light:
             self._light = light
             secondary = "#343443" if light else "#ebebef"
@@ -531,9 +606,16 @@ class CinemaDetails(DetailsPage):
             if button.styleSheet() != style:
                 button.setStyleSheet(style)
         compact = content < 540
-        self.toolbar.addWidget(self.search_episode, 0, 0, 1, 5 if compact else 1)
-        for i, widget in enumerate((self.ranges, self.sort, self.grid_button, self.list_button)):
-            self.toolbar.addWidget(widget, int(compact), i + 1)
+        if content < 400 and not self.ranges.isHidden():
+            self.toolbar.addWidget(self.search_episode, 0, 0, 1, 3)
+            self.toolbar.addWidget(self.grid_button, 0, 3)
+            self.toolbar.addWidget(self.list_button, 0, 4)
+            self.toolbar.addWidget(self.ranges, 1, 0)
+            self.toolbar.addWidget(self.sort, 1, 1, 1, 4)
+        else:
+            self.toolbar.addWidget(self.search_episode, 0, 0, 1, 5 if compact else 1)
+            for i, widget in enumerate((self.ranges, self.sort, self.grid_button, self.list_button)):
+                self.toolbar.addWidget(widget, int(compact), i + 1)
         self.layout_cards()
         if self.active_tab >= 2:
             grid = self.pages[self.active_tab]

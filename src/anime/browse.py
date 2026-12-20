@@ -69,7 +69,7 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
     media(type: ANIME, search: $search, sort: $sort, genre: $genre, tag: $tag,
           seasonYear: $year, season: $season, format: $format, status: $status,
           countryOfOrigin: $country, averageScore_greater: $score, isAdult: $adult) {
-      id title { english romaji native } synonyms coverImage { extraLarge large }
+      id title { english romaji native } isAdult synonyms coverImage { extraLarge large }
       episodes duration meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false) popularity source
       studios(isMain:true) { nodes { name } } tags { name isAdult isMediaSpoiler }
       trailer { id site } nextAiringEpisode { episode airingAt }
@@ -77,6 +77,28 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
   }
 }
 """
+
+
+def poster_metadata(identity, hide_adult=True):
+    """Fetch only the public fields absent from list and related-title rows."""
+    from .details import plain_description, trailer_url
+    if type(identity) is not int or not 0 < identity < 2**31:
+        raise ValueError("Expected an AniList ID")
+    client = AniListClient(timeout=5)
+    try:
+        data = client._query("""query ($id: Int!) {
+          Media(id: $id, type: ANIME) {
+            id isAdult description(asHtml: false) meanScore genres trailer { id site }
+          }
+        }""", {"id": identity}, _retry=False)
+        media = data.get("Media") or {}
+        if media.get("id") != identity or (hide_adult and media.get("isAdult")):
+            return {}
+        return {"description": plain_description((media.get("description") or "")[:4096]),
+                "mean_score": media.get("meanScore"), "genres": (media.get("genres") or [])[:16],
+                "trailer_url": trailer_url(media.get("trailer"))}
+    finally:
+        client._session.close()
 
 
 def catalogue(filters, page=1):
@@ -100,12 +122,13 @@ def airing_schedule(start,end,page=1,hide_adult=True):
             pageInfo { hasNextPage }
             airingSchedules(airingAt_greater:$start,airingAt_lesser:$end,sort:TIME) {
               episode airingAt media { id isAdult title { english romaji native }
-              coverImage { large } episodes genres format seasonYear meanScore
+              coverImage { large } episodes genres format seasonYear meanScore description(asHtml:false)
               studios(isMain:true) { nodes { name } } trailer { id site } }
             }
           }
         }""",{"start":int(start),"end":int(end),"page":page}).get("Page") or {}
-        rows=[dict(entry_from_media(e["media"]),airing_at=e["airingAt"],next_episode=e["episode"],
+        rows=[dict(entry_from_media(e["media"]),is_adult=bool(e["media"].get("isAdult")),
+                   airing_at=e["airingAt"],next_episode=e["episode"],
                    suggestion_reason=time.strftime("%a %d %b · %H:%M",time.localtime(e["airingAt"]))+f" · Episode {e['episode']}")
               for e in data.get("airingSchedules") or [] if e.get("media") and not (hide_adult and e["media"].get("isAdult"))]
         return _remember(key,{"entries":rows,**(data.get("pageInfo") or {}),
@@ -148,7 +171,7 @@ def _catalogue(filters, page=1):
             if media.get("type", "ANIME") != "ANIME":
                 continue
             rows.append(dict(entry_from_media(media),url=media.get("siteUrl") or "",library_section="",status="",
-                             country=media.get("countryOfOrigin")))
+                             country=media.get("countryOfOrigin"),is_adult=bool(media.get("isAdult"))))
         return {"entries": rows, **(data.get("pageInfo") or {})}
     finally:
         client._session.close()
@@ -178,7 +201,8 @@ def recommendations(library, hide_adult=True, preferences=None):
     if cached is not None:return cached
     fields="""id type isAdult title { english romaji native } coverImage { extraLarge large }
                episodes duration meanScore genres seasonYear format tags { name isAdult isMediaSpoiler }
-               popularity source status studios(isMain:true) { nodes { name } } bannerImage"""
+               popularity source status studios(isMain:true) { nodes { name } } bannerImage
+               description(asHtml:false) trailer { id site }"""
     query="query ("+", ".join(f"$id{i}: Int" for i in range(len(seeds)))+") {"
     for i in range(len(seeds)):
         query+=f"""seed{i}: Media(id: $id{i}, type: ANIME) {{
@@ -197,7 +221,8 @@ def recommendations(library, hide_adult=True, preferences=None):
                 media=node.get("mediaRecommendation") or {}
                 identity=media.get("id")
                 if not identity or identity in excluded or media.get("type")!="ANIME" or (hide_adult and media.get("isAdult")):continue
-                row=candidates.setdefault(identity,dict(entry_from_media(media),recommendation_weight=0,reasons=[]))
+                row=candidates.setdefault(identity,dict(entry_from_media(media),is_adult=bool(media.get("isAdult")),
+                                                          recommendation_weight=0,reasons=[]))
                 row["recommendation_weight"]+=max(1,node.get("rating") or 0)
                 if reason not in row["reasons"]:row["reasons"].append(reason)
         entries=sorted(candidates.values(),key=lambda e:(len(e["reasons"]),e["recommendation_weight"]),reverse=True)[:40]

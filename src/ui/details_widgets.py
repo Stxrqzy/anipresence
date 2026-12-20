@@ -1,18 +1,19 @@
 """Artwork, compact metadata and library controls for the details page."""
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPixmap, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 from .cinema import clear
-from .details import text
+from .details import ImageReveal, text
 from .poster import draw_filled_pixmap
 
 
 SYMBOLS = {
     "back": '<path d="M20 12H4m7-7-7 7 7 7"/>',
     "eye": '<path d="M2 12Q12 1 22 12Q12 23 2 12Z"/><circle cx="12" cy="12" r="3.3"/>',
-    "play": '<path d="M6 4L20 12 6 20Z" fill="#111111"/>',
+    "play": '<path d="M6 4L20 12 6 20Z" fill="{color}"/>',
+    "trailer": '<circle cx="12" cy="12" r="10"/><path d="M10 8L16 12 10 16Z" fill="{color}"/>',
     "bell": '<path d="M5 11q0-7 7-7t7 7v3l2 3H3l2-3ZM10 20q2 3 4 0M12 2v2"/>',
     "share": '<path d="M9 10.5l6-4m-6 7 6 4"/><circle cx="6" cy="12" r="3"/>'
              '<circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/>',
@@ -39,7 +40,7 @@ SYMBOLS = {
 def icon(name, color="#ffffff"):
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" '
            f'stroke="{color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">'
-           f'{SYMBOLS[name]}</g></svg>')
+           f'{SYMBOLS[name].format(color=color)}</g></svg>')
     pixmap = QPixmap(48, 48)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
@@ -49,20 +50,15 @@ def icon(name, color="#ffffff"):
     return QIcon(pixmap)
 
 
-def icon_button(button, symbol, caption, size=42):
+def icon_button(button, symbol, caption, size=40):
     button.setText("")
     button.setToolTip(caption)
     button.setAccessibleName(caption)
     button.setCursor(Qt.PointingHandCursor)
     button.setFixedSize(size, size)
     button.setIconSize(QSize(21, 21))
-    button.setIcon(icon(symbol))
-    button.setStyleSheet(f"""
-        QPushButton {{background:rgba(34,35,42,180);border:1px solid rgba(255,255,255,54);
-                      padding:0;min-height:{size-2}px;border-radius:{size//2}px;}}
-        QPushButton:hover, QPushButton:focus {{background:rgba(80,82,94,210);border-color:white;}}
-        QPushButton:checked {{background:#565a69;border-color:white;}}
-    """)
+    button.setProperty("symbol", symbol)
+    button.setStyleSheet(f"QPushButton {{padding:0;min-height:{size-2}px;border-radius:{min(19, size//2)}px;}}")
     return button
 
 
@@ -70,6 +66,7 @@ class Scene(QFrame):
     def __init__(self):
         super().__init__()
         self.url = ""
+        self.reveal = ImageReveal(self)
         self.setObjectName("surfaceContent")
 
     def paintEvent(self, event):
@@ -78,34 +75,40 @@ class Scene(QFrame):
         theme = getattr(window, "_applied_theme", "dark")
         base = QColor({"light": "#f6f6f8", "oled": "#000000"}.get(theme, "#0c0d11"))
         painter.fillRect(event.rect(), base)
-        height = max(410, min(610, self.width() * .48))
+        height = max(460, min(680, self.width() * .53))
         banner = QRectF(0, 0, self.width(), height)
         if not banner.intersects(QRectF(event.rect())):
             return
-        painter.fillRect(banner, QColor("#191b25"))
+        # Keep a soft focal light behind the artwork, including while it loads.
+        tint = QColor(window.cfg.data.accent)
+        glow = QRadialGradient(self.width() * .78, height * .22, self.width() * .75)
+        tint.setAlpha(115)
+        glow.setColorAt(0, tint)
+        tint.setAlpha(0)
+        glow.setColorAt(1, tint)
+        painter.fillRect(banner, glow)
         if self.url:
             image = window._images.get(window._cover_cache_path(self.url), 1800, 850)
             if image.isNull():
                 window._request_library_poster(self.url)
             else:
-                draw_filled_pixmap(painter, banner, image, 0)
-        if theme == "light":
-            veil = QLinearGradient(0, 0, 0, height)
-            veil.setColorAt(0, QColor(246, 246, 248, 152))
-            veil.setColorAt(.4, QColor(246, 246, 248, 200))
-            veil.setColorAt(1, base)
-            painter.fillRect(banner, veil)
-            return
+                opacity = self.reveal.opacity((self.url, image.cacheKey()))
+                painter.setOpacity(opacity)
+                # Ease the crop into place without resampling a second pixmap.
+                pad = height * .04 * (1 - opacity)
+                draw_filled_pixmap(painter, banner.adjusted(-pad, -pad, pad, pad), image, 0)
+                painter.setOpacity(1)
+        # Protect the title and synopsis while keeping the right side vivid.
         shadow = QLinearGradient(0, 0, self.width(), 0)
-        shadow.setColorAt(0, QColor(5, 6, 10, 154))
-        shadow.setColorAt(.48, QColor(5, 6, 10, 116))
-        shadow.setColorAt(1, QColor(5, 6, 10, 16))
+        shade = QColor(base)
+        for stop, alpha in ((0, 205), (.34, 170), (.63, 95), (.96, 12)):
+            shade.setAlpha(alpha)
+            shadow.setColorAt(stop, shade)
         painter.fillRect(banner, shadow)
         fade = QLinearGradient(0, 0, 0, height)
-        fade.setColorAt(0, QColor(6, 7, 11, 25))
-        fade.setColorAt(.28, QColor(6, 7, 11, 75))
-        fade.setColorAt(.58, QColor(6, 7, 11, 200))
-        fade.setColorAt(1, base)
+        for y, alpha in ((0, 132), (90, 32), (175, 114), (280, 192), (height * .8, 241), (height, 255)):
+            shade.setAlpha(alpha)
+            fade.setColorAt(y / height, shade)
         painter.fillRect(banner, fade)
 
 

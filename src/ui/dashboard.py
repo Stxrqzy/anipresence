@@ -1,13 +1,55 @@
 """Persisted dashboard section ordering with keyboard and drag reordering."""
 from PySide6.QtCore import Qt, QSize, QRectF, QPointF, QEvent, QPoint, QTimer
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtGui import QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
                                QAbstractItemView, QDialogButtonBox, QPushButton, QLabel, QComboBox, QCheckBox,
-                               QStyledItemDelegate, QStyle, QWidget, QFrame, QSizePolicy)
+                               QStyledItemDelegate, QStyle, QWidget, QFrame, QSizePolicy, QApplication)
 from ..core.dashboard import SECTIONS, PRESETS, layout_for, save_layout, preset, validate_layout
 from .dialogs import ReferenceDialog
 from .sidebar import colors, font
 from .modern import navigation_icon
+
+
+class SectionHandle(QLabel):
+    """Keep the mouse grab inside Overview; never export widget data to the OS."""
+    def __init__(self, tools, key):
+        super().__init__(SECTIONS[key])
+        self.tools, self.key = tools, key
+        self.origin = None
+        self.setCursor(Qt.OpenHandCursor)
+        self.setToolTip("Drag to reorder within this group, or use Move up and Move down.")
+        self.setAccessibleDescription(self.toolTip())
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.origin = event.globalPosition().toPoint()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.origin is None or not event.buttons() & Qt.LeftButton:
+            return
+        point = event.globalPosition().toPoint()
+        if self.tools.drag is self or (point - self.origin).manhattanLength() >= QApplication.startDragDistance():
+            self.tools.preview(self, point)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            if self.tools.drag is self:
+                self.tools.drop(self, event.globalPosition().toPoint())
+            self.reset()
+
+    def reset(self):
+        self.origin = None
+        self.setCursor(Qt.OpenHandCursor)
+
+    def hideEvent(self, event):
+        self.reset()
+        if self.tools.drag is self:
+            self.tools.cancel_drag()
+        super().hideEvent(event)
 
 
 class DashboardTools(QWidget):
@@ -17,6 +59,15 @@ class DashboardTools(QWidget):
         self.home = home
         self.draft = None
         self.tools = {}
+        self.drag = None
+        self.indicator = QFrame(home.viewport())
+        self.indicator.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.indicator.hide()
+        self.edge_scroll = QTimer(self, interval=30)
+        self.edge_scroll.timeout.connect(self.scroll_drag)
+        self.escape = QShortcut(Qt.Key_Escape, home)
+        self.escape.activated.connect(self.cancel_drag)
+        self.escape.setEnabled(False)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 10)
         self.title = QLabel("Dashboard")
@@ -50,6 +101,7 @@ class DashboardTools(QWidget):
         self.presets.setText("Layouts" if width < 580 else "Customize dashboard")
 
     def set_editing(self, editing):
+        self.cancel_drag()
         self.title.setText("Edit widgets" if editing else "Dashboard")
         for widget in (self.cancel, self.save, self.add):
             widget.setVisible(editing)
@@ -90,7 +142,7 @@ class DashboardTools(QWidget):
         row = QHBoxLayout(strip)
         row.setContentsMargins(12, 5, 6, 5)
         row.setSpacing(6)
-        title = QLabel(SECTIONS[key])
+        title = SectionHandle(self, key)
         title.setWordWrap(True)
         title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(title, 1)
@@ -113,6 +165,61 @@ class DashboardTools(QWidget):
         return [k for k in self.draft["order"] if k not in self.draft["hidden"]
                 and (k in pinned) == (key in pinned)]
 
+    def cancel_drag(self):
+        self.edge_scroll.stop()
+        self.escape.setEnabled(False)
+        self.indicator.hide()
+        if self.drag:
+            self.drag.reset()
+            self.drag = None
+
+    def preview(self, handle, point):
+        if self.draft is None or self.binding != self.current() or handle.key in self.draft["hidden"]:
+            self.cancel_drag()
+            return None
+        viewport = self.home.viewport()
+        if self.drag is None:
+            self.drag = handle
+            self.escape.setEnabled(True)
+            self.indicator.setStyleSheet(f"background: {self.home.window().cfg.data.accent}; border-radius: 2px;")
+        self.pointer = point
+        pos = viewport.mapFromGlobal(point)
+        self.edge_scroll.stop()
+        if not viewport.rect().contains(pos):
+            self.indicator.hide()
+            return None
+        self.direction = -1 if pos.y() < 42 else 1 if pos.y() > viewport.height()-42 else 0
+        if self.direction:
+            self.edge_scroll.start()
+        group = self.group(handle.key)
+        y = self.home.widget().mapFromGlobal(point).y()
+        # Include each widget's content as a target, not just its toolbar.
+        for index, key in enumerate(group):
+            top = self.tools[key].geometry().top()
+            bottom = self.home.sections[key].geometry().bottom()
+            if y <= (top + bottom) // 2:
+                line = top - 6
+                break
+        else:
+            index = len(group)
+            line = bottom + 2
+        line -= self.home.verticalScrollBar().value()
+        self.indicator.setGeometry(4, max(0, min(viewport.height()-4, line)), viewport.width()-8, 4)
+        self.indicator.show()
+        self.indicator.raise_()
+        return index - int(index > group.index(handle.key))
+
+    def scroll_drag(self):
+        bar = self.home.verticalScrollBar()
+        bar.setValue(bar.value() + self.direction * 16)
+        self.preview(self.drag, self.pointer)
+
+    def drop(self, handle, point):
+        target = self.preview(handle, point)
+        self.cancel_drag()
+        if target is not None:
+            self.change(handle.key, "Move", target)
+
     def prepare(self, order):
         self.add.clear()
         self.add.addItem("Add widget…")
@@ -123,7 +230,8 @@ class DashboardTools(QWidget):
                     self.tools[key].hide()
                 continue
             strip = self.tools.get(key) or self.strip(key)
-            strip.title.setText(SECTIONS[key] + (" · Pinned" if key in self.draft["pinned"] else ""))
+            strip.title.setText("⠿  " + SECTIONS[key] + (" · Pinned" if key in self.draft["pinned"] else ""))
+            strip.title.setAccessibleName(strip.title.text()[3:])
             group = self.group(key)
             strip.up.setEnabled(key != group[0])
             strip.down.setEnabled(key != group[-1])
@@ -156,14 +264,17 @@ class DashboardTools(QWidget):
                     item.triggered.connect(lambda _, f=field, c=choice: self.change(key, f, c))
             menu.popup(source.mapToGlobal(QPoint(0, source.height())))
             return
-        if command in ("Move up", "Move down"):
+        if command in ("Move", "Move up", "Move down"):
             group = self.group(key)
-            target = group.index(key) + (-1 if command == "Move up" else 1)
+            target = source if command == "Move" else group.index(key) + (-1 if command == "Move up" else 1)
             if not 0 <= target < len(group):
                 return
             order = draft["order"]
-            a, b = order.index(key), order.index(group[target])
-            order[a], order[b] = order[b], order[a]
+            slots = [i for i, item in enumerate(order) if item in group]
+            group.remove(key)
+            group.insert(target, key)
+            for slot, item in zip(slots, group):
+                order[slot] = item
         elif command == "Pin":
             pins = draft["pinned"]
             if key in pins:

@@ -28,9 +28,7 @@ PREFERENCES = {
     "spoiler_protection", "spoiler_synopsis", "spoiler_episode_titles", "spoiler_episode_images", "spoiler_episode_descriptions",
     "taste_profiles", "franchise_orders", "mini_companion", "smooth_animations", "glass_effects",
     "hotkey_toggle", "hotkey_pause", "hotkey_clear", "hotkey_next", "hotkey_bookmark",
-    "hotkey_incognito", "touch_mode", "incognito_profiles", "episode_views", "spoiler_arc_names",
-    "spoiler_arc_artwork", "spoiler_arc_descriptions", "tmdb_arc_airing_hours",
-    "tmdb_arc_completed_days", "tmdb_arc_negative_hours",
+    "hotkey_incognito", "touch_mode", "incognito_profiles", "shortcuts",
 }
 COLLECTIONS = {
     "reading", "journal", "bookmarks", "collections", "guides", "guides_revisions", "guide_progress",
@@ -302,7 +300,9 @@ def restore_backup(cfg, directory, manifest, restore_preferences=True):
                 except FileExistsError:
                     skipped += 1
             accounts = list(dict.fromkeys([*cfg.data.anilist_accounts, *(a for a in manifest["accounts"] if a)]))
-            cfg.set(**(manifest["preferences"] if restore_preferences else {}), anilist_accounts=accounts)
+            # Older archives can contain validated preferences retired from Config.
+            preferences = {k: v for k, v in manifest["preferences"].items() if k in PREFERENCES}
+            cfg.set(**(preferences if restore_preferences else {}), anilist_accounts=accounts)
         except Exception:
             for path in created:
                 path.unlink(missing_ok=True)

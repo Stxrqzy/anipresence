@@ -25,6 +25,8 @@ def make_window(tmp_path, monkeypatch):
     for method in ("refresh_library", "refresh_calendar", "fetch_account_avatar", "refresh_activity_stats"):
         monkeypatch.setattr(Controller, method, lambda *args, **kwargs: None)
     monkeypatch.setattr("src.ui.browse.catalogue", lambda *args: {"entries": [], "hasNextPage": False})
+    monkeypatch.setattr("src.anime.browse.catalogue", lambda *args: {"entries": [], "hasNextPage": False})
+    monkeypatch.setattr("src.anime.browse.recommendations", lambda *args: {"entries": []})
     monkeypatch.setattr("src.ui.details.load_details", lambda *args: {})
     monkeypatch.setattr("src.anime.anilist.AniListClient.fetch_user_profile", lambda *args: "")
     windows = []
@@ -172,55 +174,9 @@ def test_v36_privacy_marketplace_and_account_surfaces(make_window, tmp_path):
     privacy.deleteLater()
 
 
-def test_arc_navigation_with_legacy_preferences(make_window, tmp_path, monkeypatch):
-    from PySide6.QtCore import Qt
-    from test_arcs import fixture_data, client_for
-    from src.anime.tmdb_arcs import TMDBArcProvider
-    app, window = make_window(anilist_username="Alice", ui_layout="cinema", smooth_animations=False, spoiler_protection=True)
-    entry, show, responses = fixture_data()
-    entry.update(progress=0, episode=1)
-    document = TMDBArcProvider().fetch(client_for(responses, monkeypatch), show, entry)
-    service = window.controller.arcs
-    window._artwork._store(service.key(11061),
-        {"signature": service.signature(entry), "entry": entry, "document": document},
-        window._artwork.generation, ttl=86400)
-    window._library_modern.set_sections({"Watching": [entry]})
-    window.show(); app.processEvents()
-    def wait(task):
-        if task.running:
-            loop = QEventLoop(); task.completed.connect(loop.quit); QTimer.singleShot(4000, loop.quit); loop.exec()
-            task.completed.disconnect(loop.quit)
-        assert not task.running
-    page = window._details
-    page.open(entry); wait(page.task)
-    nav = page.arc_navigator; nav.mode.setCurrentIndex(1)
-    root = nav.tree.topLevelItem(0); arc = root.child(0)
-    assert root.isExpanded() and arc.isExpanded()
-    assert arc.text(0) == document["arcs"][0]["name"]
-    assert "Episode 1/1" in arc.child(0).text(0)
-    assert [card[0] for card in page.cards] == [1, 3, 4]
-    assert len(page.cards) <= 12
-    nav.tree.setCurrentItem(root.child(1)); app.processEvents()
-    assert [card[0] for card in page.cards] == [2, 5, 6]
-    assert not hasattr(page, "spoiler_reveal")
-    assert nav.tree.topLevelItem(0).child(1).text(0) == "Second Arc"
-    assert not nav.art.isHidden() and "Episode still" in nav.art.toolTip()
-    assert not nav.description.isHidden()
-    nav.previous.click()
-    assert nav.selected_id == document["arcs"][0]["id"]
-    nav.mode.setCurrentIndex(0)
-    assert page._arc_numbers is None
-    page.open({"anilist_id": 999, "title": "No arc mapping", "episodes": 12}); wait(page.task)
-    assert nav.isHidden() and len(page.cards) == 12
-    assert not nav.document
-    assert not window.cfg.data.episode_views == {}
-
-
-def test_details_cached_tag_objects_load_episodes_and_arcs(make_window, monkeypatch):
-    from src.core.private_store import account_key
+def test_details_cached_tag_objects_load_episodes(make_window, monkeypatch):
     app, window = make_window(anilist_username="Alice", ui_layout="cinema", compact=True,
-                              smooth_animations=False, spoiler_protection=False,
-                              episode_views={account_key("Alice"): "grouped"})
+                              smooth_animations=False)
     entries = [
         {"media_id": 11061, "title": "Hunter x Hunter (2011)", "episodes": 148,
          "progress": 2, "episode": 3, "media_status": "FINISHED"},
@@ -250,18 +206,16 @@ def test_details_cached_tag_objects_load_episodes_and_arcs(make_window, monkeypa
         page.open(entry)
         assert page.cards  # Cached rendering must not prevent either worker starting.
         wait(page.task)
-        assert page.arc_navigator.document is None
-        assert 0 < len(page.cards) <= 12
-        assert page.arc_navigator.isHidden()
+        assert 0 < len(page.cards) <= 50
         assert page.notice.text() != "Loading anime details…"
         if entry["media_id"] == 21:
             assert page.episode_count == 1180
             assert 1163 in [card[0] for card in page.cards]
-            assert page._arc_numbers is None
+            assert page.ranges.currentText() == "1151–1180"
             assert page.notice.text() == "Offline test" and not page.retry.isHidden()
         else:
             assert page.synopsis.text() == "Loaded synopsis."
-    # Re-rendering must keep the selected ongoing episode without arc coverage.
+    # Re-rendering must keep the selected ongoing episode.
     page.render()
     assert 1163 in [card[0] for card in page.cards]
     assert requested == [11061, 21]
@@ -287,7 +241,7 @@ def test_cinema_episode_cards_stay_compact_with_loaded_metadata(make_window, mon
         for width, height in ((1500, 1000), (950, 850)):
             window.resize(width, height); window.show(); app.processEvents()
             page.reflow(); app.processEvents()
-            assert [c[0] for c in page.cards] == [1153, 1154]
+            assert [c[0] for c in page.cards] == [1151, 1152, 1153, 1154]
             for _, art, _, _, card in page.cards:
                 assert card.height() == 116 and art.height() == 100
                 assert 130 <= art.width() <= 178
@@ -1370,11 +1324,12 @@ def test_detail_navigation_stale_results_pagination_and_watch(make_window, monke
     old = page.generation
     window._open_anime({"title": "Second", "anilist_id": 2, "episodes": 1200})
     assert not opened
-    assert len(page.cards) == 12
+    assert len(page.cards) == 50
     page.receive(old, {"title": "Wrong title"})
     assert page.entry["title"] == "Second"
-    page.ranges.setCurrentIndex(99)
-    assert page.cards[0][0] == 1189 and page.cards[-1][0] == 1200
+    assert page.ranges.count() == 24
+    page.ranges.setCurrentIndex(23)
+    assert page.cards[0][0] == 1151 and page.cards[-1][0] == 1200
     page.watch_episode(1200)
     assert opened == ["https://ani.pm/anime?q=Second"]
     page.go_back()
@@ -1419,9 +1374,9 @@ def test_one_cinema_stack_keeps_details_and_playback(make_window):
     window._open_anime({"title":"Example","anilist_id":42,"episodes":25})
     page=window._details
     page.search_episode.setText("25");page.jump_episode()
-    assert page.cards[0][0]==25 and len(page.cards)==1
+    assert page.cards[-1][0]==25 and len(page.cards)==25
     page.search_episode.setText("999");page.jump_episode()
-    assert len(page.cards)==1
+    assert len(page.cards)==25
     for mode in ("classic", "modern", "cinema"):
         window.cfg.set(ui_layout=mode); window._apply_stylesheet(); app.processEvents()
         assert window.cfg.data.ui_layout == "cinema"

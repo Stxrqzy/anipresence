@@ -74,14 +74,6 @@ class TMDBClient:
         # requests exceptions may contain the API key; never propagate their text.
         raise requests.RequestException("TMDB metadata is temporarily unavailable.") from None
 
-    def episode_groups(self, series_id):
-        return self.get(f"/tv/{int(series_id)}/episode_groups")
-
-    def episode_group(self, identity):
-        if not isinstance(identity, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", identity):
-            raise ValueError("Invalid TMDB episode group ID")
-        return self.get(f"/tv/episode_group/{identity}")
-
     @staticmethod
     def image(path, size="original"):
         return f"https://image.tmdb.org/t/p/{size}{path}" if path and path.startswith("/") else ""

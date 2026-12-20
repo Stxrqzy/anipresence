@@ -103,6 +103,24 @@ def test_discord_reconnect_rebuilds_current_activity_per_channel(tmp_path, app, 
     assert not pipe.is_connected and ctrl.discord_connection()["state"] == "Disabled"
 
 
+def test_presence_context_uses_current_account_list_for_rewatch_and_spoiler_progress(tmp_path, app):
+    from src.core.presence import build_presence
+    ctrl = make_controller(tmp_path)
+    ctrl.cfg.set(spoiler_protection=True, presence_design={"enabled": True})
+    ctrl.watchlog.set_anilist_sections({"Watching": [
+        {"media_id": 1, "status": "CURRENT", "progress": 12},
+        {"anilist_id": 20, "status": "REPEATING", "progress": 3}]})
+    data = dict(anilist_id=20, episode=3, episode_title="Known title")
+    context = ctrl.presence_context(data)
+    assert context == {"progress": 3, "rewatching": True}
+    assert build_presence(dict(data, **context), ctrl.cfg.data)["state"].startswith("Rewatching")
+    ctrl.cfg.set(presence_design={})
+    assert "Known title" in build_presence(dict(data, **context), ctrl.cfg.data)["state"]
+    assert "Known title" not in build_presence(dict(data, episode=4, **context), ctrl.cfg.data)["state"]
+    ctrl.switch_anilist_account("Bob")
+    assert ctrl.presence_context(data) == {"progress": 0, "rewatching": False}
+
+
 def test_presence_retries_preserve_privacy_and_reject_bad_id(tmp_path, app, monkeypatch):
     ctrl = make_controller(tmp_path)
     ctrl.cfg.set(rpc_enabled=True, rpc_broadcast="both", discord_application_id="invalid")
@@ -441,6 +459,8 @@ def test_desktop_player_restore_requires_matching_episode_document_and_account(t
     ctrl.extension.report(payload); ctrl._tick_extension([("1", payload)])
     snapshot = ctrl.playback_snapshot()
     assert snapshot["body"]["unit"] == "5"
+    assert snapshot["duration"] == 1200 and snapshot["paused"] is False
+    assert set(snapshot["body"]) == {"media", "title", "unit", "url", "timestamp"}
     identity = ctrl.request_player_action("seekTo", ctrl._account_generation, snapshot["body"])
     assert ctrl.desktop_actions()[0]["id"] == identity
     assert ctrl.desktop_command({"id": identity, "command": "desktopConfirm"})["status"] == "ready"

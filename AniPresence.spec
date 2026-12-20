@@ -1,5 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+from PyInstaller.utils.hooks.qt import pyside6_library_info
+
+# WebView2 uses the system Edge runtime. Collecting the whole webview plugin
+# directory would also pull in the Chromium-based Qt WebEngine backend.
+webview_plugin = Path(pyside6_library_info.location["PluginsPath"]) / "webview/qtwebview_webview2.dll"
 
 # Do not let development bridge credentials enter even intermediate build output.
 extension_data = [(str(path), "extension") for path in Path("browser-extension").iterdir()
@@ -7,7 +12,7 @@ extension_data = [(str(path), "extension") for path in Path("browser-extension")
 a = Analysis(
     ['main.py'],
     pathex=[],
-    binaries=[],
+    binaries=[(str(webview_plugin), "PySide6/plugins/webview")],
     datas=extension_data + [('assets/logo_256.png', 'assets'),
            ('assets/wordmark.png', 'assets'), ('assets/theme-atlas.webp', 'assets'),
              ('assets/themes', 'assets/themes'),

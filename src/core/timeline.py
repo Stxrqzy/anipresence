@@ -98,13 +98,14 @@ def segments(body, bookmarks=(), skips=()):
     return sorted(rows)
 
 
-def validate_reaction(body):
+def validate_reaction(body, *, legacy=False):
     media = MediaKey.parse(body["media"])
-    if body.get("kind") not in ("episode", "arc") or type(body.get("favorite")) is not bool:
+    kinds = ("episode", "arc") if legacy else ("episode",)
+    if body.get("kind") not in kinds or type(body.get("favorite")) is not bool:
         raise ValueError("Invalid rating or favorite")
     unit = unit_label(body["unit"])
     if not unit or unit != body["unit"]:
-        raise ValueError("Choose an episode or arc")
+        raise ValueError("Choose an episode")
     rating = body.get("rating")
     if rating is not None and (not number(rating) or not 0 <= rating <= 10):
         raise ValueError("Rating must be between 0 and 10")

@@ -98,7 +98,6 @@ def test_restore_failure_rolls_back_new_records_and_files(tmp_path, monkeypatch)
 
 
 def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path):
-    from src.core.arcs import validate
     from src.core.integrations import IntegrationManager
     from src.core.privacy import Privacy, DEFAULTS
     source = tmp_path / "source"; source.mkdir()
@@ -106,9 +105,9 @@ def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path
     cfg.set(anilist_accounts=["Alice"], anilist_username="Alice", touch_mode="always")
     path = source / "private.sqlite3"
     privacy = Privacy(cfg, path, "Alice")
-    legacy_arcs = validate({"schema": 1, "anilist_id": 21, "numbering": "anilist-entry",
+    legacy_arcs = {"schema": 1, "anilist_id": 21, "numbering": "anilist-entry",
         "source": {"url": "https://example.org", "license": "test", "attribution": "test", "accessed": "2026-01-01"},
-        "arcs": [{"id": "legacy", "name": "Saved correction", "saga": "Saved saga", "ranges": [[1, 3]]}]})
+        "arcs": [{"id": "legacy", "name": "Saved correction", "saga": "Saved saga", "ranges": [[1, 3]]}]}
     store = LegacyStore(path, "Alice")
     store.put("arcs", "21", legacy_arcs)
     add_session(store, "private-history", chapter="2", history=0, statistics=1)
@@ -118,6 +117,10 @@ def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path
     create_backup(cfg, source, archive)
     manifest = read_backup(archive)
     assert manifest.legacy is None and manifest.recoveries
+    assert not any("arc_" in name for name in manifest.manifest["preferences"])
+    assert "episode_views" not in manifest.manifest["preferences"]
+    manifest.manifest["preferences"].update(spoiler_arc_names=True, tmdb_arc_completed_days=3,
+                                            episode_views={"Alice": "grouped"})
     target = tmp_path / "target"; target.mkdir()
     restored_cfg = ConfigManager(target / "config.json")
     result = restore_backup(restored_cfg, target, manifest)
@@ -135,6 +138,7 @@ def test_v36_backup_preserves_visibility_arcs_and_reviewed_integrations(tmp_path
     assert restored_cfg.data.touch_mode == "always"
     # Pre-v4 backups omit both flags and retain their historical visibility.
     old = copy.deepcopy(original)
+    old["preferences"].update(spoiler_arc_names=True, tmdb_arc_airing_hours=6)
     old["reading_sessions"][0].pop("history_visible")
     old["reading_sessions"][0].pop("statistics_visible")
     legacy = tmp_path / "legacy"; legacy.mkdir()

@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.3.0
+
+- Type directly in the top bar for instant local results and AniList search.
+  Standard buttons, fields and dropdowns now follow Browse across the desktop.
+- Overview adds a featured carousel, horizontal shelves, personalized picks
+  and drag-and-drop widget editing. Existing account layouts are preserved.
+- Hover over a poster or press **P** for a synopsis, rating, genres, trailer
+  and quick actions. Loading placeholders, navigation icons and anime sections
+  respect reduced motion settings.
+- Anime pages have larger banners, embedded trailers and **50 episodes per
+  group**. Story arcs, their metadata requests and related settings are retired.
+- Customize glass opacity, blur, rounded corners, accent color and wallpaper.
+  Portable theme exports include the selected images and effects.
+- Notifications now include episode countdowns, premiere alerts and weekly watch
+  reports based on measured playback. Choose categories and quiet hours.
+- Remap in-app shortcuts, control a compatible browser player from the floating
+  mini-player and preview Discord presence edits with sample or current playback.
+
 ## 4.2.5
 
 - **Overview → Edit widgets** previews changes to the current account’s

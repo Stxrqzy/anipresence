@@ -36,9 +36,6 @@ class Config:
     chrome_path: str = ""
     anilist_cache_ttl_days: int = 7
     tmdb_credential: str = field(default="", repr=False)
-    tmdb_arc_airing_hours: int = 6
-    tmdb_arc_completed_days: int = 14
-    tmdb_arc_negative_hours: int = 24
     cover_source: str = "tmdb"       # TMDB posters with AniList fallback, or AniList posters
     overview_title_logo: bool = False
     show_paused_presence: bool = True
@@ -82,7 +79,7 @@ class Config:
     performance_profile: str = "balanced"
     tv_mode: bool = False
     controller_navigation: bool = False
-    dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "shortcuts"])
+    dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "recommendations", "trending"])
     dashboard_hidden: list = field(default_factory=list)
     dashboard_layouts: dict = field(default_factory=dict)
     dashboard_migrated: bool = False
@@ -110,10 +107,7 @@ class Config:
     incognito_profiles: dict = field(default_factory=dict)
     hotkey_incognito: str = "Ctrl+Alt+I"
     touch_mode: str = "automatic"
-    episode_views: dict = field(default_factory=dict)
-    spoiler_arc_names: bool = True
-    spoiler_arc_artwork: bool = True
-    spoiler_arc_descriptions: bool = True
+    shortcuts: dict = field(default_factory=dict)
     idle_presence: bool = False
     mica_backdrop: bool = True
     cinematic_backdrop: bool = True

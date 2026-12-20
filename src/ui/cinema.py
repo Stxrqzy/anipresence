@@ -1,12 +1,14 @@
 """V3: full-width, artwork-first pages with compact, neutral chrome."""
 import math
-import time
 from datetime import datetime
-from PySide6.QtCore import Qt, QRectF, QSize, Signal
+from PySide6.QtCore import QEvent, Qt, QRectF, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QLinearGradient, QPen
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout,
                               QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget, QComboBox)
-from .details import Artwork, Hero, text, ImageReveal, artwork_placeholder, watched_badge
+from .details import text, ImageReveal, artwork_placeholder, watched_badge
+from .featured import FeaturedHero, features
+from .home_sections import HomeSections, allowed
+from .overview_rows import RowControls
 from .poster import draw_filled_pixmap
 
 
@@ -133,25 +135,28 @@ class LandscapeCard(QAbstractButton):
 class Overview(PinnedPage):
     def __init__(self):
         super().__init__()
-        self.hero = Hero(); self.hero.setMinimumHeight(350)
-        body = QVBoxLayout(self.hero); body.setContentsMargins(36, 36, 36, 36); body.setSpacing(16)
-        self.eyebrow = text("", "heroStatus")
-        self.logo = Artwork(fit=True); self.logo.setFixedHeight(115); self.logo.setMaximumWidth(440)
-        self.title = text("", "overviewTitle")
-        self.subtitle = text("", "detailSynopsis")
-        self.subtitle.setMaximumWidth(465)
-        self.button = action("Discover anime", self.activate, "cinemaPrimary")
-        body.addStretch()
-        for widget in (self.eyebrow, self.logo, self.title, self.subtitle): body.addWidget(widget)
-        body.addWidget(self.button, 0, Qt.AlignLeft)
-        body.addStretch()
+        self.hero = FeaturedHero(self)
+        self.logo, self.title = self.hero.logo, self.hero.title
+        self.eyebrow, self.subtitle, self.button = self.hero.eyebrow, self.hero.subtitle, self.hero.button
         self.sections = {"hero": self.hero}
         watching = QWidget(); watch_body = QVBoxLayout(watching); watch_body.setContentsMargins(0, 0, 0, 0)
         self.sections["watching"] = watching
-        row = QHBoxLayout(); row.addWidget(text("Continue Watching", "pageTitle"), 1)
+        row = QHBoxLayout(); row.addWidget(text("Continue Watching", "cinemaSection"), 1)
         row.addWidget(action("View all ›", lambda: self.window()._navigate(self.window()._history_tab_index), "ghost"))
         watch_body.addLayout(row)
-        self.grid = QGridLayout(); self.grid.setSpacing(14); watch_body.addLayout(self.grid)
+        self.watching = QScrollArea()
+        self.watching.setFrameShape(QFrame.NoFrame)
+        self.watching.setWidgetResizable(True)
+        host = QWidget()
+        self.grid = QHBoxLayout(host)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(14)
+        self.grid.setAlignment(Qt.AlignLeft)
+        self.watching.setWidget(host)
+        self.watch_controls = RowControls(self.watching, "Continue Watching")
+        row.addWidget(self.watch_controls)
+        watch_body.addWidget(self.watching)
+        self.watching.hide()
         self.empty = text("Your next episode will be waiting here.", "cinemaMuted"); watch_body.addWidget(self.empty)
         shortcuts = QWidget(); shortcut_body = QVBoxLayout(shortcuts); shortcut_body.setContentsMargins(0, 0, 0, 0)
         self.sections["shortcuts"] = shortcuts
@@ -162,14 +167,14 @@ class Overview(PinnedPage):
         links.addWidget(action("Smart Queue", lambda: self.window()._open_organization()), 2, 0)
         links.addWidget(action("Collections && backlog", lambda: self.window()._open_organization("Collections")), 2, 1)
         links.addWidget(action("Rewind", lambda: self.window()._open_rewind()), 3, 0)
-        links.addWidget(action("Mini companion", lambda: self.window()._open_mini_companion()), 3, 1)
+        links.addWidget(action("Mini-player", lambda: self.window()._open_mini_companion()), 3, 1)
         shortcut_body.addLayout(links)
         for section in self.sections.values():
             self.body.addWidget(section)
         self.body.addStretch()
         self.cards = []
+        self._continue_state = None
         self.payload = {}
-        from .home_sections import HomeSections
         self.dashboard_profile = {"hidden": [], "sizes": {}, "densities": {}}
         self.workspace = HomeSections(self)
         from .dashboard import DashboardTools
@@ -178,6 +183,7 @@ class Overview(PinnedPage):
         self.empty_layout = text("Your dashboard is empty. Choose Edit widgets to add a section.", "cinemaMuted")
         self.body.insertWidget(self.body.count()-1, self.empty_layout)
         self.empty_layout.hide()
+        self.viewport().installEventFilter(self)
 
     def customize(self):
         from .dashboard import DashboardEditor
@@ -220,78 +226,118 @@ class Overview(PinnedPage):
         if index == 0:
             self.empty_layout.setText("Choose Add widget to restore a section." if editing else
                                       "Your dashboard is empty. Choose Edit widgets to add a section.")
-        self.hero.setMinimumHeight({"small": 240, "medium": 350, "large": 440}[profile["sizes"].get("hero", "medium")])
+        self.hero.setMinimumHeight({"small": 240, "medium": 370, "large": 460}[profile["sizes"].get("hero", "medium")])
         self.reflow()
 
     def activate(self):
-        if self.payload:
-            self.window()._open_anime(self.payload)
+        if self.workspace.current() != self.workspace.session:
+            self.refresh()
+            return
+        if self.hero.selected:
+            self.window()._open_anime(self.hero.selected)
         else:
             self.window()._navigate(self.window()._browse_tab_index)
 
+    def library_entries(self):
+        w = self.window()
+        generation = w.controller._account_generation
+        if getattr(w, "_library_account_generation", generation) != generation:
+            return ()
+        return w._library_modern.entries
+
+    def refresh_features(self):
+        if self.hero.isHidden() or not self.isVisible() or self.window().isMinimized():
+            return
+        hidden = self.dashboard_profile["hidden"]
+        rows = []
+        for key, label in (("recommendations", "FOR YOU"), ("trending", "TRENDING"), ("upcoming", "UPCOMING")):
+            if key not in hidden:
+                rows.append((label, self.workspace.sections[key].rows))
+        if "watching" not in hidden:
+            rows.append(("CONTINUE WATCHING", [c.entry for c in self.cards]))
+        slides = features(self.payload, rows, self.library_entries(), self.window().cfg.data.hide_adult_content)
+        self.hero.set_slides(slides, self.payload)
+
     def refresh(self, refresh_cards=True):
-        w = self.window(); e = w._current_payload or {}
-        self.payload = e
+        w = self.window()
+        session = self.workspace.current()
+        if session != self.workspace.session:
+            self.hero.reset()
+            self._continue_state = None
+            clear(self.grid)
+            self.cards = []
         self.apply_sections()
+        e = w._current_payload or {}
+        self.payload = e if (not w.controller.privacy.active() and not self.hero.isHidden()
+                             and e.get("_account_generation", session[0]) == session[0]
+                             and e.get("_privacy_epoch", session[2]) == session[2]
+                             and allowed(e, w.cfg.data.hide_adult_content)) else {}
         self.workspace.refresh()
         if not self.isVisible() or w.isMinimized():
             return
-        self.hero.url = e.get("backdrop") or e.get("banner_url") or e.get("cover_url") or e.get("cover") or ""
-        self.logo.url = e.get("title_logo") or ""
-        show_logo = (not self.hero.isHidden() and bool(w.cfg.data.overview_title_logo and self.logo.url)
-                     and not self.logo.pixmap().isNull())
-        self.logo.setVisible(show_logo); self.title.setVisible(not show_logo)
-        self.title.setText(e.get("title") or "Find your next anime")
-        self.eyebrow.setText("PAUSED" if e.get("paused") else "NOW WATCHING" if e else "DISCOVER")
-        self.subtitle.setText(f"Episode {e.get('episode') or '—'} · {e.get('website') or 'Playing in your browser'}" if e else
-                              "Play an episode in your browser to see it here and track your progress.")
-        self.button.setText("Continue watching" if e else "Discover anime")
-        if "watching" in self.dashboard_profile["hidden"]:
+        if "watching" not in self.dashboard_profile["hidden"]:
+            if refresh_cards or self._continue_state is None:
+                self.refresh_continue()
+            for card in self.cards:
+                card.update()
+        self.refresh_features()
+        if not refresh_cards:
+            for section in self.workspace.sections.values():
+                if section.results.isVisible():
+                    section.results.viewport().update()
+
+    def refresh_continue(self):
+        w = self.window()
+        library = self.library_entries()
+        state = (id(w.controller.watchlog), w.controller.watchlog.revision, w._continue_frame.entries, id(library))
+        if state == self._continue_state:
             return
-        state=(id(w.controller.watchlog),w.controller.watchlog.revision,w._continue_frame.entries,
-               repr(self.dashboard_profile))
-        if not refresh_cards or state==getattr(self,"_continue_state",None):
-            self.hero.update();self.logo.update()
-            for card in self.cards:card.update()
-            return
-        self._continue_state=state
+        self._continue_state = state
         from .playback import playback_state, resume_entry
         history=w.controller.watchlog.history(w.controller.recent.items(),copy_result=False)
-        library=w._library_modern.entries
         from ..core.media_identity import media_id
-        limit = {"small": 2, "medium": 4, "large": 6}[self.dashboard_profile["sizes"].get("watching", "medium")]
         entries=[resume_entry(e,playback_state(e,history,library,w.controller.watchlog.progress_edit(media_id(e))))
-                 for e in w._continue_frame.entries[:limit]]
+                 for e in w._continue_frame.entries if allowed(e, w.cfg.data.hide_adult_content)]
         if entries != [c.entry for c in self.cards]:
             clear(self.grid); self.cards = []
             for entry in entries:
                 card = LandscapeCard(entry); card.removed.connect(w._remove_continue); self.cards.append(card)
+                self.grid.addWidget(card)
             self.reflow()
+        self.watching.setVisible(bool(entries))
+        self.watch_controls.sync()
         self.empty.setVisible(not entries)
-        self.hero.update(); self.logo.update()
-        for card in self.cards: card.update()
 
     def reflow(self):
         compact = self.viewport().width() < 650
-        padding = 22 if compact else 36
+        small = self.dashboard_profile["sizes"].get("hero") == "small"
+        padding = 18 if small else 22 if compact else 36
         self.hero.layout().setContentsMargins(padding, padding, padding, padding)
-        self.hero.layout().setSpacing(11 if compact else 16)
+        self.hero.layout().setSpacing(8 if small else 11 if compact else 14)
+        self.logo.setFixedHeight(74 if small else 106)
         if self.title.property("compact") != compact:
             self.title.setProperty("compact", compact)
             self.title.style().unpolish(self.title)
             self.title.style().polish(self.title)
             self.title.updateGeometry()
-        columns = max(1, min(4, self.viewport().width()//290))
-        for i, card in enumerate(self.cards):
-            self.grid.addWidget(card, i//columns, i%columns)
-            card.setFixedHeight(160 if self.dashboard_profile["densities"].get("watching") == "compact" else 200)
-        for i in range(4):self.grid.setColumnStretch(i,1 if i<columns else 0)
+        self.hero.fit_text()
+        size = self.dashboard_profile["sizes"].get("watching", "medium")
+        width = min(max(200, self.viewport().width()-8), {"small": 264, "medium": 332, "large": 396}[size])
+        height = round(width * (.5 if self.dashboard_profile["densities"].get("watching") == "compact" else .6))
+        self.watching.setFixedHeight(height)
+        for card in self.cards:
+            card.setFixedSize(width, height)
+
+    def eventFilter(self, watched, event):
+        # The scroll viewport receives its final width after its parent resizes.
+        if event.type() == QEvent.Resize and watched is self.viewport():
+            self.reflow()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "tools"):
             self.tools.arrange()
-        self.reflow()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -300,8 +346,8 @@ class Overview(PinnedPage):
 
     def hideEvent(self, event):
         super().hideEvent(event)
-        self.workspace.task.cancel_pending(); self.workspace.remote.cancel_pending()
-        self.workspace.signature = None
+        self.workspace.suspend()
+        self.tools.cancel_drag()
 
 
 class History(Page):
@@ -386,17 +432,8 @@ def stylesheet(theme):
     QWidget#cinemaRoot QLabel#cinemaMeta {{font-size:14px;color:{ink};background:rgba(100,100,100,45);border:1px solid rgba(150,150,150,35);border-radius:16px;padding:9px 14px;}}
     QWidget#cinemaRoot QLabel#cinemaMuted {{color:{muted};font-size:14px;}}
     QWidget#cinemaRoot QLabel#detailSynopsis {{font-size:16px;color:{ink};}}
-    QWidget#cinemaRoot QPushButton {{background:{panel};color:{ink};border:0;border-radius:19px;padding:10px 18px;min-height:20px;}}
-    QWidget#cinemaRoot QPushButton:hover {{background:{'#dddddd' if light else '#272727'};}}
-    QWidget#cinemaRoot QPushButton#cinemaPrimary,
-    QWidget#cinemaRoot QPushButton[cinemaPill="true"]:checked {{background:{ink};color:{base};border-radius:23px;padding:13px 24px;}}
-    QWidget#cinemaRoot QPushButton[cinemaPill="true"] {{font-size:15px;min-width:120px;min-height:22px;padding:13px 24px;border-radius:23px;}}
-    QWidget#cinemaRoot QPushButton#cinemaNav {{background:transparent;border-radius:0;color:{muted};padding:13px 12px;border-bottom:2px solid transparent;}}
-    QWidget#cinemaRoot QPushButton#cinemaNav:checked {{color:{ink};border-bottom:2px solid {ink};}}
-    QWidget#cinemaRoot QLineEdit, QWidget#cinemaRoot QComboBox {{background:{panel};color:{ink};border:0;border-radius:20px;padding:10px 16px;min-height:22px;}}
-    QWidget#cinemaRoot QComboBox QAbstractItemView {{background:{panel};color:{ink};}}
-    QWidget#cinemaRoot QComboBox#cinemaFilter {{background:transparent;border-radius:0;border-bottom:1px solid #666666;padding:7px 8px;}}
-    QWidget#cinemaRoot QPushButton#ghost {{background:transparent;border:0;color:{ink};}}
+    QWidget#cinemaRoot QPushButton#overviewArrow {{padding:0;font-size:24px;min-height:38px;}}
+    QWidget#cinemaRoot QFrame#widgetTools {{background:{panel};border:1px solid {muted};border-radius:14px;}}
     QWidget#cinemaRoot QPushButton#winMin, QWidget#cinemaRoot QPushButton#winMax,
     QWidget#cinemaRoot QPushButton#winClose {{padding:0;min-height:0;border-radius:4px;background:transparent;}}
     QWidget#cinemaRoot QFrame#detailHero {{background:transparent;}}
