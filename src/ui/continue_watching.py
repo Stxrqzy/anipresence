@@ -5,10 +5,14 @@ from ..core.media_identity import MediaIdentity
 class ContinueWatching:
     def __init__(self):
         self.entries = []
+        self._history = None
 
     def refresh(self, controller):
-        titles = controller.watchlog.continue_list(None)
         history = controller.watchlog.history(controller.recent.items(), copy_result=False)
+        # WatchLog replaces this snapshot when the log or recent entries change.
+        if history is self._history:
+            return False
+        titles = controller.watchlog.continue_list(None)
         resolver = MediaIdentity([*titles, *history])
         local = {}
         for entry in sorted(history, key=lambda e: e.get("last_watched") or 0, reverse=True):
@@ -22,3 +26,5 @@ class ContinueWatching:
             entries.append(entry)
         entries.sort(key=lambda e: e.get("last_watched") or 0, reverse=True)
         self.entries = entries[:6]
+        self._history = history
+        return True

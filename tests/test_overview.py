@@ -88,6 +88,62 @@ def test_feature_selection_respects_playback_filter_and_motion(overview):
     assert not owner.tasks
 
 
+def test_hero_timeline_follows_live_slide_and_spoiler_policy(overview):
+    app, owner, home, show = overview
+    owner._library_modern.entries = [{"title": "Another show", "anilist_id": 2}]
+    entry = {"title": "Series", "episode": 4, "episode_title": "The River", "anilist_id": 1,
+             "current_time": 30, "duration": 120}
+    owner._current_payload = entry
+    show("hero")
+    hero = home.hero
+    assert hero.subtitle.text() == "Episode 4 · The River"
+    assert hero.timeline.isVisible() and hero.progress.value() == 250
+    assert hero.clock.text() == "00:30 / 02:00"
+    hero.move_slide(1)
+    assert not hero.timeline.isVisible() and not hero.clock.text()
+    owner._current_payload = dict(entry, current_time=90)
+    home.update_playback(owner._current_payload)
+    assert hero.selected["title"] == "Another show" and hero.timeline.isHidden()
+    hero.move_slide(-1)
+    assert hero.progress.value() == 750 and hero.selected["current_time"] == 90
+    owner.cfg.set(spoiler_protection=True)
+    owner._current_payload = dict(entry, paused=True, current_time=150)
+    home.refresh()
+    assert hero.eyebrow.text() == "PAUSED" and hero.progress.value() == 1000
+    assert hero.subtitle.accessibleName() == "Episode 4"
+    owner._current_payload = dict(entry, duration=0)
+    home.refresh()
+    assert hero.timeline.isHidden() and not hero.progress.accessibleDescription()
+    owner._current_payload = None
+    home.refresh()
+    assert hero.timeline.isHidden()
+
+
+def test_hero_composites_bright_art_before_rounding_and_reuses_it(overview, monkeypatch):
+    from PySide6.QtGui import QPixmap
+    app, owner, home, show = overview
+    bright = QPixmap(900, 450)
+    bright.fill(Qt.white)
+    monkeypatch.setattr("src.ui.featured.theme_art", lambda *a, **kw: bright)
+    owner._current_payload = {"title": "Series", "episode": 2, "duration": 100, "current_time": 0}
+    show("hero")
+    hero = home.hero
+    image = hero.grab().toImage()
+    key = hero._background.cacheKey()
+    for y in range(24):
+        for x in range(24):
+            for row in (y, image.height()-1-y):
+                pixel = image.pixelColor(x, row)
+                assert pixel.alpha() == 0 or pixel.lightness() < 48
+    home.update_playback(dict(owner._current_payload, current_time=22))
+    hero.grab()
+    assert hero._background.cacheKey() == key and hero.progress.value() == 220
+    owner.controller.privacy.epoch += 1
+    owner.controller.privacy.active = lambda: True
+    home.refresh()
+    assert hero.timeline.isHidden() and not hero.clock.text()
+
+
 def test_recommendations_load_into_horizontal_poster_row_and_drop_stale_results(overview, monkeypatch):
     app, owner, home, show = overview
     owner.cfg.set(smooth_animations=True)

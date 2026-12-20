@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.3.1
+
+- Fixed white fringes on the dashboard banner. The playing slide shows the
+  episode name, a progress bar and elapsed and total time when available.
+- Moved AniList refresh to one spinning header button in both navigation layouts.
+  History also refreshes activity, and Statistics syncs list progress.
+- Added opening and closing animations to search. Both search and refresh
+  respect reduced motion and the low performance profile.
+- Shortened startup and reduced repeated work during search and playback.
+
 ## 4.3.0
 
 - Type directly in the top bar for instant local results and AniList search.

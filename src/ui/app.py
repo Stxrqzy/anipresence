@@ -1393,9 +1393,6 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._browse)
 
         self._cinema_history = History()
-        self._history_refresh = QPushButton("Refresh AniList")
-        self._history_refresh.clicked.connect(self._refresh_history_feed)
-        self._cinema_history.heading_row.addWidget(self._history_refresh)
         self.stack.addWidget(self._cinema_history)
 
         self._build_library_page(m, compact)
@@ -2059,23 +2056,14 @@ class MainWindow(QMainWindow):
         self.library_account_label = QLabel("")
         self.library_account_label.setObjectName("subLabel")
         header.addWidget(self.library_account_label)
-        self.library_refresh_btn = QPushButton("Refresh")
-        self.library_refresh_btn.setObjectName("libraryAction")
-        self.library_refresh_btn.setToolTip(
-            "Re-fetch the active AniList account's list. "
-            "Requires a public list (username in Controls)."
-        )
-        self.library_refresh_btn.clicked.connect(self._on_refresh_library)
-        header.addWidget(self.library_refresh_btn)
         layout.addLayout(header)
         self._airing_button = QPushButton("Next airing")
         self._airing_button.setObjectName("libraryAction")
         self._airing_button.clicked.connect(self._show_next_airing)
-        header.insertWidget(header.indexOf(self.library_refresh_btn), self._airing_button)
+        header.addWidget(self._airing_button)
         from .airing import AiringPanel
         self._airing_panel = AiringPanel()
         self._airing_panel.activated.connect(self._open_anime)
-        self._airing_panel.refresh_requested.connect(self._refresh_airing)
         self._airing_panel.preferences_changed.connect(self._set_airing_preferences)
         layout.addWidget(self._airing_panel, 1)
         self._airing_panel.hide()
@@ -2102,7 +2090,6 @@ class MainWindow(QMainWindow):
         from .library import LibraryPanel
         self._library_modern = LibraryPanel()
         self._library_modern.activated.connect(self._open_anime)
-        self._library_modern.refresh_requested.connect(self._on_refresh_library)
         self._library_modern.calendar_requested.connect(lambda: self._show_library_calendar(True))
         self._library_modern.status_changed.connect(self.controller.change_library_status)
         layout.addWidget(self._library_modern, 1)
@@ -2980,12 +2967,26 @@ class MainWindow(QMainWindow):
         if self.isVisible() and self.stack.currentWidget() in (self._cinema_history, self._cinema_stats):
             self.controller.refresh_activity_stats()
 
-    def _sync_stats(self):
+    def _refresh_anilist(self):
+        """Keep the active page's refresh behavior behind one header action."""
+        page = self.stack.currentWidget()
         if not self.controller.active_anilist_account:
-            self._on_import_anilist()
+            if page in (self._cinema_history, self._cinema_stats):
+                self._on_import_anilist()
+            else:
+                self._on_add_anilist_account()
+                if self.controller.active_anilist_account:
+                    self._on_refresh_library()
             return
-        self.controller.sync_anilist()
-        self.controller.refresh_activity_stats(force=True)
+        if page is self._cinema_stats:
+            # The stats import also publishes library_loaded.
+            self._poster_failed.clear()
+            self.controller.sync_anilist()
+            self.controller.refresh_calendar()
+        else:
+            self._on_refresh_library()
+        if page in (self._cinema_history, self._cinema_stats):
+            self.controller.refresh_activity_stats(force=True)
 
     def _on_import_anilist(self):
         username = self.controller.active_anilist_account
@@ -3037,11 +3038,15 @@ class MainWindow(QMainWindow):
             self.anilist_sync_status.setText("Synced.")
 
     def _set_activity_status(self, loading, message=""):
-        for button in (self._cinema_stats.sync, self._history_refresh):
-            button.setEnabled(not loading)
-            button.setText("Refreshing…" if loading else "Refresh AniList")
-            button.setToolTip(message)
+        self._activity_loading = bool(loading)
+        self._update_refresh_action()
         self._cinema_history.note.setText(message or "Local playback + AniList feed · Feed dates are list-update dates.")
+
+    def _update_refresh_action(self):
+        activity = self.stack.currentWidget() in (self._cinema_history, self._cinema_stats)
+        busy = getattr(self, "_activity_loading" if activity else "_library_loading", False)
+        self._topbar.refresh.setEnabled(not busy)
+        self._topbar.refresh.setToolTip("Refreshing AniList…" if busy else "Refresh AniList")
 
     def _on_activity_stats(self, payload):
         if (payload.get("account") or "").casefold() != self.controller.active_anilist_account.casefold():
@@ -3052,12 +3057,6 @@ class MainWindow(QMainWindow):
         self._on_recent(self.controller.recent.items())
         if self.tabbar.currentIndex() == self._stats_tab_index:
             self._refresh_stats()
-
-    def _refresh_history_feed(self):
-        if not self.controller.active_anilist_account:
-            self._on_import_anilist()
-        else:
-            self.controller.refresh_activity_stats(force=True)
 
     def _open_anilist_entry(self, item):
         self._open_anime(item.data(Qt.UserRole + 1) or {"title": item.text()})
@@ -3088,6 +3087,7 @@ class MainWindow(QMainWindow):
         self._tab_anim_stop()
         self._details_account_generation = self.controller._account_generation
         self.stack.setCurrentWidget(self._details)
+        self._update_refresh_action()
         self._page_heading.hide()
         self._page_title.setText("Anime details")
         self._page_description.setText(entry.get("title") or "")
@@ -3144,8 +3144,8 @@ class MainWindow(QMainWindow):
     def _on_refresh_library(self):
         """Kick off a live fetch of the active account's AniList list + calendar."""
         self._poster_failed.clear()
-        self.library_refresh_btn.setEnabled(False)
-        self.library_refresh_btn.setText("Loading…")
+        self._library_loading = True
+        self._update_refresh_action()
         self.controller.refresh_library()
         self.controller.refresh_calendar()
 
@@ -3155,6 +3155,8 @@ class MainWindow(QMainWindow):
             return
         if payload.get("generation", self.controller._account_generation) != self.controller._account_generation:
             return
+        self._library_loading = False
+        self._update_refresh_action()
         self._sync_airing_account()
         self._airing_error = payload.get("message") or ""
         if not payload.get("message"):
@@ -3166,13 +3168,9 @@ class MainWindow(QMainWindow):
         if payload.get("message") and getattr(self, "_last_library_payload", None) and self._last_library_payload.get("sections"):
             self._library_modern.notice.setText(payload["message"])
             self._library_modern.notice.show()
-            self.library_refresh_btn.setEnabled(True)
-            self.library_refresh_btn.setText("Refresh")
             return
         self._last_library_payload = payload
         self._library_account_generation = self.controller._account_generation
-        self.library_refresh_btn.setEnabled(True)
-        self.library_refresh_btn.setText("Refresh")
         message = payload.get("message") or ""
         username = payload.get("username") or ""
         sections = payload.get("sections") or {}
@@ -3360,6 +3358,7 @@ class MainWindow(QMainWindow):
         self._tab_anim_stop()
         changed = self.stack.currentIndex() != index
         self.stack.setCurrentIndex(index)
+        self._update_refresh_action()
         self._sync_page_heading(index)
         self._sync_navigation(index)
         if index == self._stats_tab_index:
@@ -3639,6 +3638,7 @@ class MainWindow(QMainWindow):
             for grid in self.stack.findChildren(PosterGrid):
                 grid.reset_hover()
             self._topbar.nav.reset_motion()
+            self._topbar.refresh.reset_motion()
             if self._progress_animation.state() == QAbstractAnimation.Running:
                 target = self._progress_animation.endValue()
                 self._progress_animation.stop()
@@ -4178,7 +4178,10 @@ class MainWindow(QMainWindow):
             self.cover_label.setPixmap(self._cover_pixmap)
 
         self._maybe_auto_accent()
-        self._refresh_continue()
+        if self._continue_frame.refresh(self.controller):
+            self._cinema_overview.refresh()
+        else:
+            self._cinema_overview.update_playback(payload)
         self._update_preview()
 
     # --------------------------------------------------------------- preview

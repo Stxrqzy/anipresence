@@ -8,7 +8,7 @@ alone could not recover the title.
 
 ## Check your setup
 
-1. Install desktop 4.3.0. Check **Extensions → Installed → Netflix** is enabled
+1. Install desktop 4.3.1. Check **Extensions → Installed → Netflix** is enabled
    at 1.1.0. Reload Bridge, refresh each watching tab and check the worker and
    open-tab readers both report **2.2.3**. Verify Netflix site permission.
 2. Play a title you can access normally on a `/watch/…` page. Listings,

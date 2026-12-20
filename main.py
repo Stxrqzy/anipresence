@@ -9,7 +9,6 @@ Usage:
 """
 import argparse
 import sys
-import time
 import sqlite3
 
 from src.config import APP_DIR, ConfigManager
@@ -64,12 +63,9 @@ def main():
         enable_startup()  # keep the registry entry in sync (e.g. moved exe)
 
     from src.core.worker import ControllerWorker
-    from src.theme import resolve_theme
-    from src.ui.app import MainWindow, build_theme_qss
+    from src.ui.app import MainWindow
     from src.ui.bridge import UiBridge
     from src.ui.splash import SplashWindow
-
-    resolved_theme = resolve_theme(cfg.data.theme)
 
     if cfg.credential_error:
         from PySide6.QtWidgets import QMessageBox
@@ -81,26 +77,21 @@ def main():
     app.setWindowIcon(logo_icon())
     from src.fonts import register_fonts
     register_fonts()  # load the embedded Figtree UI font
-    app.setStyleSheet(
-        build_theme_qss(
-            resolved_theme, cfg.data.accent, cfg.data.compact,
-            cfg.data.mica_backdrop or cfg.data.cinematic_backdrop,
-        )
-    )
-
-    # Branded splash: logo + loading bar while the worker and window come up.
+    # The splash has its own style. Let MainWindow apply the complete theme once.
     splash = SplashWindow(accent=cfg.data.accent, theme=cfg.data.theme)
     splash.show()
-    splash.start()
+    animate = cfg.data.smooth_animations and cfg.data.performance_profile != "low" and not args.autostart
+    if animate:
+        splash.start()
     app.processEvents()
 
     bridge = UiBridge()
     worker = ControllerWorker(cfg, bridge)
     worker.start()
-    _drain_events(app, 0.15)  # let the splash bar tick while the worker spins up
+    app.processEvents()
 
     window = MainWindow(cfg, bridge, worker.controller)
-    _drain_events(app, 0.15)
+    app.processEvents()
 
     # First-run wizard: only on a fresh install (config without the onboarding
     # flag). Quiet on Windows-autostart so it never pops up at boot.
@@ -118,25 +109,18 @@ def main():
         else:
             window.show()
 
-    splash.complete(_reveal)
-    while splash.isVisible():
-        app.processEvents()
-        time.sleep(0.005)
+        instance.attach(window)
 
-    instance.attach(window)
+    if animate:
+        splash.complete(_reveal)
+    else:
+        _reveal()
+        splash.close()
     exit_code = app.exec()
     instance.close()
     worker.request_stop()
     worker.wait(4000)
     sys.exit(exit_code)
-
-
-def _drain_events(app, seconds):
-    """Pump Qt events for a beat so the splash animates before app.exec()."""
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        app.processEvents()
-        time.sleep(0.005)
 
 
 def _watch_for_ui_reload(cfg):
@@ -169,6 +153,7 @@ def _watch_for_ui_reload(cfg):
 
     def _watch():
         import os
+        import time
         mod_dir = os.path.join(os.path.dirname(__file__), "src", "ui")
         stamp = _mtime(mod_dir)
         if stamp == 0:

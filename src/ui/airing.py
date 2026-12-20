@@ -5,7 +5,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QSize, QRectF, Signal, QSignalBlocker, QTimer
 from PySide6.QtGui import QColor, QFont, QPen, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
-                              QListWidgetItem, QComboBox, QCheckBox, QPushButton, QSizePolicy,
+                              QListWidgetItem, QComboBox, QCheckBox, QSizePolicy,
                               QStyledItemDelegate, QStyle)
 
 from ..core.airing import countdown, GRACE, MAX_AGE
@@ -62,7 +62,6 @@ class AiringDelegate(QStyledItemDelegate):
 
 class AiringPanel(QWidget):
     activated = Signal(dict)
-    refresh_requested = Signal()
     preferences_changed = Signal(bool, int)
 
     def __init__(self):
@@ -84,8 +83,7 @@ class AiringPanel(QWidget):
         self.range.setCurrentIndex(2)
         self.range.currentIndexChanged.connect(self.render)
         controls.addWidget(self.range); controls.addStretch()
-        refresh = QPushButton("Refresh schedule"); refresh.clicked.connect(self.refresh_requested)
-        controls.addWidget(refresh); body.addLayout(controls)
+        body.addLayout(controls)
         self.list = QListWidget(); self.list.setObjectName("airingList")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.ElideRight)
@@ -159,5 +157,5 @@ class AiringPanel(QWidget):
         if self.error:
             text += "\n" + self.error
         elif self.entries and (not self.updated_at or now - self.updated_at > MAX_AGE):
-            text += "\nCached schedule · Refresh to enable timely reminders."
+            text += "\nCached schedule · Refresh AniList from the top bar to enable timely reminders."
         self.summary.setText(text)

@@ -112,10 +112,7 @@ class NotificationDialog(AccountDialog):
         self.broadcasts.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.broadcasts.itemActivated.connect(self.open_broadcast)
         schedule.addWidget(self.broadcasts, 1)
-        row = QHBoxLayout()
-        row.addWidget(self.button("Open anime", self.open_broadcast))
-        row.addWidget(self.button("Refresh schedule", self.refresh_schedule))
-        schedule.addLayout(row)
+        schedule.addWidget(self.button("Open anime", self.open_broadcast))
         self.clock = QTimer(self); self.clock.setInterval(1000)
         self.clock.timeout.connect(self.broadcasts.viewport().update)
         self.report = WeeklyReportPage(self)
@@ -180,11 +177,6 @@ class NotificationDialog(AccountDialog):
         if self.isVisible() and self.on_page(self.inbox):
             self.load()
 
-    def refresh_schedule(self):
-        if self.current_account() and self.account:
-            self.notice.setText("Refreshing AniList schedule…")
-            self.owner._refresh_airing()
-
     def schedule_changed(self, *_):
         if not self.on_page(self.schedule) or not self.current_account():
             return
@@ -210,7 +202,7 @@ class NotificationDialog(AccountDialog):
             self.clock.start()
             text = "AniList broadcasts · Local time · Streaming availability may differ."
             if not updated or time.time()-updated > MAX_AGE:
-                text += " Cached schedule. Refresh to enable reminders."
+                text += " Cached schedule. Refresh AniList from the top bar to enable reminders."
         elif self.account:
             text = "No scheduled episodes in Watching or season premieres in Planning."
         else:

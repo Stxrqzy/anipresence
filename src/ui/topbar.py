@@ -76,6 +76,7 @@ class SearchField(QLineEdit):
 
 class IconButton(QAbstractButton):
     lift = 0.
+    angle = 0.
 
     def __init__(self, owner, caption, icon, action):
         super().__init__()
@@ -112,6 +113,8 @@ class IconButton(QAbstractButton):
             p.save()
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             p.translate(self.width()/2, 22 - 2*self.lift)
+            if self.angle:
+                p.rotate(self.angle)
             p.scale(1 + .14*self.lift, 1 + .14*self.lift)
             self.icon().paint(p, -11, -11, 22, 22)
             p.restore()
@@ -124,6 +127,35 @@ class IconButton(QAbstractButton):
                 p.setPen(Qt.NoPen)
                 p.drawEllipse(23, 6, 8, 8)
         p.end()
+
+
+class RefreshButton(IconButton):
+    def __init__(self, owner):
+        super().__init__(owner, "Refresh AniList", 12, self.refresh)
+        self.spin = QVariantAnimation(self)
+        self.spin.setDuration(620)
+        self.spin.setEasingCurve(QEasingCurve.InOutCubic)
+        self.spin.setStartValue(0.)
+        self.spin.setEndValue(360.)
+        self.spin.valueChanged.connect(self.rotate)
+
+    def rotate(self, angle):
+        self.angle = angle % 360
+        self.update()
+
+    def refresh(self):
+        if self.isVisible() and motion_enabled(self.owner):
+            self.spin.stop()
+            self.spin.start()
+        self.owner._refresh_anilist()
+
+    def reset_motion(self):
+        self.spin.stop()
+        self.rotate(0.)
+
+    def hideEvent(self, event):
+        self.reset_motion()
+        super().hideEvent(event)
 
 
 class NavigationButton(IconButton):
@@ -287,7 +319,7 @@ class TopBar:
         self.nav = Navigation(owner)
         self.search = SearchField(owner)
         self.inbox = IconButton(owner, "Notifications", 14, owner._open_notifications)
-        self.refresh = IconButton(owner, "Refresh AniList library", 12, owner.library_refresh_btn.click)
+        self.refresh = RefreshButton(owner)
         self.more = IconButton(owner, "More actions and pages", 15, self.menu)
         self.profile = IconButton(owner, "Switch accounts", "profile", owner._show_account_menu)
         self.profile.setFixedWidth(52)
@@ -310,12 +342,14 @@ class TopBar:
         w = self.owner
         width = w.width()
         top = w.cfg.data.navigation_layout == "top"
+        if not motion_enabled(w):
+            self.refresh.reset_motion()
         if self.mode != top:
             self.mode = top
             for widget in (w.sidebar_toggle, w.quick_search_button, w.notifications_button, w.incognito_button):
                 widget.setVisible(not top)
             for widget in self.leading + self.trailing:
-                widget.setVisible(top)
+                widget.setVisible(top or widget is self.refresh)
         if not top:
             return
         self.logo.configure(w.cfg.data.accent, w._applied_theme)
@@ -323,7 +357,6 @@ class TopBar:
         self.logo.setVisible(width >= 720)
         self.search.configure()
         self.inbox.setVisible(width >= 920)
-        self.refresh.setVisible(width >= 1110)
         # Preserve room for the editor and a draggable gap, including when a
         # connection chip gains its full caption or the window controls change.
         header = w._header_layout
@@ -354,9 +387,8 @@ class TopBar:
             if i not in self.nav.order:
                 menu.addAction(title, lambda checked=False, index=i: w._navigate(index))
         menu.addSeparator()
-        for widget in (self.inbox, self.refresh):
-            if widget.isHidden():
-                menu.addAction(widget.accessibleName(), widget.click)
+        if self.inbox.isHidden():
+            menu.addAction(self.inbox.accessibleName(), self.inbox.click)
         menu.addAction(w.incognito_button.text(), w._open_incognito)
         menu.addAction("Mini-player", w._open_mini_companion)
         menu.addAction("Customize dashboard", w._cinema_overview.customize)

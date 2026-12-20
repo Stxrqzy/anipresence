@@ -1,9 +1,10 @@
 """Keyboard-first local search with debounced, bounded catalogue requests."""
-from PySide6.QtCore import Qt, QEvent, QTimer, QPoint, QRectF, QSize, QSignalBlocker
+from PySide6.QtCore import (Qt, QEvent, QTimer, QPoint, QRectF, QSize, QSignalBlocker,
+                            QVariantAnimation, QEasingCurve)
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QVBoxLayout, QHBoxLayout, QLineEdit,
                                QLabel, QListWidgetItem, QPushButton, QStyledItemDelegate,
-                               QStyle, QWidget)
+                               QGraphicsOpacityEffect, QStyle, QWidget)
 from ..anime.browse import catalogue
 from ..core.media_identity import MediaIdentity, media_id, normalized_title
 from .tasks import LatestTask
@@ -61,14 +62,16 @@ class SearchResultDelegate(QStyledItemDelegate):
 
 
 def search_index(library,history):
-    resolver=MediaIdentity([*library,*history])
+    # Only title-only legacy rows need the full alias/signature map.
+    entries = [*library, *history]
+    key_for = media_id if all(media_id(e) for e in entries) else MediaIdentity(entries).key
     rows={}
     for entry in library:
-        key=resolver.key(entry)
+        key=key_for(entry)
         rows[key]=dict(entry,search_source="Library")
     seen=set()
     for entry in history:
-        key=resolver.key(entry)
+        key=key_for(entry)
         if key in seen:continue
         seen.add(key)
         base=rows.get(key,{})
@@ -80,9 +83,14 @@ def search_index(library,history):
 
 def local_matches(index,query,limit=20):
     query=normalized_title(query)
+    if not query:
+        return [e for _, e in index[:limit]]
     words=query.split()
     matched=[e for text,e in index if all(word in text for word in words)]
-    if query:matched.sort(key=lambda e:(not normalized_title(e.get("title")).startswith(query),normalized_title(e.get("title"))))
+    def rank(entry):
+        title = normalized_title(entry.get("title"))
+        return not title.startswith(query), title
+    matched.sort(key=rank)
     return matched[:limit]
 
 
@@ -92,6 +100,12 @@ class _Search:
     def setup_search(self, window, layout, search):
         self.owner=window;self.generation=0;self.index=[];self.local=[]
         self.session = None
+        self._snapshot = None
+        self.closing = False
+        self.reveal = 1.
+        self.motion = QVariantAnimation(self)
+        self.motion.valueChanged.connect(self._set_reveal)
+        self.motion.finished.connect(self._finish_motion)
         self.workspace_index=[]; self.recent_commands=[]
         self.search = search
         self.search.setClearButtonEnabled(True)
@@ -118,11 +132,46 @@ class _Search:
         self.results.itemActivated.connect(self.activate)
         self.results.itemClicked.connect(self.activate)
         window.bridge.recent.connect(self.account_changed)
-        window.bridge.privacy_changed.connect(self.reject)
+        window.bridge.privacy_changed.connect(self.invalidate)
+
+    def invalidate(self, *_):
+        self._snapshot = None
+        if self.isVisible():
+            self._close_now()
 
     def account_changed(self, *_):
-        if self.isVisible() and getattr(self, "account_generation", None) != self.owner.controller._account_generation:
-            self.index=[]; self.workspace_index=[]; self.results.clear(); self.reject()
+        if getattr(self, "account_generation", None) != self.owner.controller._account_generation:
+            self.invalidate()
+
+    def _animate(self, opening):
+        cfg = self.owner.cfg.data
+        self.motion.stop()
+        self.closing = not opening
+        if not cfg.smooth_animations or cfg.performance_profile == "low":
+            self._finish_motion()
+            return
+        start = self.reveal if self.isVisible() else 0.
+        self.motion.setDuration(150 if opening else 110)
+        self.motion.setEasingCurve(QEasingCurve.OutCubic if opening else QEasingCurve.InQuad)
+        self.motion.setStartValue(start)
+        self.motion.setEndValue(1. if opening else 0.)
+        self._set_reveal(start)
+        self.motion.start()
+
+    def _finish_motion(self):
+        if self.closing:
+            self._close_now()
+        else:
+            self._set_reveal(1.)
+
+    def dismiss(self):
+        if not self.isVisible() or self.closing:
+            return
+        self.generation += 1
+        self.timer.stop()
+        self.task.cancel_pending()
+        self.workspace_task.cancel_pending()
+        self._animate(False)
 
     def prepare(self):
         w=self.owner
@@ -131,9 +180,19 @@ class _Search:
         self.workspace_index=[]; self.recent_commands=[]
         library = (w._library_modern.entries if getattr(w, "_library_account_generation", self.account_generation)
                    == self.account_generation else [])
-        self.index=search_index(library,w.controller.watchlog.history(w.controller.recent.items(),copy_result=False))
+        history = w.controller.watchlog.history(w.controller.recent.items(), copy_result=False)
+        # LibraryPanel and WatchLog replace their snapshots on edits. Keep just
+        # one index, scoped to these exact inputs and this privacy session.
+        scope = (self.account_generation, w.controller.privacy.epoch,
+                 w.cfg.data.privacy_mode, w.cfg.data.hide_adult_content)
+        cached = self._snapshot
+        if cached and cached[0] == scope and cached[1] is library and cached[2] is history:
+            self.index = cached[3]
+        else:
+            self.index = search_index(library, history)
+            self._snapshot = (scope, library, history, self.index)
         account, path = w.controller.active_anilist_account, w.controller.private_path
-        anime, hide_adult = [dict(e) for e in library], w.cfg.data.hide_adult_content
+        anime, hide_adult = library, w.cfg.data.hide_adult_content
         def work():
             from ..core.private_store import PrivateStore
             from ..core.palette import workspace_entries, recent_commands
@@ -142,7 +201,7 @@ class _Search:
         self.workspace_task.submit(self.session, work)
 
     def workspace_loaded(self, session, result):
-        if (session is not self.session or not self.isVisible()
+        if (session is not self.session or not self.isVisible() or self.closing
                 or self.account_generation != self.owner.controller._account_generation):
             return
         self.workspace_index = [(normalized_title(e.get("title") or ""), e) for e in result.get("entries", [])]
@@ -185,8 +244,12 @@ class _Search:
             self.render([])
             self.status.setText("Choose a search scope above.")
             return
-        index = [(text, e) for text, e in [*self.index, *self.workspace_index]
-                 if not scope or e.get("search_scope", "anime") == scope]
+        if scope == "anime":
+            index = self.index
+        elif scope:
+            index = [(text, e) for text, e in self.workspace_index if e.get("search_scope") == scope]
+        else:
+            index = self.index + self.workspace_index
         self.local=local_matches(index,term,40)
         self.render(self.local)
         if scope:
@@ -205,7 +268,7 @@ class _Search:
 
     def request(self):
         query=self.search.text().strip()
-        if (len(query)<2 or query.startswith((">", "@")) or not self.isVisible()
+        if (len(query)<2 or query.startswith((">", "@")) or not self.isVisible() or self.closing
                 or self.owner.controller.privacy.active() or self.owner.cfg.data.privacy_mode
                 or self.account_generation != self.owner.controller._account_generation):return
         self.retry.hide();self.status.setText("Searching AniList…")
@@ -246,7 +309,7 @@ class _Search:
         if self.results.currentItem():self.activate(self.results.currentItem())
 
     def activate(self,item):
-        if not self.isVisible() or item is None:
+        if not self.isVisible() or self.closing or item is None:
             return
         entry=item.data(Qt.UserRole)
         if not entry:return
@@ -310,10 +373,12 @@ class _Search:
             dialog.exec(); dialog.deleteLater()
 
     def closed(self,*_):
+        self.motion.stop()
+        self.closing = False
         self.session = None
         self.generation+=1;self.timer.stop();self.task.cancel_pending()
         self.workspace_task.cancel_pending()
-        self.index.clear()
+        self.index = []
         self.local.clear()
         self.workspace_index.clear()
         self.recent_commands.clear()
@@ -337,10 +402,21 @@ class QuickSearch(_Search, ReferenceDialog):
         with QSignalBlocker(self.search):
             self.search.setText("")
 
+    def _set_reveal(self, value):
+        self.reveal = value
+        self.setWindowOpacity(value)
+
+    def reject(self):
+        self.dismiss()
+
+    def _close_now(self):
+        super().reject()
+
     def present(self):
         self.prepare()
         w = self.owner
         self.resize(min(820,w.width()-40),max(340,min(700,w.height()-60)))
+        self._animate(True)
         self.show();self.raise_();self.activateWindow();self.search.setFocus();self.search.selectAll()
         self.changed()
 
@@ -365,6 +441,9 @@ class SearchPanel(_Search, QFrame):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(6)
         self.setup_search(window, layout, search)
+        self.fade = QGraphicsOpacityEffect(self)
+        self.fade.setEnabled(False)
+        self.setGraphicsEffect(self.fade)
         for control in (*self.scope_buttons.values(), self.results, self.retry):
             control.setFocusPolicy(Qt.NoFocus)
         self.results.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -382,18 +461,20 @@ class SearchPanel(_Search, QFrame):
         """)
 
     def present(self):
-        if not self.isVisible() and self.search.isVisible():
+        if (not self.isVisible() or self.closing) and self.search.isVisible():
             preview = getattr(self.owner, "_poster_preview", None)
             if preview:
                 preview.dismiss()
             self.prepare()
+            self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+            self._animate(True)
             self.show()
             self.raise_()
             QApplication.instance().installEventFilter(self)
             self.changed()
 
     def changed(self):
-        if self.isVisible():
+        if self.isVisible() and not self.closing:
             super().changed()
         elif self.search.text():
             self.present()
@@ -402,20 +483,42 @@ class SearchPanel(_Search, QFrame):
         super().render(entries)
         self.reposition()
 
+    def _set_reveal(self, value):
+        self.reveal = value
+        self.fade.setEnabled(value < 1.)
+        self.fade.setOpacity(value)
+        self.reposition()
+
+    def dismiss(self):
+        if self.closing:
+            return
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        super().dismiss()
+        if self.closing:
+            # Leave the rendered results in place for the fade, but a quick
+            # reopen must start with a fresh query and no undo history.
+            with QSignalBlocker(self.search):
+                self.search.setText("")
+            self.search.clearFocus()
+
+    def _close_now(self):
+        self.hide()
+
     def reposition(self):
         parent = self.parentWidget()
         anchor = self.search.mapTo(parent, QPoint(0, self.search.height() + 6))
         width = min(parent.width() - 24, max(500, self.search.width()))
         height = min(parent.height() - anchor.y() - 12,
                      132 + self.row_height * min(5, max(1, self.results.count())))
-        self.setGeometry(min(anchor.x(), parent.width() - width - 12), anchor.y(), width, height)
+        self.setGeometry(min(anchor.x(), parent.width() - width - 12),
+                         anchor.y() - round(10 * (1 - self.reveal)), width, height)
 
     def eventFilter(self, watched, event):
         kind = event.type()
         if kind == QEvent.KeyPress and watched is self.search:
             key = event.key()
             if key == Qt.Key_Escape:
-                self.hide()
+                self.dismiss()
                 return True
             if key in (Qt.Key_Down, Qt.Key_Up):
                 count = self.results.count()
@@ -426,12 +529,13 @@ class SearchPanel(_Search, QFrame):
         elif kind == QEvent.MouseButtonPress and isinstance(watched, QWidget):
             if (watched is not self.search and not self.search.isAncestorOf(watched)
                     and watched is not self and not self.isAncestorOf(watched)):
-                self.hide()
+                self.dismiss()
         elif kind in (QEvent.Move, QEvent.Resize) and watched in (self.search, self.parentWidget()):
             self.reposition()
+        elif watched is self.search and kind == QEvent.FocusOut and event.reason() != Qt.PopupFocusReason:
+            self.dismiss()
         elif (kind == QEvent.WindowDeactivate and watched is self.owner
-              or watched is self.search and (kind == QEvent.Hide or
-                  kind == QEvent.FocusOut and event.reason() != Qt.PopupFocusReason)):
+              or watched is self.search and kind == QEvent.Hide):
             self.hide()
         return False
 
@@ -444,7 +548,7 @@ class SearchPanel(_Search, QFrame):
         super().hideEvent(event)
 
     def accept(self):
-        self.hide()
+        self.dismiss()
 
     def reject(self):
         self.hide()

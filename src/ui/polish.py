@@ -58,6 +58,9 @@ def controls_qss(owner):
     ROOT QSlider::sub-page:horizontal {{background:{accent};border-radius:2px;}}
     ROOT QSlider::handle:horizontal {{background:{ink};border:1px solid {edge};width:13px;margin:-5px 0;border-radius:7px;}}
     ROOT QSlider::handle:horizontal:focus {{border:2px solid {accent};}}
+    ROOT QProgressBar#episodePosition {{background:{translucent(c['text'], 62)};border:0;border-radius:3px;}}
+    ROOT QProgressBar#episodePosition::chunk {{background:{accent};border-radius:3px;}}
+    ROOT QLabel#episodeClock {{color:{ink};font-size:13px;font-weight:600;}}
     ROOT QPushButton#dialogDismiss {{font-size:24px;padding:0;min-height:34px;border-radius:{min(radius,17)}px;}}
     ROOT QComboBox QAbstractItemView, ROOT QMenu {{font-size:{size}px;font-weight:600;}}
     ROOT QComboBox QAbstractItemView {{background:{panel};color:{ink};border:1px solid {edge};border-radius:8px;padding:6px;outline:0;selection-background-color:{accent};selection-color:white;}}

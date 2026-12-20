@@ -170,3 +170,97 @@ def test_topbar_shortcut_hint_and_motion_preferences(make_window):
         QTest.mouseMove(button)
         assert button.motion.state() == QAbstractAnimation.Stopped and button.lift == 0
         assert all(a.state() == QAbstractAnimation.Stopped for a in bar.nav.animations.values())
+
+
+def test_search_interruptible_motion_and_snapshot_invalidation(make_window):
+    app, window = make_window(navigation_layout="top", smooth_animations=True)
+    window._library_modern.set_sections({"Watching": [{"title": "One", "anilist_id": 1}]})
+    window.show()
+    app.processEvents()
+    field = window._topbar.search
+    panel = field.panel
+    field.focus_search()
+    assert panel.motion.state() == QAbstractAnimation.Running
+    panel.motion.setCurrentTime(65)
+    assert 0 < panel.reveal < 1 and panel.fade.isEnabled()
+    field.setText("@anime one")
+    assert panel.results.count() == 1
+    first = panel.index
+    QTest.keyClick(field, Qt.Key_Escape)
+    assert panel.closing and not panel.timer.isActive() and not field.text()
+    panel.motion.setCurrentTime(55)
+    field.focus_search()
+    panel.motion.setCurrentTime(panel.motion.duration())
+    assert panel.isVisible() and field.hasFocus() and not panel.closing
+    assert not panel.fade.isEnabled() and panel.index is first
+    QTest.keyClick(field, Qt.Key_Escape)
+    panel.motion.setCurrentTime(panel.motion.duration())
+    assert not panel.isVisible() and not field.text()
+    window._library_modern.set_sections({"Watching": [{"title": "Two", "anilist_id": 2}]})
+    field.focus_search()
+    assert panel.index is not first and panel.index[0][1]["title"] == "Two"
+    window.controller.set_incognito(True)
+    assert not panel.isVisible() and panel._snapshot is None
+    window.cfg.set(performance_profile="low")
+    field.focus_search()
+    assert panel.motion.state() == QAbstractAnimation.Stopped and not panel.fade.isEnabled()
+    panel.dismiss()
+    assert not panel.isVisible()
+
+
+def test_sidebar_search_motion_and_immediate_privacy_close(make_window):
+    app, window = make_window(navigation_layout="sidebar", smooth_animations=True)
+    window.show()
+    app.processEvents()
+    window._open_quick_search()
+    palette = window._quick_search
+    palette.motion.setCurrentTime(80)
+    assert 0 < palette.windowOpacity() < 1
+    palette.reject()
+    assert palette.closing
+    palette.motion.setCurrentTime(palette.motion.duration())
+    assert not palette.isVisible()
+    window._open_quick_search()
+    window.controller.set_incognito(True)
+    assert not palette.isVisible() and palette._snapshot is None
+
+
+def test_single_header_refresh_in_both_layouts(make_window, monkeypatch):
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QPushButton
+    app, window = make_window(navigation_layout="top", smooth_animations=True, anilist_username="Alice")
+    calls = []
+    ctrl = window.controller
+    monkeypatch.setattr(ctrl, "refresh_library", lambda: calls.append("library"))
+    monkeypatch.setattr(ctrl, "refresh_calendar", lambda: calls.append("calendar"))
+    monkeypatch.setattr(ctrl, "refresh_activity_stats", lambda force=False: calls.append(force))
+    window.show()
+    app.processEvents()
+    button = window._topbar.refresh
+    for mode in ("top", "sidebar"):
+        window.cfg.set(navigation_layout=mode)
+        window._sync_sidebar()
+        for width in (600, 920, 1500):
+            window.resize(width, 740)
+            app.processEvents()
+            assert button.isVisible() and window.title_bar.minimumSizeHint().width() <= width
+    assert all(b.text() != "Refresh AniList" for b in window.stack.findChildren(QPushButton))
+    assert all(a.text() != "Refresh AniList" for a in window.stack.findChildren(QAction))
+    window._navigate(window._history_tab_index)
+    calls.clear()
+    button.click()
+    assert calls == ["library", "calendar", True]
+    assert button.spin.state() == QAbstractAnimation.Running
+    button.spin.setCurrentTime(250)
+    assert 0 < button.angle < 360
+    button.spin.setCurrentTime(button.spin.duration())
+    assert button.angle == 0
+    window._navigate(window._library_tab_index)
+    window._on_library_loaded({"username": "Bob", "sections": {}})
+    assert not button.isEnabled()
+    window._on_library_loaded({"username": "Alice", "sections": {}})
+    assert button.isEnabled()
+    window._on_animations_changed(False)
+    calls.clear()
+    button.click()
+    assert calls == ["library", "calendar"] and button.spin.state() == QAbstractAnimation.Stopped

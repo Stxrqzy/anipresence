@@ -90,7 +90,7 @@ class SplashWindow(QWidget):
         self._on_done = on_done
         self._pulse.stop()
         anim = QPropertyAnimation(self._bar, b"value", self)
-        anim.setDuration(900)
+        anim.setDuration(140)
         anim.setStartValue(self._bar.value())
         anim.setEndValue(100)
         anim.setEasingCurve(QEasingCurve.InOutCubic)
@@ -101,7 +101,7 @@ class SplashWindow(QWidget):
     def _fade_out(self):
         self._bar_anim = None
         fade = QPropertyAnimation(self, b"windowOpacity", self)
-        fade.setDuration(260)
+        fade.setDuration(120)
         fade.setStartValue(1.0)
         fade.setEndValue(0.0)
         fade.setEasingCurve(QEasingCurve.InCubic)
@@ -111,10 +111,9 @@ class SplashWindow(QWidget):
 
     def _close_done(self):
         self._fade_anim = None
-        self.setWindowOpacity(1.0)
-        self.hide()
-        self.close()
         cb = self._on_done
         self._on_done = None
         if cb is not None:
             cb()
+        # Show the main window before closing the last visible top-level window.
+        self.close()

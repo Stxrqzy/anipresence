@@ -21,10 +21,11 @@ def parse_query(query):
 
 
 def workspace_entries(store, anime=(), hide_adult=True):
+    queue = store.list("queue", 500)
     media = {MediaKey(e.get("media_type") or "ANIME", e["anilist_id"]).key: e
-             for e in anime if e.get("anilist_id") and e.get("media_type", "ANIME") == "ANIME"}
+             for e in anime if e.get("anilist_id") and e.get("media_type", "ANIME") == "ANIME"} if queue else {}
     rows = []
-    for record in store.list("queue", 500):
+    for record in queue:
         body = record["body"]
         try:
             key = MediaKey.parse(body.get("media") or body.get("media_key"))

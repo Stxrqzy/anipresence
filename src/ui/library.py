@@ -581,7 +581,6 @@ class PosterGrid(QListWidget):
 
 class LibraryPanel(QWidget):
     activated = Signal(object)
-    refresh_requested = Signal()
     calendar_requested = Signal()
     status_changed = Signal(object, str)
 
@@ -607,7 +606,7 @@ class LibraryPanel(QWidget):
         self.sort=QComboBox();self.sort.addItems(["Recently added","Title A–Z","Highest score","Newest year","Most episodes"]);tools.addWidget(self.sort)
         self.filters_button=QPushButton("Filters");self.filters_button.setCheckable(True);tools.addWidget(self.filters_button)
         more=QPushButton("More");more.setFixedWidth(78);tools.addWidget(more)
-        menu=QMenu(more);menu.addAction("Refresh AniList", self.refresh_requested.emit)
+        menu=QMenu(more)
         menu.addAction("Calendar", self.calendar_requested.emit);menu.addAction("Reset filters", self.reset_filters);more.setMenu(menu)
         menu.addAction("Smart Queue", lambda: self.window()._open_organization())
         menu.addAction("Collections", lambda: self.window()._open_organization("Collections"))

@@ -1,5 +1,20 @@
 # 4.x implementation and verification ledger
 
+## 4.3.1 · Dashboard playback and responsiveness
+
+- Checked both left corners with solid white artwork and inspected playback
+  in dark and light themes. Covered pause, seek, unavailable duration,
+  spoiler protection, Incognito and switching slides during playback.
+- Checked the header refresh in both navigation layouts at 600, 920 and
+  1500 px. Verified History and Statistics requests, stale account responses,
+  the refresh spin and reduced motion.
+- Tested interrupted search transitions, immediate privacy cleanup, library
+  edits and index reuse. Repeated the banner and animation tests at 150% scale.
+- Matched all 324 installed files to the build, checked 141 frozen modules
+  and launched six fresh and migrated profiles plus an animated Overview.
+  Upgraded a 4.3.0 test profile and restarted it, checking its layout,
+  credentials, shortcuts, bookmarks, journal and 16 integrations after each launch.
+
 ## 4.3.0 · Overview, search and episodes
 
 - Checked editable top-bar search at 13 widths from 600 to 1770 px, including

@@ -258,6 +258,18 @@ class Overview(PinnedPage):
         slides = features(self.payload, rows, self.library_entries(), self.window().cfg.data.hide_adult_content)
         self.hero.set_slides(slides, self.payload)
 
+    def update_playback(self, entry):
+        """A clock tick only changes the timeline, even with a large dashboard."""
+        if (not self.payload or not self.hero.slides or self.hero.slides[0][1] is not self.payload
+                or self.workspace.session != self.workspace.current()
+                or dict(self.payload, current_time=entry.get("current_time")) != entry):
+            self.refresh()
+            return
+        self.payload = entry
+        self.hero.slides[0] = (self.hero.slides[0][0], entry)
+        if self.hero.index == 0:
+            self.hero.update_position(entry)
+
     def refresh(self, refresh_cards=True):
         w = self.window()
         session = self.workspace.current()

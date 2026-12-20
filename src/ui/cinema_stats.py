@@ -220,8 +220,6 @@ class Statistics(Page):
         for days,caption in ((30,"Last 30 days"),(90,"Last 90 days"),(365,"Last year"),(None,"All time")):
             b=action(caption,lambda checked=False,d=days:self.select(d));b.setCheckable(True);b.setProperty("cinemaPill",True)
             self.periods[days]=b;row.addWidget(b,0,len(self.periods)-1)
-        self.sync=action("Refresh AniList",lambda:self.window()._sync_stats())
-        row.addWidget(self.sync,0,4)
         self.body.addLayout(row)
         self.comparison=text("","cinemaMuted");self.body.addWidget(self.comparison)
         self.sources=text("","cinemaMuted");self.body.addWidget(self.sources)
@@ -297,7 +295,6 @@ class Statistics(Page):
         cols=2 if width<850 else 4 if width<1250 else 7
         narrow=width<1000
         for i,b in enumerate(self.periods.values()):self.toolbar.addWidget(b,i//2 if narrow else 0,i%2 if narrow else i)
-        self.toolbar.addWidget(self.sync,2 if narrow else 0,0 if narrow else 4)
         for i,frame in enumerate(self.frames):self.metrics.addWidget(frame,i//cols,i%cols)
         for i in range(7):self.metrics.setColumnStretch(i,1 if i<cols else 0)
         self.distributions.addWidget(self.rings,1 if self.viewport().width()<850 else 0,0 if self.viewport().width()<850 else 1)

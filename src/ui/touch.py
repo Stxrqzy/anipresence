@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QApplication, QWidget, QAbstractScrollArea, QAbst
                                QSlider, QScroller, QScrollerProperties, QMenu, QTableView)
 
 CONTROLS = (QAbstractButton, QComboBox, QLineEdit, QAbstractSpinBox, QSlider)
+TOUCH_EVENTS = frozenset((QEvent.Show, QEvent.TouchBegin, QEvent.Gesture, QEvent.MouseButtonPress,
+                          QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick, QEvent.MouseMove))
 
 
 class TouchController(QObject):
@@ -109,8 +111,9 @@ class TouchController(QObject):
             self.reset_timer.start(350)
 
     def eventFilter(self, obj, event):
-        if not isinstance(obj, QWidget) or not self.belongs(obj): return False
         kind = event.type()
+        if kind not in TOUCH_EVENTS or not isinstance(obj, QWidget) or not self.belongs(obj):
+            return False
         if kind == QEvent.Show:
             self.prepare(obj)
         mode = self.owner.cfg.data.touch_mode

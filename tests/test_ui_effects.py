@@ -2092,19 +2092,22 @@ def test_stats_refresh_and_sync_are_bound_to_visible_account(make_window, monkey
     app, window = make_window(anilist_username="Alice", smooth_animations=False)
     calls = []
     monkeypatch.setattr(window.controller, "sync_anilist", lambda: calls.append("sync"))
+    monkeypatch.setattr(window.controller, "refresh_calendar", lambda: calls.append("calendar"))
     monkeypatch.setattr(window.controller, "refresh_activity_stats", lambda force=False: calls.append(force))
     window.show(); window._navigate(window._stats_tab_index)
-    window._cinema_stats.sync.click()
-    assert calls == [False, "sync", True]
+    refresh = window._topbar.refresh
+    assert refresh.isVisible()
+    refresh.click()
+    assert calls == [False, "sync", "calendar", True]
     window._on_activity_stats({"account": "Alice", "loading": True})
-    assert not window._cinema_stats.sync.isEnabled() and not window._history_refresh.isEnabled()
+    assert not refresh.isEnabled()
     window._on_activity_stats({"account": "Bob", "loading": False})
-    assert not window._cinema_stats.sync.isEnabled()
+    assert not refresh.isEnabled()
     window._on_activity_stats({"account": "Alice", "loading": False})
-    assert window._cinema_stats.sync.isEnabled() and window._history_refresh.isEnabled()
+    assert refresh.isEnabled()
     window._navigate(window._settings_tab_index)
     window._poll_activity()
-    assert calls == [False, "sync", True]
+    assert calls == [False, "sync", "calendar", True]
 
 
 def test_stats_responsive_margins_and_readable_chart(make_window):

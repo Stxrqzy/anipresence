@@ -1,4 +1,4 @@
-# AniPresence 4.3.0
+# AniPresence 4.3.1
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -24,6 +24,15 @@ workspace. Hover over an icon for its page name. The accent line marks the
 current page. Turn off smooth animations to keep both indicators stationary
 between selections. On small screens, open **More actions** (⋮) to reach
 additional pages, Incognito, dashboard customization and the sidebar switch.
+
+The **Refresh AniList** icon stays in the header in both layouts. It refreshes
+the current account's library and calendar. On **History** and **Statistics**
+it also requests recent activity. On **Statistics** it syncs list progress.
+
+During playback, **Overview** shows the episode name when available and
+allowed by spoiler settings. The bar shows elapsed and total time when the
+player reports both. Select the first slide to return to playback.
+
 **Ctrl+K** focuses the editable search bar or opens the sidebar's search
 dialog. Local matches appear as you type. Use **↑ / ↓** and **Enter** to
 open a result, or **Esc** to dismiss. Start a query with `>` for commands

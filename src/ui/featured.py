@@ -1,9 +1,13 @@
 """The Overview carousel consumes existing playback, library and visible row data."""
+import math
+
 from PySide6.QtCore import Qt, QRectF, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from ..core.media_identity import media_id, normalized_title
+from ..core.spoilers import SpoilerPolicy
+from ..discord.rpc import format_seconds
 from .details import Artwork, Hero, ImageReveal, excerpt, text
 from .home_sections import allowed
 from .overview_rows import motion_enabled
@@ -55,6 +59,8 @@ class FeaturedHero(Hero):
         self.index = 0
         self.playing = None
         self.paused = False
+        self._background_key = None
+        self._background = QPixmap()
         self.reveal = ImageReveal(self)
         self.rotation = QTimer(self, interval=9000)
         self.rotation.timeout.connect(self.advance)
@@ -71,6 +77,23 @@ class FeaturedHero(Hero):
         body.addStretch()
         for widget in (self.eyebrow, self.logo, self.title, self.subtitle):
             body.addWidget(widget)
+        self.timeline = QWidget()
+        self.timeline.setMaximumWidth(450)
+        line = QHBoxLayout(self.timeline)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(12)
+        self.progress = QProgressBar()
+        self.progress.setObjectName("episodePosition")
+        self.progress.setRange(0, 1000)
+        self.progress.setFixedHeight(6)
+        self.progress.setTextVisible(False)
+        self.progress.setAccessibleName("Episode playback position")
+        self.clock = text("", "episodeClock")
+        self.clock.setWordWrap(False)
+        line.addWidget(self.progress, 1)
+        line.addWidget(self.clock)
+        body.addWidget(self.timeline)
+        self.timeline.hide()
         self.button = QPushButton("Discover anime")
         self.button.setObjectName("cinemaPrimary")
         self.button.clicked.connect(overview.activate)
@@ -108,6 +131,9 @@ class FeaturedHero(Hero):
         self.playing = None
         self.index = 0
         self.url = self.logo.url = ""
+        self._background_key = None
+        self._background = QPixmap()
+        self.update_position({})
         for label in (self.title, self.subtitle, self.eyebrow, self.counter):
             label.clear()
             label.setAccessibleName("")
@@ -160,6 +186,21 @@ class FeaturedHero(Hero):
         self.reveal.animation.stop()
         super().hideEvent(event)
 
+    def update_position(self, entry):
+        duration, position = entry.get("duration"), entry.get("current_time")
+        timed = (isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0
+                 and isinstance(position, (int, float)) and math.isfinite(position))
+        self.timeline.setVisible(timed)
+        if not timed:
+            self.clock.clear()
+            self.progress.reset()
+            self.progress.setAccessibleDescription("")
+            return
+        position = max(0, min(position, duration))
+        self.progress.setValue(round(position / duration * 1000))
+        self.clock.setText(f"{format_seconds(position)} / {format_seconds(duration)}")
+        self.progress.setAccessibleDescription(self.clock.text())
+
     def render_slide(self):
         w = self.window()
         entry = self.selected
@@ -178,7 +219,11 @@ class FeaturedHero(Hero):
         self.title.setAccessibleName(title)
         self.eyebrow.setText(label)
         if live:
-            subtitle = f"Episode {entry.get('episode') or '—'} · {entry.get('website') or 'Playing in your browser'}"
+            episode = f"Episode {entry['episode']}" if entry.get("episode") else ""
+            name = entry.get("episode_title")
+            if name and SpoilerPolicy(w.cfg.data, w.controller.active_anilist_account).hides("episode_title", entry):
+                name = ""
+            subtitle = " · ".join(filter(None, (episode, name or entry.get("website"))))
         elif label == "CONTINUE WATCHING":
             subtitle = "All caught up" if entry.get("resume_kind") == "caught_up" else f"Episode {entry.get('episode') or '—'}"
         elif entry:
@@ -189,6 +234,7 @@ class FeaturedHero(Hero):
             subtitle = "Play an episode in your browser or explore the catalogue to get started."
         self.subtitle.setVisible(bool(subtitle))
         self.subtitle.setAccessibleName(subtitle)
+        self.update_position(entry if live else {})
         self.fit_text()
         self.button.setText("Continue watching" if live else "View details" if entry else "Discover anime")
         self.button.setAccessibleName(f"{self.button.text()} · {title}" if entry else self.button.text())
@@ -223,23 +269,39 @@ class FeaturedHero(Hero):
             w._request_library_poster(self.url)
         if pm is None or pm.isNull():
             pm = theme_art(w.cfg.data.artwork_theme, custom=theme_definition(w.cfg.data))
+        rect = QRectF(self.rect())
+        base = QColor("#f4f4f4") if w._applied_theme == "light" else surface_color(w._applied_theme, w.cfg.data.accent)
+        dpr = self.devicePixelRatioF()
+        key = (pm.cacheKey(), self.size(), dpr, base.rgba())
+        if key != self._background_key:
+            # Composite first: clipping each translucent layer separately leaves
+            # bright artwork peeking through the antialiased edge of the veil.
+            self._background = QPixmap(self.size() * dpr)
+            self._background.setDevicePixelRatio(dpr)
+            self._background.fill(base)
+            self._compose(rect, pm, QColor(base))
+            self._background_key = key
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect())
         clip = QPainterPath()
         radius = effects(w.cfg.data)["radius"]
         clip.addRoundedRect(rect, radius, radius)
         p.setClipPath(clip)
-        base = QColor("#f4f4f4") if w._applied_theme == "light" else surface_color(w._applied_theme, w.cfg.data.accent)
-        p.fillRect(rect, base)
+        opacity = self.reveal.opacity((self.url, pm.cacheKey()))
+        if opacity < 1:
+            p.fillRect(rect, base)
+            p.setOpacity(opacity)
+        p.drawPixmap(0, 0, self._background)
+        p.end()
+
+    def _compose(self, rect, pm, base):
+        p = QPainter(self._background)
         portrait = pm.width() < pm.height()
         if not pm.isNull():
             art = QRectF(rect)
             if portrait:
                 art.setLeft(max(0, rect.width() - max(rect.width()*.55, rect.height()*.82)))
-            p.setOpacity(self.reveal.opacity((self.url, pm.cacheKey())))
             draw_filled_pixmap(p, art, pm, 0)
-            p.setOpacity(1)
         veil = QLinearGradient(rect.topLeft(), rect.topRight())
         for at, alpha in ((0, 252), (.46, 255 if portrait else 225), (.77, 110 if self.width() < 650 else 46), (1, 8)):
             base.setAlpha(alpha)
@@ -251,3 +313,4 @@ class FeaturedHero(Hero):
         base.setAlpha(165)
         fade.setColorAt(1, base)
         p.fillRect(rect, fade)
+        p.end()

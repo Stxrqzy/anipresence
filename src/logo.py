@@ -30,25 +30,32 @@ class OrbitWordmark(QWidget):
         key = (accent, theme)
         if key not in self._colors:
             tint = QColor(accent)
-            image = self._original.scaledToWidth(1000, Qt.SmoothTransformation).convertToFormat(QImage.Format_RGBA8888)
+            # The title bar displays at most 157 logical pixels. Keep 3x
+            # resolution without recoloring the full asset on the UI thread.
+            width = 480 if not self._compact_icon.isNull() else 1000
+            image = self._original.scaledToWidth(width, Qt.SmoothTransformation).convertToFormat(QImage.Format_RGBA8888)
             pixels = image.bits()
-            import colorsys
+            # A fixed target hue makes the HSV tint linear in each pixel's
+            # brightness and chroma. Compute channel weights only once.
             hue, saturation, _ = tint.getHsvF()[:3]
+            rgb = QColor.fromHsvF(max(0, hue), saturation, 1).getRgbF()[:3]
+            red, green, blue = (1 - component for component in rgb)
+            scale = .66 if theme == "light" else 1.
             for offset in range(0, image.sizeInBytes(), 4):
                 if not pixels[offset+3]:
                     continue
-                r, g, b = (pixels[offset+i]/255 for i in range(3))
-                _, source_saturation, value = colorsys.rgb_to_hsv(r, g, b)
-                if theme == "light":
-                    value *= .66
-                rgb = colorsys.hsv_to_rgb(max(0,hue), source_saturation*saturation, value)
-                for i, component in enumerate(rgb):
-                    pixels[offset+i] = round(component*255)
+                r, g, b = pixels[offset], pixels[offset+1], pixels[offset+2]
+                value = max(r, g, b)
+                chroma = value - min(r, g, b)
+                pixels[offset] = round(scale * (value - chroma * red))
+                pixels[offset+1] = round(scale * (value - chroma * green))
+                pixels[offset+2] = round(scale * (value - chroma * blue))
             if len(self._colors) >= 8:
                 self._colors.clear()
             self._colors[key] = QPixmap.fromImage(image)
-        self._pixmap = self._colors[key]
-        self.update()
+        if self._pixmap is not self._colors[key]:
+            self._pixmap = self._colors[key]
+            self.update()
 
     def paintEvent(self, event):
         pixmap = self._compact_icon if self.width() < 100 and not self._compact_icon.isNull() else self._pixmap
