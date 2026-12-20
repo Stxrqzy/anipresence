@@ -214,6 +214,8 @@ class Heatmap(QFrame):
 class Statistics(Page):
     def __init__(self):
         super().__init__();self.days=30
+
+    def _build(self):
         self.body.addWidget(text("Watch time","pageTitle"))
         self.body.addWidget(action("Anime insights & Wrapped", lambda: self.window()._open_insights()))
         row=QGridLayout();self.toolbar=row;self.periods={}
@@ -246,6 +248,8 @@ class Statistics(Page):
         self.days=days;self.refresh();self.verticalScrollBar().setValue(0)
 
     def refresh(self):
+        if not hasattr(self, "metrics"):
+            self._build()
         w=self.window();snapshot=w.controller.watchlog.analytics();data=period_data(snapshot,self.days)
         self.episode_caption.setText("unique episodes · all time" if self.days is None else "unique dated episodes")
         if self.days is None:
@@ -291,6 +295,8 @@ class Statistics(Page):
         self.reflow()
 
     def reflow(self):
+        if not hasattr(self, "metrics"):
+            return
         width=self.viewport().width()
         cols=2 if width<850 else 4 if width<1250 else 7
         narrow=width<1000

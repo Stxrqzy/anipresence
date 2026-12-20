@@ -597,14 +597,26 @@ class Controller:
         return self.integrations.collection_plans()
 
     @history_locked
-    def request_player_action(self, action, generation, point=None):
+    def request_player_action(self, action, generation, point=None, *, expected=None):
         if generation != self._account_generation:
             raise ValueError("Account changed")
+        if expected is not None:
+            current = self._current
+            if (not current or not current.media or self.privacy.active()
+                    or current.confidence < self.cfg.data.min_match_score
+                    or expected.get("_privacy_epoch") != self.privacy.epoch
+                    or expected.get("anilist_id") != current.media.id
+                    or str(expected.get("episode")) != str(current.detection.episode)
+                    or expected.get("url") != current.detection.url
+                    or expected.get("session_start") != current.session_start):
+                raise ValueError("Playback changed. Try again on the current episode.")
         if self.privacy.blocked("detection"):
             raise ValueError("Player controls require active detection")
         targets = self._player_targets()
         if len(targets) != 1:
             raise ValueError("Requires one matching active player in the updated browser extension")
+        if expected is not None and expected.get("_player_target") != targets[0]:
+            raise ValueError("The player changed. Wait for the next playback update.")
         video = self._current.detection.video
         if not video:
             raise ValueError("Active video is unavailable")
@@ -1517,7 +1529,13 @@ class Controller:
         self._maybe_add_recent()
         self._accumulate_watch_time()
         self._maybe_sync_anilist(self._current, detection.video)
-        return self._ui_payload()
+        payload = self._ui_payload()
+        targets = (self._player_targets() if media and confidence >= self.cfg.data.min_match_score
+                   and detection.video and not self.privacy.active() else [])
+        payload["player_ready"] = len(targets) == 1
+        if payload["player_ready"]:
+            payload["_player_target"] = targets[0]
+        return payload
 
     @history_locked
     def _maybe_add_recent(self):
@@ -1774,7 +1792,7 @@ class Controller:
                 client._session.close()
 
             if token != self.cfg.data.anilist_access_token.strip() or self.stop_event.is_set():
-                self.bridge.anilist_synced.emit({'message': 'Sync cancelled: account changed.'})
+                self.bridge.anilist_synced.emit({'account': account, 'message': 'Sync cancelled: account changed.'})
                 return
             target_log = watchlog
             if token and viewer_name.casefold() != account.casefold():
@@ -1820,7 +1838,7 @@ class Controller:
                     _pull()
             except Exception as exc:
                 self._emit_sync_status(error=str(exc), activity="List sync failed")
-                self.bridge.anilist_synced.emit({'message': f'Sync failed: {exc}'})
+                self.bridge.anilist_synced.emit({'account': account, 'message': f'Sync failed: {exc}'})
             finally:
                 with self._anilist_status_lock:
                     self._anilist_pull_inflight = False
@@ -2078,6 +2096,7 @@ class Controller:
 
         username = username or self._active_account or (self.cfg.data.anilist_username or "").strip()
         season, year = self._current_season()
+        generation = self._account_generation
 
         def _run():
             try:
@@ -2086,12 +2105,12 @@ class Controller:
             except Exception as exc:  # noqa: BLE001 - report and stop
                 self.bridge.log.emit(f"Calendar fetch failed: {exc}")
                 self.bridge.calendar_loaded.emit(
-                    {"username": username, "season": f"{season} {year}", "entries": [], "message": f"Fetch failed: {exc}"}
+                    {"username": username, "generation": generation, "season": f"{season} {year}", "entries": [], "message": f"Fetch failed: {exc}"}
                 )
                 return
             entries = self._build_calendar_entries(seasonal, library)
             self.bridge.calendar_loaded.emit(
-                {"username": username, "season": f"{season} {year}", "entries": entries, "message": ""}
+                {"username": username, "generation": generation, "season": f"{season} {year}", "entries": entries, "message": ""}
             )
 
         threading.Thread(target=_run, daemon=True).start()
@@ -2269,6 +2288,9 @@ class Controller:
             "url": detection.url,
             "current_time": video.current_time,
             "duration": video.duration,
+            "playback_rate": video.playback_rate,
+            "seeking": video.seeking,
+            "is_adult": bool(media and media.is_adult_content()),
             "paused": video.paused,
             "cover_url": media.cover_extra_large or media.cover_large if media else "",
             "cover_extra_url": media.cover_extra_large if media else "",

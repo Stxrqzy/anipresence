@@ -25,7 +25,6 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequ
 from .anime_list import AnimeList, DETAIL_ROLE
 from .theme_art import surface_color
 from .v3_widgets import IllustratedHeader, IllustratedSidebar, Toggle
-from .v3_pages import ActivityPanel
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -1200,6 +1199,12 @@ class MainWindow(QMainWindow):
             self._extensions_host.layout().addWidget(self._extensions)
 
     def _refresh_incognito(self, *_):
+        session = self.controller._account_generation, self.controller.privacy.epoch
+        if getattr(self, "_playback_session", None) != session:
+            self._playback_session = session
+            self._resume_request = None
+            if hasattr(self, "_details"):
+                self._details._metadata_cache.clear()
         if hasattr(self, "_page_heading") and not getattr(self, "_rebuilding", False):
             self._update_ambient()
             home = self._cinema_overview
@@ -1407,12 +1412,12 @@ class MainWindow(QMainWindow):
         self._build_settings_page()
         self.stack.addWidget(self._settings_page)
 
-        self._activity_panel = ActivityPanel(self._activity)
-        self._activity_panel.clear_requested.connect(self._on_clear_log)
-        self._activity_panel.technical_requested.connect(self._show_technical_log)
-        self.stack.addWidget(self._activity_panel)
+        self._activity_host = QWidget()
+        QVBoxLayout(self._activity_host).setContentsMargins(0, 0, 0, 0)
+        self._activity_page = None
+        self.stack.addWidget(self._activity_host)
         # Bounded buffer for the technical log dialog.
-        self.log_view = QPlainTextEdit(self._activity_panel)
+        self.log_view = QPlainTextEdit(self._activity_host)
         self.log_view.hide()
         self.log_view.setMaximumBlockCount(2000)
         self._extensions_host = QWidget()
@@ -2978,6 +2983,10 @@ class MainWindow(QMainWindow):
                 if self.controller.active_anilist_account:
                     self._on_refresh_library()
             return
+        parts = {"calendar", "sync" if page is self._cinema_stats else "library"}
+        if page in (self._cinema_history, self._cinema_stats):
+            parts.add("activity")
+        self._topbar.refresh.begin(parts)
         if page is self._cinema_stats:
             # The stats import also publishes library_loaded.
             self._poster_failed.clear()
@@ -3029,6 +3038,8 @@ class MainWindow(QMainWindow):
         payload = payload or {}
         message = payload.get("message") or ""
         account = payload.get("account") or ""
+        if account.casefold() == self.controller.active_anilist_account.casefold():
+            self._topbar.refresh.received("sync", message)
         titles = payload.get("titles") or 0
         if message:
             self.anilist_sync_status.setText(message)
@@ -3045,6 +3056,7 @@ class MainWindow(QMainWindow):
     def _update_refresh_action(self):
         activity = self.stack.currentWidget() in (self._cinema_history, self._cinema_stats)
         busy = getattr(self, "_activity_loading" if activity else "_library_loading", False)
+        busy = busy or bool(self._topbar.refresh.waiting)
         self._topbar.refresh.setEnabled(not busy)
         self._topbar.refresh.setToolTip("Refreshing AniList…" if busy else "Refresh AniList")
 
@@ -3052,6 +3064,8 @@ class MainWindow(QMainWindow):
         if (payload.get("account") or "").casefold() != self.controller.active_anilist_account.casefold():
             return
         self._set_activity_status(payload.get("loading"), payload.get("message") or "")
+        if not payload.get("loading"):
+            self._topbar.refresh.received("activity", payload.get("message"))
         if payload.get("loading") and not payload.get("changed"):
             return
         self._on_recent(self.controller.recent.items())
@@ -3068,13 +3082,15 @@ class MainWindow(QMainWindow):
             return
         from ..core.media_identity import MediaIdentity
         entry = dict(entry)
+        entry.pop("_player_target", None)
+        entry.pop("_observed_at", None)
         recent = self.controller.watchlog.history(self.controller.recent.items(), copy_result=False)
         resolver = MediaIdentity([entry, *recent])
         if not entry.get("episode"):
             local = next((row for row in recent if row.get("history_source") == "Local"
                           and resolver.key(row) == resolver.key(entry)), None)
             if local:
-                for field in ("episode", "url", "current_time"):
+                for field in ("episode", "url", "current_time", "episode_title"):
                     if local.get(field) is not None:
                         entry[field] = local[field]
             elif entry.get("status") in ("CURRENT", "REPEATING") and entry.get("progress"):
@@ -3138,8 +3154,12 @@ class MainWindow(QMainWindow):
 
     def _watch_anime(self, entry):
         from ..core.streaming import anime_url
+        from .banner_playback import ResumeRequest
         if entry:
-            webbrowser.open(anime_url(entry, self.cfg.data.streaming_site, self.cfg.data.streaming_search_url))
+            url = anime_url(entry, self.cfg.data.streaming_site, self.cfg.data.streaming_search_url)
+            self._resume_request = ResumeRequest.create(self, entry, url)
+            if webbrowser.open(url) is False:
+                self._resume_request = None
 
     def _on_refresh_library(self):
         """Kick off a live fetch of the active account's AniList list + calendar."""
@@ -3157,6 +3177,7 @@ class MainWindow(QMainWindow):
             return
         self._library_loading = False
         self._update_refresh_action()
+        self._topbar.refresh.received("library", payload.get("message"))
         self._sync_airing_account()
         self._airing_error = payload.get("message") or ""
         if not payload.get("message"):
@@ -3231,6 +3252,17 @@ class MainWindow(QMainWindow):
     def _on_library_search(self, _text):
         self._apply_library_filter()
 
+    @property
+    def _activity_panel(self):
+        if self._activity_page is None:
+            from .v3_pages import ActivityPanel
+            panel = self._activity_page = ActivityPanel(self._activity)
+            panel.clear_requested.connect(self._on_clear_log)
+            panel.technical_requested.connect(self._show_technical_log)
+            self._activity_host.layout().addWidget(panel)
+            self._scrolling.install()
+        return self._activity_page
+
     def _show_technical_log(self):
         dialog=QDialog(self);dialog.setWindowTitle("Technical log");dialog.resize(850,550)
         body=QVBoxLayout(dialog)
@@ -3265,6 +3297,9 @@ class MainWindow(QMainWindow):
         """Fill the Calendar sub-tab from a background seasonal fetch."""
         if (payload.get("username") or "") != self.controller.active_anilist_account:
             return
+        if payload.get("generation", self.controller._account_generation) != self.controller._account_generation:
+            return
+        self._topbar.refresh.received("calendar", payload.get("message"))
         self._last_calendar_payload = payload
         if self._calendar_page.isHidden():
             return
@@ -3634,6 +3669,13 @@ class MainWindow(QMainWindow):
         self._cinema_overview.hero.sync_rotation()
         if not enabled:
             self._tab_anim_stop()
+            hero = self._cinema_overview.hero
+            hero.stop_transition()
+            hero.tabs.motion.stop()
+            hero.tabs.place(float(hero.index))
+            hero.progress.animation.stop()
+            if hero.progress.length:
+                hero.progress._draw_at(hero.progress.position / hero.progress.length)
             from .library import PosterGrid
             for grid in self.stack.findChildren(PosterGrid):
                 grid.reset_hover()
@@ -4083,8 +4125,17 @@ class MainWindow(QMainWindow):
         if payload.get("clear"):
             self.show_placeholder()
             return
+        if "_observed_at" not in payload:
+            payload = dict(payload, _observed_at=time.monotonic())
         self._raw_detection_payload = payload
+        request = getattr(self, "_resume_request", None)
+        if request and request.apply(self, payload):
+            self._resume_request = None
         payload = self._artwork.enrich(payload, episode=True, priority=0)
+        if not payload.get("episode_title") and payload.get("episode"):
+            title = self._details.episode_name(payload)
+            if title:
+                payload["episode_title"] = title
         previous = self._current_payload or {}
         self._current_payload = payload
         cover = payload.get("cover_url") or payload.get("cover") or ""
@@ -4143,9 +4194,11 @@ class MainWindow(QMainWindow):
         else:
             target = 0
         self._progress_animation.stop()
-        if (self.cfg.data.smooth_animations and self.progress.isVisible()
+        if (self.cfg.data.smooth_animations and self.cfg.data.performance_profile != "low" and self.progress.isVisible()
                 and previous.get("url") == payload.get("url") and previous
                 and abs(target - self.progress.value()) < 150):
+            from .motion import duration as motion_duration
+            self._progress_animation.setDuration(motion_duration(self.cfg.data, 260))
             self._progress_animation.setStartValue(self.progress.value())
             self._progress_animation.setEndValue(target)
             self._progress_animation.start()
@@ -4732,7 +4785,7 @@ class MainWindow(QMainWindow):
 
     def _record_activity(self, kind, message, **context):
         self._activity.add(kind, message, account=self.controller.active_anilist_account, **context)
-        if hasattr(self,"_activity_panel") and self.tabbar.currentIndex() == self._log_tab_index:
+        if getattr(self, "_activity_page", None) is not None and self.tabbar.currentIndex() == self._log_tab_index:
             self._activity_panel.refresh()
 
     def _log_line(self, message):

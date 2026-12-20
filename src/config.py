@@ -82,6 +82,10 @@ class Config:
     dashboard_order: list = field(default_factory=lambda: ["hero", "watching", "recommendations", "trending"])
     dashboard_hidden: list = field(default_factory=list)
     dashboard_layouts: dict = field(default_factory=dict)
+    banner_preferences: dict = field(default_factory=dict)
+    animation_speed: int = 100
+    resume_position: bool = True
+    next_episode_prompt: bool = True
     dashboard_migrated: bool = False
     spoiler_protection: bool = False
     spoiler_synopsis: bool = True

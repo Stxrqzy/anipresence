@@ -72,7 +72,8 @@ class PageTransition(QWidget):
         self.setGeometry(parent.rect())
         self._opacity = 1.0
         self.animation = QPropertyAnimation(self, b"opacity", self)
-        self.animation.setDuration(210)
+        from .motion import duration
+        self.animation.setDuration(duration(parent.window().cfg.data, 260))
         self.animation.setStartValue(1.)
         self.animation.setEndValue(0.)
         self.animation.setEasingCurve(QEasingCurve.OutQuad)
@@ -88,7 +89,7 @@ class PageTransition(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         fade = QLinearGradient(0, 0, 0, self.height())
-        for stop, power in ((0., 1.45), (1., .85)):
+        for stop, power in ((0., 1.8), (.5, 1.1), (1., .75)):
             color = QColor(self.base)
             color.setAlphaF(self._opacity**power)
             fade.setColorAt(stop, color)

@@ -1,9 +1,14 @@
 """In-app details with bounded episode pages and asynchronous metadata/artwork."""
+import time
+from collections import OrderedDict
 from PySide6.QtCore import Qt, QRectF, Signal, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QPainter, QLinearGradient, QPixmap, QPen, QPainterPath, QTextLayout
 from PySide6.QtWidgets import (QWidget, QScrollArea, QFrame, QHBoxLayout,
                               QLabel, QPushButton, QComboBox, QAbstractButton)
 from ..anime.details import load_details
+from ..core.media_identity import media_id
+from ..core.playback import episode_number
+from .motion import duration
 from .tasks import LatestTask
 from .poster import draw_filled_pixmap
 from .theme_art import surface_color
@@ -24,7 +29,9 @@ class ImageReveal:
                  and getattr(window.cfg.data, "performance_profile", "") != "low")
         if key!=self.key:
             self.key=key;self.animation.stop()
-            if enabled:self.animation.start()
+            if enabled:
+                self.animation.setDuration(duration(window.cfg.data, 200))
+                self.animation.start()
         return float(self.animation.currentValue() or 0) if enabled and self.animation.state()==QVariantAnimation.Running else 1.0
 
 
@@ -207,6 +214,8 @@ class DetailsPage(QScrollArea):
         self.entry = {}
         self.generation = 0
         self.history = []
+        self._metadata_cache = OrderedDict()
+        self.request_key = None
         self.cards = []
         self.setObjectName("scroller")
         self.notice = text()
@@ -238,6 +247,27 @@ class DetailsPage(QScrollArea):
         self.edit_feedback.hide()
         self._episode_undo=None
 
+    def metadata_key(self, entry):
+        owner = self.window()
+        ctrl, cfg = owner.controller, owner.cfg.data
+        return (ctrl._account_generation, getattr(getattr(ctrl, "privacy", None), "epoch", None),
+                getattr(cfg, "privacy_mode", False), cfg.hide_adult_content, media_id(entry))
+
+    def cached(self, key):
+        if key in self._metadata_cache:
+            expiry, result = self._metadata_cache[key]
+            if expiry > time.monotonic():
+                self._metadata_cache.move_to_end(key)
+                return result
+            del self._metadata_cache[key]
+        return {}
+
+    def episode_name(self, entry):
+        """Use explicitly numbered AniList streams from recently opened details."""
+        data = self.cached(self.metadata_key(entry))
+        stills = data.get("streaming_stills") or {}
+        return stills.get(episode_number(entry.get("episode")), {}).get("episode_title")
+
     def open(self, entry, remember=True):
         if entry.get("media_type", "ANIME") != "ANIME":
             return
@@ -248,10 +278,17 @@ class DetailsPage(QScrollArea):
         self.edit_feedback.hide();self._episode_undo=None
         self.generation += 1
         generation = self.generation
+        self.request_key = self.metadata_key(entry)
         self.expanded = False
         self.notice.setText("Loading anime details…"); self.retry.hide()
-        self.render()
         self.verticalScrollBar().setValue(0)
+        cached = self.cached(self.request_key)
+        if cached:
+            self.entry.update(cached)
+            self.notice.clear()
+            self.render()
+            return
+        self.render()
         hide_adult = self.window().cfg.data.hide_adult_content
         self.task.submit(generation, lambda: load_details(dict(entry), hide_adult))
 
@@ -266,9 +303,15 @@ class DetailsPage(QScrollArea):
     def receive(self, generation, result):
         if generation != self.generation:
             return
+        if self.request_key and self.request_key != self.metadata_key(self.entry):
+            return
         if result.get("error"):
             self.notice.setText(result["error"]); self.retry.show()
             return
+        if self.request_key and self.request_key[-1] and self.request_key[-1] == media_id(result):
+            self._metadata_cache[self.request_key] = (time.monotonic()+300, dict(result))
+            while len(self._metadata_cache) > 20:
+                self._metadata_cache.popitem(last=False)
         self.entry.update(result)
         self.notice.clear()
         self.render()

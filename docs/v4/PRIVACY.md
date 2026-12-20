@@ -1,5 +1,15 @@
 # AniPresence privacy
 
+- **Search:** Opening an anime result can save the last six ordinary queries
+  in this profile's local database. Use **Clear recent** in empty search to
+  remove them. Scoped searches and commands are excluded. Incognito and privacy
+  mode disable recent searches, trending requests and hover previews. Otherwise
+  the desktop may request trending titles and metadata for hovered anime from
+  AniList. Ordinary searches also send the query to AniList after a pause.
+- **Banner artwork:** Choosing an image copies it into the local `banners`
+  folder. Removing a background unlinks it from that anime. The local copy
+  remains available to other profiles that selected the same image.
+
 - **Marketplace:** browsing and installing require no sign-in. The desktop
   checks signed community item IDs with GitHub Pages. If you select the
   installation-count checkbox, it sends kind, ID, version and SHA-256 to

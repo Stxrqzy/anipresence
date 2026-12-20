@@ -119,6 +119,85 @@ def test_hero_timeline_follows_live_slide_and_spoiler_policy(overview):
     assert hero.timeline.isHidden()
 
 
+def test_live_controls_and_rate_aware_countdown(overview):
+    app, owner, home, show = overview
+    entry = dict(title="Show", episode=3, anilist_id=1, url="https://example.test/ep-3",
+                 current_time=120, duration=240, playback_rate=2, player_ready=True, _account_generation=1)
+    owner._current_payload = entry
+    sent = []
+    def submit(action, generation, point, *, expected):
+        assert generation == 1 and expected is entry
+        sent.append((action, point))
+        return "pending"
+    owner.controller.request_player_action = submit
+    owner.controller.player_commands = SimpleNamespace(result=lambda _: {"status":"done"})
+    show("hero")
+    p = home.hero.timeline
+    assert p.stamp.ends.text().startswith("Ends at ") and "01:00 left" in p.stamp.left.text()
+    assert p.next.text().startswith("Up next") and p.timer.isActive()
+    p.play.click()
+    assert sent == [("togglePause", None)] and not p.play.isEnabled()
+    p.tick()
+    p.back.click()
+    assert sent[-1][0]=="seekTo" and abs(sent[-1][1]["timestamp"]-110)<1
+    p.tick()
+    bar = p.bar
+    QTest.mousePress(bar, Qt.LeftButton, pos=QPoint(5, 10))
+    QTest.mouseMove(bar, QPoint(bar.width()-5, 10))
+    assert len(sent)==2 and p.clock.text().startswith("04:00")
+    QTest.mouseRelease(bar, Qt.LeftButton, pos=QPoint(bar.width()//2, 10))
+    assert len(sent)==3 and abs(sent[-1][1]["timestamp"]-120)<1
+    assert entry["current_time"] == 120
+    owner._current_payload = dict(entry, paused=True, current_time=150, player_ready=False, episodes_total=3)
+    home.refresh()
+    assert p.stamp.ends.text()=="Paused" and "00:45 left" in p.stamp.left.text()
+    assert not p.timer.isActive() and p.remote.isHidden() and not p.bar.available
+    owner._current_payload = dict(entry, _observed_at=0.)
+    home.refresh()
+    assert p.stamp.ends.text()=="Waiting for player" and not p.timer.isActive() and not p.bar.available
+
+
+def test_tabs_interrupt_motion_and_clear_old_art(overview):
+    from PySide6.QtCore import QAbstractAnimation
+    app, owner, home, show = overview
+    owner.cfg.set(smooth_animations=True, animation_speed=200)
+    owner._library_modern.entries = [{"title":"A"}, {"title":"B"}, {"title":"C"}]
+    show("hero")
+    hero = home.hero
+    hero.grab()
+    hero.tabs.buttons[2].click()
+    assert hero.index == 2 and hero.transition.duration() == 160
+    assert hero.transition.state() == QAbstractAnimation.Running and not hero.previous_art.isNull()
+    hero.transition.setCurrentTime(60)
+    assert 0 < hero.fade.opacity() < 1
+    hero.tabs.buttons[1].click()
+    assert hero.index == 1 and hero.selected["title"]=="B"
+    hero.transition.setCurrentTime(160)
+    assert hero.previous_art.isNull() and not hero.fade.isEnabled()
+    owner.cfg.set(smooth_animations=False)
+    hero.move_slide(1)
+    assert hero.transition.state() == QAbstractAnimation.Stopped
+    assert hero.tabs.indicator == 2
+    owner.controller._account_generation += 1
+    home.refresh()
+    assert hero.previous_art.isNull()
+
+
+def test_finish_time_uses_local_clock_and_marks_tomorrow(overview):
+    from datetime import datetime
+    from PySide6.QtCore import QLocale, QTime
+    app, owner, home, show = overview
+    owner._current_payload = dict(title="Moon", episode=1, current_time=30, duration=120)
+    show("hero")
+    stamp = home.hero.timeline.stamp
+    stamp.render_time(90, False, datetime(2026, 7, 10, 23, 59, 50).timestamp())
+    expected = QLocale().toString(QTime(0,1), QLocale.ShortFormat)
+    assert stamp.ends.text() == f"Ends at {datetime(2026,7,11):%a} {expected}"
+    assert "01:30 left" in stamp.left.text()
+    stamp.render_time(0, False, datetime.now().timestamp())
+    assert stamp.ends.text() == "Finished" and not stamp.left.text()
+
+
 def test_hero_composites_bright_art_before_rounding_and_reuses_it(overview, monkeypatch):
     from PySide6.QtGui import QPixmap
     app, owner, home, show = overview

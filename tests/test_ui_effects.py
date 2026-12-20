@@ -2104,7 +2104,10 @@ def test_stats_refresh_and_sync_are_bound_to_visible_account(make_window, monkey
     window._on_activity_stats({"account": "Bob", "loading": False})
     assert not refresh.isEnabled()
     window._on_activity_stats({"account": "Alice", "loading": False})
-    assert refresh.isEnabled()
+    assert not refresh.isEnabled()
+    window._on_calendar_loaded({"username": "Alice"})
+    window._on_anilist_synced({"account": "Alice", "titles": 2})
+    assert refresh.isEnabled() and refresh.confirmed
     window._navigate(window._settings_tab_index)
     window._poll_activity()
     assert calls == [False, "sync", "calendar", True]

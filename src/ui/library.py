@@ -2,12 +2,14 @@
 import math
 import time
 from collections import OrderedDict
-from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QTimer, QEvent, QPersistentModelIndex
+from PySide6.QtCore import (Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QTimer, QEvent,
+                            QPersistentModelIndex, QVariantAnimation, QEasingCurve)
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QListView,
                               QMenu, QPushButton, QStyledItemDelegate, QStyleOptionButton, QStyleOptionViewItem, QStyle, QVBoxLayout, QWidget, QSizePolicy)
 from .poster import draw_filled_pixmap
+from .motion import duration
 from ..core.media_identity import MediaIdentity, normalized_title
 
 
@@ -22,15 +24,33 @@ class LibraryFilter(QPushButton):
     def __init__(self, caption, section):
         super().__init__(caption)
         self.caption, self.section, self.count = caption, section, 0
+        self.shown_count = 0
+        self.counter = QVariantAnimation(self)
+        self.counter.setEasingCurve(QEasingCurve.OutCubic)
+        self.counter.valueChanged.connect(self._show_count)
         self.setCheckable(True)
         self.setFixedHeight(44)
         self.setCursor(Qt.PointingHandCursor)
 
     def set_count(self, count):
+        self.counter.stop()
+        cfg = getattr(self.window(), "cfg", None)
+        if (cfg and self.isVisible() and cfg.data.smooth_animations and cfg.data.performance_profile != "low"
+                and count != self.shown_count):
+            self.counter.setDuration(duration(cfg.data, 350))
+            self.counter.setStartValue(self.shown_count)
+            self.counter.setEndValue(count)
+            self.counter.start()
+        else:
+            self.shown_count = count
         self.count = count
         self.setText(f"{self.caption}  {count}")
         self.setAccessibleName(f"{self.caption}, {count} anime")
         self.updateGeometry(); self.update()
+
+    def _show_count(self, value):
+        self.shown_count = value
+        self.update()
 
     def sizeHint(self):
         font=QFont(self.font());font.setWeight(QFont.DemiBold)
@@ -56,7 +76,7 @@ class LibraryFilter(QPushButton):
                 for y in (17, 24): p.drawRoundedRect(QRectF(x,y,4,4),1,1)
         else:
             draw_status(p, QPointF(22, 22), self.section)
-        count = str(self.count)
+        count = str(self.shown_count)
         badge_width = max(29, self.fontMetrics().horizontalAdvance(count)+16)
         badge = QRectF(self.width()-badge_width-10, 10, badge_width, 24)
         tint = palette["muted"]
@@ -208,8 +228,20 @@ class PosterDelegate(QStyledItemDelegate):
         self.reveal_timer.timeout.connect(self._reveal_tick)
 
     def _reveal_tick(self):
-        self.parent().viewport().update()
-        if not any(time.monotonic()-started<.2 for started in self.reveals.values()):
+        now = time.monotonic()
+        grid = self.parent()
+        # Invalidate only cards whose artwork has just arrived.
+        remaining = False
+        for key, (start, end, index) in list(self.reveals.items()):
+            if index is None:
+                continue
+            if index.isValid() and grid.isVisible():
+                grid.viewport().update(grid.visualRect(index))
+            if now >= end or not index.isValid():
+                self.reveals[key] = (start, end, None)
+            else:
+                remaining = True
+        if not remaining:
             self.reveal_timer.stop()
 
     def sizeHint(self, option, index):
@@ -235,7 +267,8 @@ class PosterDelegate(QStyledItemDelegate):
             local.state &= ~(QStyle.State_Selected|QStyle.State_MouseOver)
             canvas=QPainter(frame);self._paint_card(canvas,local,entry,pixmap);canvas.end()
             cost=frame.width()*frame.height()*4
-            while self.frames and self.frame_bytes+cost>48*1024*1024:
+            limit = 8 if window.cfg.data.performance_profile == "low" else 24
+            while self.frames and self.frame_bytes+cost>limit*1024*1024:
                 _,old=self.frames.popitem(last=False)
                 self.frame_bytes-=old.width()*old.height()*4
             self.frames[key]=frame;self.frame_bytes+=cost
@@ -244,13 +277,22 @@ class PosterDelegate(QStyledItemDelegate):
         if self.parent().motion_enabled() and not pixmap.isNull():
             reveal=(cover,pixmap.cacheKey())
             if reveal not in self.reveals:
-                self.reveals[reveal]=time.monotonic()
+                start = time.monotonic()
+                self.reveals[reveal] = (start, start + duration(window.cfg.data, 200)/1000, QPersistentModelIndex(index))
                 while len(self.reveals)>256:self.reveals.popitem(last=False)
                 self.reveal_timer.start()
-            opacity=min(1,(time.monotonic()-self.reveals[reveal])/.2)
+            start, end, _ = self.reveals[reveal]
+            opacity=min(1,(time.monotonic()-start)/(end-start))
             painter.setOpacity(opacity)
         lift = self.parent().lift(index)
-        painter.translate(0, -round(4 * lift))
+        if lift:
+            center = area.center()
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            # Keep the top edge and the status button inside their hit areas.
+            scale = 1 + (8 / max(1, area.height())) * lift
+            painter.translate(center.x(), center.y())
+            painter.scale(scale, scale)
+            painter.translate(-center.x(), -center.y())
         painter.drawPixmap(option.rect.topLeft(), self.frames[key])
         selected = bool(option.state & QStyle.State_Selected)
         if selected or lift or option.state & QStyle.State_MouseOver:
@@ -269,11 +311,11 @@ class PosterDelegate(QStyledItemDelegate):
         catalogue = self.parent().catalogue
         light = window._applied_theme == "light"
         p = painter; p.save(); p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen); p.setBrush(QColor("#ded8eb" if light else "#202020")); p.drawRoundedRect(area, 20, 20)
         if not pixmap.isNull():
             draw_filled_pixmap(p, area, pixmap, 20)
         else:
             from .details import artwork_placeholder
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#ded8eb" if light else "#202020")); p.drawRoundedRect(area, 20, 20)
             artwork_placeholder(p,area,light)
         clip = QPainterPath(); clip.addRoundedRect(area, 20, 20)
         p.setClipPath(clip, Qt.IntersectClip)
@@ -416,7 +458,8 @@ class PosterGrid(QListWidget):
         return cfg.smooth_animations and cfg.performance_profile != "low"
 
     def lift(self, index):
-        return self._lifts.get(QPersistentModelIndex(index), 0) if self._lifts else 0
+        t = self._lifts.get(QPersistentModelIndex(index), 0) if self._lifts else 0
+        return t*t*(3-2*t)
 
     def _hover_item(self, index):
         if not self.motion_enabled():
@@ -433,7 +476,7 @@ class PosterGrid(QListWidget):
             self.reset_hover()
             return
         now = time.monotonic()
-        step = min(1., (now - self._last_tick) / .15)
+        step = min(1., (now - self._last_tick)*1000 / duration(self.window().cfg.data, 170))
         self._last_tick = now
         moving = False
         for index, value in list(self._lifts.items()):
@@ -476,6 +519,10 @@ class PosterGrid(QListWidget):
         self.reset_hover()
         self.skeleton_timer.stop()
         self.itemDelegate().reveal_timer.stop()
+        delegate = self.itemDelegate()
+        delegate.frames.clear()
+        delegate.frame_bytes = 0
+        delegate.reveals.clear()
         super().hideEvent(event)
 
     @property
@@ -575,8 +622,10 @@ class PosterGrid(QListWidget):
         # Leave room for Qt's icon-mode wrapping/scrollbar layout margins.
         width = max(140, (self.viewport().width()-24)//columns)
         height = int((width-14)*1.5)+38
-        self.setGridSize(QSize(width, height))
-        self.doItemsLayout()
+        size = QSize(width, height)
+        if size != self.gridSize():
+            self.setGridSize(size)
+            self.doItemsLayout()
 
 
 class LibraryPanel(QWidget):
@@ -689,6 +738,10 @@ class LibraryPanel(QWidget):
             if not entries and message:self.empty.setText(message)
             return
         self.entries=entries
+        self._resolver = resolver
+        self._search_text = [normalized_title(" ".join(str(word) for word in (
+            e.get("title"), e.get("title_english"), *(e.get("aliases") or []), *(e.get("genres") or [])) if word))
+                             for e in entries]
         labels={"All":"All","Watching":"Watching","Planning":"Plan to watch","Completed":"Completed"}
         for section,button in self.buttons.items():
             count=len(entries) if section=="All" else sum(e["library_section"]==section for e in entries)
@@ -708,25 +761,25 @@ class LibraryPanel(QWidget):
         self._grid_dirty=False
         query=normalized_title(self.search.text())
         minimum=(0,70,80,90)[self.score.currentIndex()]
-        rows=[e for e in self.entries if (self.section=="All" or e["library_section"]==self.section)
+        rows=[e for i,e in enumerate(self.entries) if (self.section=="All" or e["library_section"]==self.section)
               and (self.status.currentIndex()==0 or e["library_section"]==self.status.currentText())
               and (self.genre.currentIndex()==0 or self.genre.currentText() in (e.get("genres") or []))
               and (self.year.currentIndex()==0 or str(e.get("season_year"))==self.year.currentText())
               and (e.get("mean_score") or 0)>=minimum
-              and query in normalized_title(" ".join([e.get("title") or "",e.get("title_english") or "",*(e.get("aliases") or []),*(e.get("genres") or [])]))]
+              and (not query or query in self._search_text[i])]
         mode=self.sort.currentIndex()
         if mode==1:rows.sort(key=lambda e:normalized_title(e.get("title_english") or e.get("title")))
         else:
             field=("created_at","title","mean_score","season_year","episodes")[mode]
             rows.sort(key=lambda e:e.get(field) or 0,reverse=True)
         selected=self.grid.currentItem().data(Qt.UserRole) if self.grid.currentItem() else None
-        resolver=MediaIdentity(self.entries);selected_key=resolver.key(selected) if selected else None
+        selected_key=self._resolver.key(selected) if selected and self.entries else None
         scroll=self.grid.verticalScrollBar().value();self.grid.clear()
         for entry in rows:
             item=QListWidgetItem();item.setData(Qt.UserRole,entry)
             item.setToolTip(f"{entry.get('title_english') or entry.get('title')} · {entry['library_section']}")
             self.grid.addItem(item)
-            if selected_key and resolver.key(entry)==selected_key:self.grid.setCurrentItem(item)
+            if selected_key and self._resolver.key(entry)==selected_key:self.grid.setCurrentItem(item)
         self.grid.verticalScrollBar().setValue(scroll)
         self.empty.setVisible(not rows)
         self.empty.setText("No matching anime. Adjust your filters." if self.entries else "Add an AniList account and refresh to load your library.")

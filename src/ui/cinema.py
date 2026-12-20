@@ -197,9 +197,11 @@ class Overview(PinnedPage):
         dialog.deleteLater()
 
     def apply_sections(self):
+        from .banner_settings import preferences, bounded
+        height = bounded(preferences(self.window()), "height", 0, 0, 850)
         profile = self.tools.profile()
         editing = self.tools.draft is not None
-        signature = (editing, repr(profile))
+        signature = (editing, repr(profile), height)
         if signature == getattr(self, "_layout_signature", None):
             return
         self._layout_signature = signature
@@ -226,7 +228,7 @@ class Overview(PinnedPage):
         if index == 0:
             self.empty_layout.setText("Choose Add widget to restore a section." if editing else
                                       "Your dashboard is empty. Choose Edit widgets to add a section.")
-        self.hero.setMinimumHeight({"small": 240, "medium": 370, "large": 460}[profile["sizes"].get("hero", "medium")])
+        self.hero.setMinimumHeight(height or {"small": 240, "medium": 370, "large": 460}[profile["sizes"].get("hero", "medium")])
         self.reflow()
 
     def activate(self):
@@ -262,7 +264,7 @@ class Overview(PinnedPage):
         """A clock tick only changes the timeline, even with a large dashboard."""
         if (not self.payload or not self.hero.slides or self.hero.slides[0][1] is not self.payload
                 or self.workspace.session != self.workspace.current()
-                or dict(self.payload, current_time=entry.get("current_time")) != entry):
+                or dict(self.payload, **{k: entry[k] for k in ("current_time", "_observed_at") if k in entry}) != entry):
             self.refresh()
             return
         self.payload = entry
@@ -326,6 +328,7 @@ class Overview(PinnedPage):
         padding = 18 if small else 22 if compact else 36
         self.hero.layout().setContentsMargins(padding, padding, padding, padding)
         self.hero.layout().setSpacing(8 if small else 11 if compact else 14)
+        self.hero.info.setSpacing(7 if small else 9 if compact else 12)
         self.logo.setFixedHeight(74 if small else 106)
         if self.title.property("compact") != compact:
             self.title.setProperty("compact", compact)

@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.4.0
+
+- Added a local episode finish time, speed-aware countdown, seekable timeline
+  and Bridge playback controls to the dashboard. Added saved-position resume
+  and a next-episode prompt for supported links.
+- Added animated banner tabs, artwork colors, per-anime backgrounds, banner
+  appearance settings and adjustable animation speed.
+- Search now highlights matches, previews anime on hover and suggests recent
+  searches and trending anime. Manual AniList refresh shows completion.
+- Deferred Statistics and Activity log setup, reduced poster repainting and
+  cached catalogue metadata and library filter text. Numbered AniList streams
+  can supply missing episode names.
+
 ## 4.3.1
 
 - Fixed white fringes on the dashboard banner. The playing slide shows the

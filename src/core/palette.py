@@ -53,3 +53,15 @@ def remember_command(store, command):
     recent = (old or {}).get("body", {}).get("commands", [])
     store.put("workspace", "palette", {"commands": list(dict.fromkeys([command, *recent]))[:12]},
               expected=old["revision"] if old else 0)
+
+
+def recent_searches(store):
+    body = (store.get("workspace", "recent-searches") or {}).get("body", {})
+    return [s for s in body.get("terms", []) if isinstance(s, str) and 0 < len(s) <= 100][:6]
+
+
+def remember_search(store, query):
+    """Only save completed anime searches. Empty input explicitly clears history."""
+    terms = ([query] + [s for s in recent_searches(store) if s.casefold() != query.casefold()]
+             if query else [])
+    store.put("workspace", "recent-searches", {"terms": terms[:6]})

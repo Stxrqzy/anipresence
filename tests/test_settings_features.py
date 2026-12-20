@@ -77,8 +77,10 @@ def test_sidebar_toggle_keeps_live_widgets_and_async_operations(tmp_path, monkey
     monkeypatch.setattr('src.core.controller.APP_DIR', tmp_path)
     monkeypatch.setattr('src.ui.app.APP_DIR', tmp_path)
     monkeypatch.setattr(MainWindow, '_build_tray', lambda self: None)
-    for method in ('refresh_library', 'refresh_calendar', 'fetch_account_avatar'):
+    for method in ('refresh_library', 'refresh_calendar', 'fetch_account_avatar', 'refresh_activity_stats'):
         monkeypatch.setattr(Controller, method, lambda *a, **kw: None)
+    synced = []
+    monkeypatch.setattr(Controller, "sync_anilist", lambda self: synced.append(self.active_anilist_account))
     cfg = ConfigManager(tmp_path/'config.json')
     cfg.set(auto_check_updates=False, chrome_auto_launch=False)
     bridge = UiBridge()
@@ -117,6 +119,7 @@ def test_sidebar_toggle_keeps_live_widgets_and_async_operations(tmp_path, monkey
         bridge.anilist_login.emit({'generation': 7, 'token': 'verified-token', 'account': 'Alice', 'message': ''})
         app.processEvents()
         assert cfg.data.anilist_access_token == 'verified-token'
+        assert synced == ["Alice"]
         window._nav_buttons[0].click()
         assert window.stack.currentIndex() == 0
         window._nav_buttons[0].click()

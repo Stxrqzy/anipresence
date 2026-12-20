@@ -1,10 +1,10 @@
-# AniPresence 4.3.1
+# AniPresence 4.4.0
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
 installation once. The former default feed migrates to the main repository.
 
-## First steps in 4.3
+## First steps in 4.4
 
 - Exit from the tray before upgrading. Reload Bridge 2.2.3 and refresh open
   tabs. All profiles now open in Cinema. Check [migration and recovery](MIGRATION.md)
@@ -28,16 +28,37 @@ additional pages, Incognito, dashboard customization and the sidebar switch.
 The **Refresh AniList** icon stays in the header in both layouts. It refreshes
 the current account's library and calendar. On **History** and **Statistics**
 it also requests recent activity. On **Statistics** it syncs list progress.
+The icon spins during a manual refresh and briefly shows a check on success.
 
 During playback, **Overview** shows the episode name when available and
 allowed by spoiler settings. The bar shows elapsed and total time when the
-player reports both. Select the first slide to return to playback.
+player reports both. **Ends at** estimates the local finish time at the current
+speed. Pausing keeps the remaining time visible and hides the estimate.
+Select the first banner dot to return to playback.
+
+![Dashboard showing the finish time, remaining time and player controls](dashboard-player.png)
+
+With a matching Bridge player, click or drag the bar to seek, use **−10** or
+**+10**, or select **Pause**. On supported URLs, **Next episode** changes to
+**Up next** in the final minute. Select it to open the episode.
+When you choose **Continue** on a saved episode, the desktop waits up to
+90 seconds for the same episode, link and duration. It restores the saved
+position only if the player is within the first 15 seconds and behind that
+position. Sites that open a search page may require manual navigation.
+
+Use **•••** on the banner to set its minimum height, brightness, gradient
+strength and ambient color, or choose a background for the featured anime.
+Use **Settings → Experience** for animation speed, timestamp resume and the
+up-next prompt. Low resource mode and disabled smooth animations take priority.
 
 **Ctrl+K** focuses the editable search bar or opens the sidebar's search
 dialog. Local matches appear as you type. Use **↑ / ↓** and **Enter** to
 open a result, or **Esc** to dismiss. Start a query with `>` for commands
 or select `@anime`, `@settings`, `@queue` or `@collections` for local search.
 Ordinary queries of two or more characters also search AniList after a pause.
+An empty search shows recent searches and trending suggestions when available.
+Click a recent term to search again or **Clear recent** to remove saved terms.
+Hover over a title to see details without leaving search.
 
 Use **Settings → Keyboard shortcuts** to change these defaults. Select a
 shortcut, press the new combination or press **Esc** to cancel. Conflicts

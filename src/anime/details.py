@@ -67,12 +67,15 @@ def streaming_stills(rows):
     """AniList stream order and coverage vary by provider. Require explicit episode numbers."""
     stills = {}
     for row in rows or []:
-        match = re.fullmatch(r"(?:Episode|Ep\.?)\s+(\d{1,5})(?:\s*[-–—:]\s*(.*))?",
+        match = re.fullmatch(r"(?:Episode|Ep\.?)\s*#?\s*(\d{1,5})(?:\s*[-–—:：|]\s*(.*))?",
                              (row.get("title") or "").strip(), re.I)
         if match and int(match[1]):
             image = row.get("thumbnail") or ""
-            stills.setdefault(int(match[1]), {"episode_title": match[2] or "",
-                                              "episode_art": image if image.startswith("https://") else ""})
+            data = stills.setdefault(int(match[1]), {"episode_title": "", "episode_art": ""})
+            if match[2] and not data["episode_title"]:
+                data["episode_title"] = match[2].strip()
+            if image.startswith("https://") and not data["episode_art"]:
+                data["episode_art"] = image
     return stills
 
 

@@ -1,5 +1,25 @@
 # 4.x implementation and verification ledger
 
+## 4.4.0 · Dashboard player and search
+
+- Exercised a simulated Bridge report through the desktop controller and Qt
+  window, restored a 286.75-second position, and confirmed play/pause through
+  the command queue. Checked stale player documents, paused playback,
+  midnight rollover, spoiler settings, missing timing and account changes.
+- Inspected the banner at 600 and 1250 px, the search preview, the banner
+  editor and Statistics. Checked the dashboard and search at 150% scaling.
+- Compared 4.3.1 and 4.4.0 in offscreen Qt at 1400 × 800 with 1,500
+  synthetic titles, 40 local covers and animations disabled. In one run the
+  median time per large scroll jump fell from 28.16 to 24.63 ms and filtering
+  from 51.12 to 26.20 ms. The grid retained 23.83 MiB of rendered posters
+  instead of 47.96 MiB and released them on leaving the page. Median playback
+  update time increased from 1.62 to 3.07 ms with the additional controls.
+  These timings include processing Qt events and vary with machine load.
+- Matched all 324 extracted files to the build, checked 145 frozen modules
+  and launched six fresh and migrated profiles plus an animated Overview.
+  Upgraded a 4.3.1 profile, restarted it and verified its protected
+  credentials, layout, bookmarks, journal and 16 integrations.
+
 ## 4.3.1 · Dashboard playback and responsiveness
 
 - Checked both left corners with solid white artwork and inspected playback

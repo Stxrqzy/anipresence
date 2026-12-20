@@ -456,7 +456,14 @@ def test_desktop_player_restore_requires_matching_episode_document_and_account(t
     monkeypatch.setattr(ctrl, "_resolve_anime", lambda detection: (media, 100))
     payload = dict(_payload(), documentID="document-one", tab="1", playerVersion=1,
                    playerDocument="video-one", playerURL="https://player.example/watch")
+    payload["video"]["playbackRate"] = 1.5
+    rows = []
+    ctrl.bridge.detection.connect(rows.append)
     ctrl.extension.report(payload); ctrl._tick_extension([("1", payload)])
+    displayed = rows[-1]
+    assert displayed["player_ready"] and displayed["playback_rate"] == 1.5
+    with pytest.raises(ValueError, match="Playback changed"):
+        ctrl.request_player_action("togglePause", ctrl._account_generation, expected=dict(displayed, episode=4))
     snapshot = ctrl.playback_snapshot()
     assert snapshot["body"]["unit"] == "5"
     assert snapshot["duration"] == 1200 and snapshot["paused"] is False
@@ -469,8 +476,10 @@ def test_desktop_player_restore_requires_matching_episode_document_and_account(t
         ctrl.desktop_command({"id": identity, "command": "desktopConfirm"})
     with pytest.raises(ValueError):
         ctrl.request_player_action("seekTo", ctrl._account_generation, dict(snapshot["body"], unit="6"))
-    pending = ctrl.request_player_action("togglePause", ctrl._account_generation)
+    pending = ctrl.request_player_action("togglePause", ctrl._account_generation, expected=displayed)
     ctrl.extension.report(dict(payload, documentID="document-two"))
+    with pytest.raises(ValueError, match="player changed"):
+        ctrl.request_player_action("togglePause", ctrl._account_generation, expected=displayed)
     assert not ctrl.desktop_actions()
     with pytest.raises(ValueError):
         ctrl.desktop_command({"id": pending, "command": "desktopConfirm"})

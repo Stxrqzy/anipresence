@@ -1,7 +1,10 @@
 """Keyboard-first local search with debounced, bounded catalogue requests."""
+import re
+import time
+from collections import OrderedDict
 from PySide6.QtCore import (Qt, QEvent, QTimer, QPoint, QRectF, QSize, QSignalBlocker,
                             QVariantAnimation, QEasingCurve)
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtGui import QColor, QPen, QTextCharFormat, QTextLayout
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QVBoxLayout, QHBoxLayout, QLineEdit,
                                QLabel, QListWidgetItem, QPushButton, QStyledItemDelegate,
                                QGraphicsOpacityEffect, QStyle, QWidget)
@@ -14,6 +17,7 @@ from .poster import draw_filled_pixmap
 from ..core.palette import SCOPES, parse_query
 from .dialogs import ReferenceDialog
 from .sidebar import colors
+from .motion import duration
 
 
 class SearchResultDelegate(QStyledItemDelegate):
@@ -37,14 +41,38 @@ class SearchResultDelegate(QStyledItemDelegate):
         artwork_placeholder(p,art,light)
         if url:
             image=w._images.get(w._cover_cache_path(url),96,144)
-            if image.isNull():w._request_library_poster(url)
-            else:draw_filled_pixmap(p,art,image,7)
+            if not image.isNull():
+                draw_filled_pixmap(p,art,image,7)
+            elif not w.cfg.data.privacy_mode and not w.controller.privacy.active():
+                w._request_library_poster(url)
         badge = selected and rect.width() > 450
         x=art.right()+14;width=max(0,int(rect.right()-x-(72 if badge else 12)))
         p.setPen(c["text"])
         font=p.font();font.setBold(True);p.setFont(font)
-        p.drawText(QRectF(x,rect.top()+17,width,25),Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(entry.get("title") or "Unknown",Qt.ElideRight,width))
+        title = p.fontMetrics().elidedText(entry.get("title") or "Unknown", Qt.ElideRight, width)
+        layout = QTextLayout(title, font)
+        highlights = []
+        field = getattr(self.dialog, "search", None)
+        term = parse_query(field.text())[1].lstrip(">").strip() if isinstance(field, QLineEdit) else ""
+        words = term[:160].split()[:12]
+        if words:
+            style = QTextCharFormat()
+            tint = QColor(c["accent"])
+            tint.setAlpha(88)
+            style.setBackground(tint)
+            for match in re.finditer("|".join(map(re.escape, words)), title, re.I):
+                start = len(title[:match.start()].encode("utf-16-le"))//2
+                length = len(match[0].encode("utf-16-le"))//2
+                span = QTextLayout.FormatRange()
+                span.start, span.length, span.format = start, length, style
+                highlights.append(span)
+        layout.setFormats(highlights)
+        layout.beginLayout()
+        line = layout.createLine()
+        if line.isValid():
+            line.setLineWidth(width)
+            line.draw(p, QRectF(x,rect.top()+20,width,25).topLeft())
+        layout.endLayout()
         font.setBold(False);p.setFont(font)
         p.setPen(c["muted"])
         subtitle=" · ".join(str(v) for v in (entry.get("search_source"),entry.get("format"),entry.get("season_year")) if v)
@@ -101,6 +129,14 @@ class _Search:
         self.owner=window;self.generation=0;self.index=[];self.local=[]
         self.session = None
         self._snapshot = None
+        self.terms = []
+        self.catalogue_cache = OrderedDict()
+        self.trending = []
+        self.trending_at = 0.
+        self.trend_task = LatestTask(self)
+        self.trend_task.completed.connect(self.trending_loaded)
+        self.trend_delay = QTimer(self, interval=300, singleShot=True)
+        self.trend_delay.timeout.connect(self.load_trending)
         self.closing = False
         self.reveal = 1.
         self.motion = QVariantAnimation(self)
@@ -121,6 +157,11 @@ class _Search:
         window._images.ready.connect(self.results.viewport().update)
         footer=QHBoxLayout();self.status=QLabel();self.status.setWordWrap(True);footer.addWidget(self.status,1)
         self.retry=QPushButton("Retry");self.retry.clicked.connect(self.request);footer.addWidget(self.retry);self.retry.hide()
+        self.clear_history = QPushButton("Clear recent")
+        self.clear_history.clicked.connect(lambda: self.save_term(""))
+        self.clear_history.setFocusPolicy(Qt.NoFocus)
+        footer.addWidget(self.clear_history)
+        self.clear_history.hide()
         layout.addLayout(footer)
         hint=QLabel("↑ ↓  navigate     ·     Enter  open     ·     Esc  close");layout.addWidget(hint)
         self.timer=QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(350);self.timer.timeout.connect(self.request)
@@ -131,11 +172,18 @@ class _Search:
         self.search.returnPressed.connect(self.activate_current)
         self.results.itemActivated.connect(self.activate)
         self.results.itemClicked.connect(self.activate)
+        from .search_preview import SearchPreview
+        self.preview = SearchPreview(self, window)
         window.bridge.recent.connect(self.account_changed)
         window.bridge.privacy_changed.connect(self.invalidate)
 
     def invalidate(self, *_):
         self._snapshot = None
+        self.terms = []
+        self.trending = []
+        self.trending_at = 0.
+        self.catalogue_cache.clear()
+        self.preview.reset()
         if self.isVisible():
             self._close_now()
 
@@ -151,7 +199,7 @@ class _Search:
             self._finish_motion()
             return
         start = self.reveal if self.isVisible() else 0.
-        self.motion.setDuration(150 if opening else 110)
+        self.motion.setDuration(duration(cfg, 190 if opening else 140))
         self.motion.setEasingCurve(QEasingCurve.OutCubic if opening else QEasingCurve.InQuad)
         self.motion.setStartValue(start)
         self.motion.setEndValue(1. if opening else 0.)
@@ -171,7 +219,78 @@ class _Search:
         self.timer.stop()
         self.task.cancel_pending()
         self.workspace_task.cancel_pending()
+        self.stop_suggestions()
         self._animate(False)
+
+    def stop_suggestions(self):
+        self.trend_delay.stop()
+        self.trend_task.cancel_pending()
+        self.preview.dismiss()
+
+    def private(self):
+        return self.owner.controller.privacy.active() or self.owner.cfg.data.privacy_mode
+
+    def save_term(self, term):
+        if self.private() or self.account_generation != self.owner.controller._account_generation:
+            return
+        from ..core.palette import remember_search
+        from ..core.private_store import PrivateStore
+        ctrl = self.owner.controller
+        account, path, epoch, gen = ctrl.active_anilist_account, ctrl.private_path, ctrl.privacy.epoch, self.account_generation
+        cfg = self.owner.cfg
+        def save():
+            if gen == ctrl._account_generation and epoch == ctrl.privacy.epoch and not ctrl.privacy.active() and not cfg.data.privacy_mode:
+                remember_search(PrivateStore(path, account), term)
+        self.history_task.submit(gen, save)
+        if not term:
+            self.terms = []
+            self.changed()
+
+    def load_trending(self):
+        if (self.private() or self.closing or not self.isVisible() or self.search.text().strip()
+                or self.owner.cfg.data.performance_profile == "low" or time.monotonic() < self.trending_at):
+            return
+        w = self.owner
+        self.trending_at = time.monotonic()+60
+        ctrl, cfg = w.controller, w.cfg
+        epoch, gen, hidden = ctrl.privacy.epoch, self.account_generation, cfg.data.hide_adult_content
+        def load():
+            from ..core.privacy import outbound_context
+            if gen != ctrl._account_generation or ctrl.privacy.active() or cfg.data.privacy_mode:
+                return {}
+            with outbound_context(ctrl.privacy, epoch, "sync"):
+                return catalogue({"sort":["TRENDING_DESC"], "adult":False if hidden else None}, 1)
+        self.trend_task.submit(self.session, load)
+
+    def trending_loaded(self, session, result):
+        if (self.session is session and not self.private() and not self.closing and self.isVisible()
+                and self.account_generation == self.owner.controller._account_generation and result.get("entries")):
+            self.trending = result["entries"][:8]
+            self.trending_at = time.monotonic()+600
+            if not self.search.text().strip():
+                self.changed()
+
+    def suggestions(self):
+        private = self.private()
+        terms = [] if private else self.terms
+        self.clear_history.setVisible(bool(terms))
+        rows = [{"title":s, "search_source":"Recent search", "query":s} for s in terms]
+        home = self.owner._cinema_overview
+        trend = []
+        if not private:
+            if home.workspace.current() == home.workspace.session and "trending" not in home.dashboard_profile["hidden"]:
+                trend = home.workspace.sections["trending"].rows
+            if not trend:
+                trend = self.trending
+                if time.monotonic() >= self.trending_at:
+                    self.trend_delay.start()
+        rows.extend(dict(e, search_source="Trending on AniList") for e in trend[:8]
+                    if not (self.owner.cfg.data.hide_adult_content and (e.get("is_adult") or e.get("isAdult"))))
+        seen = {media_id(e) for e in rows if media_id(e)}
+        rows.extend(e for _,e in self.index[:20] if not media_id(e) or media_id(e) not in seen)
+        self.local = rows
+        self.render(rows)
+        self.status.setText("Local search only while privacy is on." if private else "Type to search or use > for commands.")
 
     def prepare(self):
         w=self.owner
@@ -186,18 +305,27 @@ class _Search:
         scope = (self.account_generation, w.controller.privacy.epoch,
                  w.cfg.data.privacy_mode, w.cfg.data.hide_adult_content)
         cached = self._snapshot
+        if cached and cached[0] != scope:
+            self.terms = []
+            self.trending = []
+            self.trending_at = 0.
+            self.catalogue_cache.clear()
+            self.preview.reset()
         if cached and cached[0] == scope and cached[1] is library and cached[2] is history:
             self.index = cached[3]
         else:
-            self.index = search_index(library, history)
+            index = search_index(library, history)
+            self.index = [(title, row) for title, row in index
+                          if not (scope[3] and (row.get("is_adult") or row.get("isAdult")))]
             self._snapshot = (scope, library, history, self.index)
         account, path = w.controller.active_anilist_account, w.controller.private_path
-        anime, hide_adult = library, w.cfg.data.hide_adult_content
+        anime, hide_adult, private = library, w.cfg.data.hide_adult_content, self.private()
         def work():
             from ..core.private_store import PrivateStore
-            from ..core.palette import workspace_entries, recent_commands
+            from ..core.palette import workspace_entries, recent_commands, recent_searches
             store = PrivateStore(path, account)
-            return {"entries": workspace_entries(store, anime, hide_adult), "recent": recent_commands(store)}
+            return {"entries": workspace_entries(store, anime, hide_adult), "recent": recent_commands(store),
+                    "terms": [] if private else recent_searches(store)}
         self.workspace_task.submit(self.session, work)
 
     def workspace_loaded(self, session, result):
@@ -206,14 +334,20 @@ class _Search:
             return
         self.workspace_index = [(normalized_title(e.get("title") or ""), e) for e in result.get("entries", [])]
         self.recent_commands = result.get("recent", [])
+        self.terms = result.get("terms", [])
         self.changed()
 
     def changed(self):
         self.generation+=1;self.timer.stop();self.task.cancel_pending();self.retry.hide()
+        self.stop_suggestions()
+        self.clear_history.hide()
         query=self.search.text().strip()
         scope, term = parse_query(query)
         for key, button in self.scope_buttons.items():
             button.setChecked(scope == key)
+        if not query:
+            self.suggestions()
+            return
         if query.startswith(">"):
             words = query[1:].casefold().split()
             commands = [(f"page:{i}", f"Go to {name}") for i, name in enumerate(self.owner._page_names)]
@@ -257,6 +391,10 @@ class _Search:
         elif self.owner.controller.privacy.active() or self.owner.cfg.data.privacy_mode:
             self.status.setText("Local search only while privacy is on.")
         elif len(query)>=2:
+            cached = self.catalogue_cache.get(normalized_title(query))
+            if cached and time.monotonic() < cached[0]:
+                self.receive(self.generation, cached[1])
+                return
             self.status.setText("Local matches ready · Searching AniList…");self.timer.start()
         else:
             self.status.setText("Type two characters for AniList or > for commands.")
@@ -285,24 +423,31 @@ class _Search:
 
     def receive(self,generation,result):
         if (generation!=self.generation or not self.isVisible()
-                or self.account_generation != self.owner.controller._account_generation):return
+                or self.private() or self.closing or self.account_generation != self.owner.controller._account_generation):return
         if result.get("error"):
             self.status.setText("AniList unavailable. Local results are still available.");self.retry.show();return
+        key = normalized_title(self.search.text())
+        if key not in self.catalogue_cache or self.catalogue_cache[key][1] is not result:
+            self.catalogue_cache[key] = (time.monotonic()+300, result)
+        self.catalogue_cache.move_to_end(key)
+        while len(self.catalogue_cache) > 24:
+            self.catalogue_cache.popitem(last=False)
         ids={media_id(e) for e in self.local if media_id(e) and e.get("media_type", "ANIME") == "ANIME"}
         names={normalized_title(e.get("title")) for e in self.local}
         remote=[dict(e,search_source="AniList") for e in result.get("entries",[])
-                if media_id(e) not in ids and normalized_title(e.get("title")) not in names][:15]
+                if media_id(e) not in ids and normalized_title(e.get("title")) not in names
+                and not (self.owner.cfg.data.hide_adult_content and (e.get("is_adult") or e.get("isAdult")))][:15]
         self.render([*self.local,*remote])
         self.status.setText(f"{len(self.local)} local · {len(remote)} catalogue results" if self.local or remote else "No matches. Try another title.")
 
     def render(self,entries):
+        self.preview.dismiss()
         current=self.results.currentItem()
         selected=current.data(Qt.UserRole) if current else None
         self.results.clear()
         for entry in entries:
             item=QListWidgetItem(f"{entry.get('title') or 'Unknown'}\n{entry['search_source']}")
             item.setData(Qt.UserRole,entry);self.results.addItem(item)
-            item.setToolTip(entry.get("title") or "")
         if entries:self.results.setCurrentRow(next((i for i,e in enumerate(entries) if e == selected),0))
 
     def activate_current(self):
@@ -315,6 +460,14 @@ class _Search:
         if not entry:return
         if self.account_generation != self.owner.controller._account_generation:
             self.reject();return
+        if entry.get("query"):
+            self.search.setText(entry["query"])
+            self.search.setFocus()
+            return
+        term = self.search.text().strip()
+        if (term and len(term) <= 100 and not term.startswith(("@", ">")) and not entry.get("workspace_kind")
+                and not entry.get("command") and not entry.get("is_adult") and not entry.get("isAdult")):
+            self.save_term(term)
         self.accept()
         command = entry.get("command")
         if command == "incognito":
@@ -374,6 +527,7 @@ class _Search:
 
     def closed(self,*_):
         self.motion.stop()
+        self.stop_suggestions()
         self.closing = False
         self.session = None
         self.generation+=1;self.timer.stop();self.task.cancel_pending()
@@ -485,6 +639,9 @@ class SearchPanel(_Search, QFrame):
 
     def _set_reveal(self, value):
         self.reveal = value
+        self.search.setMaximumWidth(310 + round(140*value))
+        header = self.owner._header_layout
+        header.setStretch(header.indexOf(self.search), 7 + round(24*value))
         self.fade.setEnabled(value < 1.)
         self.fade.setOpacity(value)
         self.reposition()
@@ -543,6 +700,9 @@ class SearchPanel(_Search, QFrame):
         if self.session is not None:
             QApplication.instance().removeEventFilter(self)
             self.closed()
+            self.search.setMaximumWidth(310)
+            header = self.owner._header_layout
+            header.setStretch(header.indexOf(self.search), 7)
             self.search.setText("")  # Discard undo history and update the clear button.
             self.search.clearFocus()
         super().hideEvent(event)

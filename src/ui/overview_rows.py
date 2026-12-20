@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QLinearGradient
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QPushButton, QWidget, QSizePolicy
 
 from .library import PosterGrid
+from .motion import duration
 
 
 def motion_enabled(widget):
@@ -37,7 +38,6 @@ class RowControls(QWidget):
         view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.bar = view.horizontalScrollBar()
         self.animation = QPropertyAnimation(self.bar, b"value", self)
-        self.animation.setDuration(210)
         self.animation.setEasingCurve(QEasingCurve.OutCubic)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -67,6 +67,7 @@ class RowControls(QWidget):
         if not motion_enabled(self):
             self.bar.setValue(target)
             return
+        self.animation.setDuration(duration(self.window().cfg.data, 210))
         self.animation.setStartValue(self.bar.value())
         self.animation.setEndValue(target)
         self.animation.start()

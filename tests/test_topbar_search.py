@@ -254,13 +254,20 @@ def test_single_header_refresh_in_both_layouts(make_window, monkeypatch):
     button.spin.setCurrentTime(250)
     assert 0 < button.angle < 360
     button.spin.setCurrentTime(button.spin.duration())
-    assert button.angle == 0
+    assert button.spin.state() == QAbstractAnimation.Running
     window._navigate(window._library_tab_index)
     window._on_library_loaded({"username": "Bob", "sections": {}})
     assert not button.isEnabled()
     window._on_library_loaded({"username": "Alice", "sections": {}})
-    assert button.isEnabled()
+    assert not button.isEnabled()
+    window._on_calendar_loaded({"username": "Alice"})
+    window._on_activity_stats({"account": "Alice", "loading": False})
+    assert button.isEnabled() and button.confirmed and button.angle == 0
+    assert button.spin.state() == QAbstractAnimation.Stopped
     window._on_animations_changed(False)
     calls.clear()
     button.click()
     assert calls == ["library", "calendar"] and button.spin.state() == QAbstractAnimation.Stopped
+    window._on_library_loaded({"username":"Alice", "message":"Offline"})
+    window._on_calendar_loaded({"username":"Alice"})
+    assert button.isEnabled() and not button.confirmed and button.toolTip() == "Offline"

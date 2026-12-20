@@ -144,6 +144,19 @@ class ExperienceSettings(QWidget):
         self.performance.setAccessibleName("Performance profile")
         body.addWidget(self.performance)
         self.performance.currentIndexChanged.connect(self.performance_changed)
+        self.speed = QComboBox()
+        for speed in (50, 75, 100, 125, 150, 200):
+            self.speed.addItem(f"Animation speed · {speed}%", speed)
+        self.speed.setCurrentIndex(self.speed.findData(owner.cfg.data.animation_speed))
+        self.speed.setAccessibleName("Animation speed")
+        self.speed.currentIndexChanged.connect(lambda: owner.cfg.set(animation_speed=self.speed.currentData()))
+        body.addWidget(self.speed)
+        for key, label in (("resume_position", "Resume saved timestamps with Bridge"),
+                           ("next_episode_prompt", "Show an up-next prompt in the last minute")):
+            option = QCheckBox(label)
+            option.setChecked(getattr(owner.cfg.data, key))
+            option.toggled.connect(lambda enabled, name=key: owner.cfg.set(**{name: enabled}))
+            body.addWidget(option)
         self.tv = QCheckBox("TV / keyboard mode")
         self.tv.setToolTip("Larger controls and visible keyboard focus.")
         self.tv.setChecked(owner.cfg.data.tv_mode); self.tv.toggled.connect(self.tv_changed)
@@ -153,7 +166,7 @@ class ExperienceSettings(QWidget):
         self.controller.toggled.connect(self.controller_changed); body.addWidget(self.controller)
         self.controller_status = QLabel(); self.controller_status.setWordWrap(True); body.addWidget(self.controller_status)
         self.controller_timer = QTimer(self); self.controller_timer.setInterval(1000)
-        self.controller_timer.timeout.connect(self.update_controller_status); self.controller_timer.start()
+        self.controller_timer.timeout.connect(self.update_controller_status)
         hint = QLabel("Tab / Shift+Tab moves focus; arrows select list items; Enter activates; Esc closes dialogs. "
                       "XInput: D-pad/stick moves, A accepts, B closes dialogs; shoulders move focus. "
                       "Input is handled only while AniPresence is the active window.")
@@ -165,6 +178,15 @@ class ExperienceSettings(QWidget):
         body.addWidget(mini)
         backup = QPushButton("Backup & Restore"); backup.clicked.connect(owner._open_backup)
         body.addWidget(backup)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.update_controller_status()
+        self.controller_timer.start()
+
+    def hideEvent(self, event):
+        self.controller_timer.stop()
+        super().hideEvent(event)
 
     def change_navigation(self):
         layout = self.navigation.currentData()

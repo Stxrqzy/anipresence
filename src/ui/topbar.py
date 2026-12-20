@@ -1,5 +1,5 @@
 """Compact navigation embedded in the draggable title bar."""
-from PySide6.QtCore import Qt, QEvent, QEasingCurve, QVariantAnimation, QPoint, QRectF
+from PySide6.QtCore import Qt, QEvent, QEasingCurve, QVariantAnimation, QPoint, QRectF, QTimer
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
 
@@ -7,6 +7,7 @@ from ..logo import OrbitWordmark
 from .experience import navigation_order
 from .library import StatusMenu
 from .modern import navigation_icon
+from .motion import duration
 from .quick_search import SearchPanel
 from .sidebar import colors, avatar
 
@@ -23,7 +24,7 @@ class SearchField(QLineEdit):
         self.setObjectName("topbarSearch")
         self.setAccessibleName("Search anime, commands, settings, or collections")
         self.setMinimumWidth(145)
-        self.setMaximumWidth(400)
+        self.setMaximumWidth(310)
         self.panel = SearchPanel(owner, self)
         self.shortcut = ""
         self.magnifier = None
@@ -116,7 +117,12 @@ class IconButton(QAbstractButton):
             if self.angle:
                 p.rotate(self.angle)
             p.scale(1 + .14*self.lift, 1 + .14*self.lift)
-            self.icon().paint(p, -11, -11, 22, 22)
+            if getattr(self, "confirmed", False):
+                p.setPen(QPen(c["accent"], 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawLine(-8, 0, -3, 5)
+                p.drawLine(-3, 5, 8, -6)
+            else:
+                self.icon().paint(p, -11, -11, 22, 22)
             p.restore()
             if self.symbol == 14 and "·" in self.owner.notifications_button.text():
                 p.setBrush(c["accent"])
@@ -133,20 +139,69 @@ class RefreshButton(IconButton):
     def __init__(self, owner):
         super().__init__(owner, "Refresh AniList", 12, self.refresh)
         self.spin = QVariantAnimation(self)
-        self.spin.setDuration(620)
-        self.spin.setEasingCurve(QEasingCurve.InOutCubic)
+        self.spin.setLoopCount(-1)
         self.spin.setStartValue(0.)
         self.spin.setEndValue(360.)
         self.spin.valueChanged.connect(self.rotate)
+        self.waiting = set()
+        self.confirmed = False
+        self.expiry = QTimer(self, interval=120000, singleShot=True)
+        self.expiry.timeout.connect(lambda: self.finish("AniList refresh timed out"))
+        self.restore = QTimer(self, interval=1600, singleShot=True)
+        self.restore.timeout.connect(self.clear_feedback)
+        owner.bridge.recent.connect(self.check_account)
+
+    def clear_feedback(self):
+        self.confirmed = False
+        self.setToolTip("Refresh AniList")
+        self.update()
+
+    def check_account(self, *_):
+        generation = self.owner.controller._account_generation
+        if getattr(self, "generation", generation) != generation:
+            self.generation = generation
+            self.waiting.clear()
+            self.expiry.stop()
+            self.reset_motion()
+            self.clear_feedback()
+            self.owner._update_refresh_action()
+
+    def begin(self, parts):
+        self.restore.stop()
+        self.clear_feedback()
+        self.generation = self.owner.controller._account_generation
+        self.waiting = set(parts)
+        self.error = ""
+        self.setEnabled(False)
+        self.setToolTip("Refreshing AniList…")
+        self.expiry.start()
+        if self.isVisible() and motion_enabled(self.owner):
+            self.spin.setDuration(duration(self.owner.cfg.data, 820))
+            self.spin.start()
+
+    def received(self, part, error=""):
+        self.check_account()
+        if part in self.waiting:
+            self.error = self.error or error
+            self.waiting.remove(part)
+            if not self.waiting:
+                self.finish(self.error)
+
+    def finish(self, error):
+        self.expiry.stop()
+        self.waiting.clear()
+        self.reset_motion()
+        self.owner._update_refresh_action()
+        self.confirmed = not error
+        self.setToolTip(error or "AniList refreshed")
+        self.restore.start()
+        self.update()
 
     def rotate(self, angle):
         self.angle = angle % 360
         self.update()
 
     def refresh(self):
-        if self.isVisible() and motion_enabled(self.owner):
-            self.spin.stop()
-            self.spin.start()
         self.owner._refresh_anilist()
 
     def reset_motion(self):
@@ -156,6 +211,11 @@ class RefreshButton(IconButton):
     def hideEvent(self, event):
         self.reset_motion()
         super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.waiting and motion_enabled(self.owner):
+            self.spin.start()
 
 
 class NavigationButton(IconButton):
@@ -186,6 +246,7 @@ class NavigationButton(IconButton):
                   else .45 if self.isChecked() else 0.)
         self.motion.stop()
         if target != self.lift:
+            self.motion.setDuration(duration(self.owner.cfg.data, 150))
             self.motion.setStartValue(self.lift)
             self.motion.setEndValue(target)
             self.motion.start()
@@ -230,6 +291,7 @@ class Navigation(QWidget):
         target = (self.order.index(index) + .5) * self.cell
         if (animate and motion_enabled(self.owner)
                 and self.isVisible() and name in self.lines):
+            animation.setDuration(duration(self.owner.cfg.data, 210 if name == "active" else 155))
             animation.setStartValue(self.lines[name])
             animation.setEndValue(target)
             animation.start()
