@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.4.5
+
+- Restored the original AniList banner for **Bleach (2004)**. With TMDB
+  covers selected, Bleach now uses the Season 1 poster. Existing cached
+  matches recover automatically. Thousand-Year Blood War keeps its own art.
+
 ## 4.4.4
 
 - Restored the 2004 **Bleach** logo, including for cached TMDB matches.

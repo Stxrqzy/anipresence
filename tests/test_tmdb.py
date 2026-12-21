@@ -109,6 +109,52 @@ def png(tmp_path):
     return path.read_bytes()
 
 
+@pytest.mark.parametrize("cached", [True, False])
+def test_bleach_uses_original_banner_and_season_poster(artwork, monkeypatch, png, cached):
+    banner = "https://s4.anilist.co/file/anilistcdn/media/anime/banner/269-08ar2HJOUAuL.jpg"
+    poster = TMDBClient.image("/5iVUUnE2tgBPypACYNobCKHagfV.jpg")
+    logo = TMDBClient.image("/21zm3sP3j6rmpbZR3j0quusRe6h.png")
+    shared = dict(tmdb_id=30984, tmdb_kind="tv", poster=TMDBClient.image("/tybw.jpg"),
+                  backdrop=TMDBClient.image("/quincy.jpg"), title_logo=TMDBClient.image("/tybw.png"))
+    stamp = time.time()
+    entries = {"anime:116674": dict(at=stamp, value=shared),
+               "anime:269:episode:1": dict(at=stamp, value={"episode_title": "A Shinigami is Born!"})}
+    if cached:
+        entries["anime:269"] = dict(at=stamp, value=shared)
+    (artwork.directory/"tmdb.json").write_text(json.dumps({"version": 3, "entries": entries}))
+    service = ArtworkService(artwork.directory, lambda: None)
+    service.configure("token")
+    calls = []
+    def match(*args):
+        assert not cached
+        return dict(shared)
+    def download(_, url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(content=png, raise_for_status=lambda: None)
+    monkeypatch.setattr(TMDBClient, "match", match)
+    monkeypatch.setattr(requests.Session, "get", download)
+    service.image_path(logo).parent.mkdir()
+    for field in ("poster", "backdrop", "title_logo"):
+        service.image_path(shared[field]).write_bytes(png)
+    entry = dict(title="Bleach", anilist_id=269, episode=1, backdrop=shared["backdrop"],
+                 cover_url=shared["poster"], anilist_cover="anilist.jpg")
+    waiting = service.enrich(entry, episode=True)
+    assert not waiting.get("backdrop") and waiting["banner_url"] == banner
+    assert waiting["cover_url"] == "anilist.jpg"
+    drain(service)
+    assert calls == [logo, poster]
+    result = service.enrich(entry, episode=True)
+    assert not result.get("backdrop") and result["banner_url"] == banner
+    assert result["cover_url"] == result["cover"] == result["cover_extra_url"] == poster
+    assert result["episode_title"] == "A Shinigami is Born!"
+    assert service.enrich(dict(title="Bleach", media_id=269))["banner_url"] == banner
+    sequel = service.enrich(dict(title="Bleach: TYBW", anilist_id=116674))
+    assert sequel["cover"] == shared["poster"] and sequel["backdrop"] == shared["backdrop"]
+    service.configure("token", "anilist")
+    assert service.enrich(result)["cover"] == "anilist.jpg"
+    assert service.jobs.empty()
+
+
 def test_pruned_artwork_recovers_without_refreshing_metadata(artwork, monkeypatch, png):
     from src.ui.image_cache import prune_covers
     import os

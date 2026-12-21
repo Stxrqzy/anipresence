@@ -1,5 +1,15 @@
 # 4.x implementation and verification ledger
 
+## 4.4.5 · Bleach banner and cover
+
+- Reproduced the Thousand-Year Blood War backdrop in 4.4.4 with cached
+  artwork for Bleach episode 1. With the same cache, the 4.4.5 installer
+  build downloaded the original 1900 × 400 AniList banner and TMDB's
+  2000 × 3000 Season 1 poster. The episode still and logo stayed intact.
+- Tested new matches, cache recovery, cover selection, profile overrides and
+  sequel isolation. Verified 324 extracted files, 156 frozen modules, startup
+  and a 4.4.4 upgrade and restart with all 16 extensions preserved.
+
 ## 4.4.4 · MyAnimeList and Bleach artwork
 
 - Checked live AniList mappings for Bleach (269 → MAL 269) and Thousand-Year

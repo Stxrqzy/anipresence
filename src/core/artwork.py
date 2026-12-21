@@ -16,12 +16,17 @@ from .media_identity import media_id, normalized_title
 
 _IMAGES = ("title_logo", "episode_art", "poster", "backdrop")
 # TMDB groups the 2004 show and Thousand-Year Blood War under TV 30984.
+# Use the original season's poster and AniList's wide banner, including on
+# history rows which carry only the anime ID and cover.
 _BLEACH_LOGO = TMDBClient.image("/21zm3sP3j6rmpbZR3j0quusRe6h.png")
+_BLEACH_POSTER = TMDBClient.image("/5iVUUnE2tgBPypACYNobCKHagfV.jpg")
+_BLEACH_BANNER = "https://s4.anilist.co/file/anilistcdn/media/anime/banner/269-08ar2HJOUAuL.jpg"
+_BLEACH_COVER = "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx269-d2GmRkJbMopq.png"
 
 
 def _series_art(key, show):
     if key == "anime:269" and show.get("tmdb_id") == 30984 and show.get("tmdb_kind") == "tv":
-        return dict(show, title_logo=_BLEACH_LOGO)
+        return dict(show, title_logo=_BLEACH_LOGO, poster=_BLEACH_POSTER, backdrop="")
     return show
 
 
@@ -110,6 +115,18 @@ class ArtworkService:
         if not entry.get("title") or self.closed:
             return result
         show_key = self.key(entry)
+        if show_key == "anime:269":
+            # Discard show-wide artwork carried over from an enriched row
+            # before returning any fallback, even while metadata is loading.
+            if "backdrop" in images:
+                result.pop("backdrop", None)
+                result["banner_url"] = _BLEACH_BANNER
+            if (result.get("title_logo") or "").startswith("https://image.tmdb.org/"):
+                result.pop("title_logo", None)
+            for field in ("cover", "cover_url", "cover_extra_url", "anilist_cover"):
+                url = result.get(field) or ""
+                if url.startswith("https://image.tmdb.org/") and url != _BLEACH_POSTER:
+                    result[field] = _BLEACH_COVER
         if self.cover_source == "mal" and "poster" in images and media_id(entry):
             self._mal_cover(show_key, entry, result, request, priority)
         if not self.credential:
@@ -124,8 +141,6 @@ class ArtworkService:
                 images = tuple(field for field in images if field != "poster")
                 if not images and not ep:
                     return result
-            if show_key == "anime:269" and (result.get("title_logo") or "").startswith("https://image.tmdb.org/"):
-                result.pop("title_logo", None)
             # The cover budget can evict files before the metadata expires.
             # Keep fallbacks visible until the worker publishes a complete image.
             for data in ((show, detail) if ep else (show,)):

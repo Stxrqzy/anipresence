@@ -1,4 +1,4 @@
-# AniPresence 4.4.4
+# AniPresence 4.4.5
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual

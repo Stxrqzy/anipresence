@@ -394,6 +394,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
     secrets = unseal(before["protected_credentials"], system_protector())
     assert secrets["extension_token"]
     assert secrets.pop("gemini_keys", {}) == {}
+    assert secrets.pop("mal_sessions", {}) == {}
 
     def inventory():
         with closing(sqlite3.connect(data / "private.sqlite3")) as db:
@@ -485,6 +486,7 @@ def main():
     parser.add_argument("--v441-directory", type=Path, help="Extracted 4.4.1 application for navigation upgrade")
     parser.add_argument("--v442-directory", type=Path, help="Extracted 4.4.2 application for artwork upgrade")
     parser.add_argument("--v443-directory", type=Path, help="Extracted 4.4.3 application for MyAnimeList upgrade")
+    parser.add_argument("--v444-directory", type=Path, help="Extracted 4.4.4 application for Bleach artwork upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -528,6 +530,8 @@ def main():
             report["artwork_upgrade"] = check_release_feed_profile(args.v442_directory.resolve(), folder, output, "4.4.2")
         if args.v443_directory:
             report["mal_upgrade"] = check_release_feed_profile(args.v443_directory.resolve(), folder, output, "4.4.3")
+        if args.v444_directory:
+            report["bleach_upgrade"] = check_release_feed_profile(args.v444_directory.resolve(), folder, output, "4.4.4")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

@@ -383,7 +383,7 @@ def test_bleach_original_corrects_old_cache_without_changing_sequel(tmp_path, mo
     (tmp_path/"tmdb.json").write_text(json.dumps(dict(version=3, entries={
         "anime:269": cached, "anime:116674": cached})))
     art = ArtworkService(tmp_path, lambda: None)
-    art.configure("token")
+    art.configure("token", "anilist")
     original = dict(title="Bleach", anilist_id=269, title_logo=sequel)
     art.image_path(logo).parent.mkdir()
     art.image_path(sequel).write_bytes(b"sequel")
@@ -401,24 +401,27 @@ def test_bleach_original_corrects_old_cache_without_changing_sequel(tmp_path, mo
 
 
 def test_bleach_banner_keeps_profile_logo(make_window, tmp_path):
-    from src.core.artwork import _BLEACH_LOGO
+    from src.core.artwork import _BLEACH_BANNER, _BLEACH_LOGO
     local = tmp_path/"custom.png"
     image = QImage(200, 100, QImage.Format_ARGB32)
     image.fill(0xff338877)
     assert image.save(str(local))
     app, window = make_window(smooth_animations=False, tmdb_credential="test",
-                              banner_preferences={"local": {"logos": {"anime:269": str(local)}}})
+                              banner_preferences={"local": {"logos": {"anime:269": str(local)},
+                                                            "images": {"anime:269": str(local)}}})
     art = window._artwork
     art.cache["anime:269"] = dict(at=time.time(), value=dict(title_logo=_BLEACH_LOGO))
     remote = art.image_path(_BLEACH_LOGO)
     remote.parent.mkdir(exist_ok=True)
     image.fill(0xff997766)
     assert image.save(str(remote))
+    assert image.save(str(art.image_path(_BLEACH_BANNER)))
     window.show()
     window._on_detection(dict(title="Bleach", anilist_id=269))
     hero = window._cinema_overview.hero
     window._images.pool.waitForDone()
     app.processEvents()
     window._repaint_artwork()
+    assert hero.url == _BLEACH_BANNER and hero.local_image == str(local)
     assert hero.logo.url == _BLEACH_LOGO and hero.logo.local_path == str(local)
     assert hero.logo.pixmap().toImage().pixelColor(0, 0).name() == "#338877"
