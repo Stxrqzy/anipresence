@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.4.2
+
+- The Overview banner now prefers anime logos for playback and featured
+  titles. Choose a local logo per anime and account, use TMDB, or keep text.
+- Moved Settings to the first item in **⋮** in both navigation layouts.
+  The menu uses the active theme, opens and closes with a short animation,
+  and supports keyboard navigation. **Ctrl+6** still opens Settings.
+- Centered Library and Browse posters, including short search results.
+
 ## 4.4.1
 
 - Added a local day/night schedule, live accent previews, text scaling from

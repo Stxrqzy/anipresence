@@ -1232,7 +1232,7 @@ class MainWindow(QMainWindow):
             active = self.controller.privacy.active()
             self.incognito_button.setText("Incognito · On" if active else "Incognito")
             self.incognito_button.setToolTip(self.controller.privacy.description())
-            if hasattr(self, "_topbar") and self._topbar.mode and not getattr(self, "_rebuilding", False):
+            if hasattr(self, "_topbar") and not getattr(self, "_rebuilding", False):
                 self._topbar.update_actions()
 
     def _toggle_detection(self):
@@ -1789,6 +1789,10 @@ class MainWindow(QMainWindow):
             "Explore your library and plan what to watch next."]
         for index, name in enumerate(self._page_names):
             button = SidebarButton(name, self)
+            # Retain the page index and exclusive selection for shortcut navigation.
+            if index == self._settings_tab_index:
+                button.setParent(self._sidebar)
+                button.hide()
             button.setCheckable(True)
             button.setAutoExclusive(True)
             button.setIconSize(QSize(18, 18))
@@ -2231,9 +2235,9 @@ class MainWindow(QMainWindow):
         font_reset = QPushButton("Reset"); font_reset.clicked.connect(lambda: self._set_font_family("Figtree", reset=True))
         font_row.addWidget(font_file); font_row.addWidget(font_reset)
         appearance_layout.addLayout(font_row)
-        self.overview_logo_check = Toggle("Use anime logos on Overview")
-        self.overview_logo_check.setToolTip("Show the TMDB anime logo when available")
-        self.overview_logo_check.setChecked(self.cfg.data.overview_title_logo)
+        self.overview_logo_check = Toggle("Use anime logos on the dashboard banner")
+        self.overview_logo_check.setToolTip("Use your own logo or a TMDB logo when available. Otherwise show the title.")
+        self.overview_logo_check.setChecked(self.cfg.data.banner_title_logo)
         self.overview_logo_check.toggled.connect(self._set_overview_logo)
         appearance_layout.addWidget(self.overview_logo_check)
         self.font_message = QLabel("Installed fonts or your own .ttf / .otf file"); self.font_message.setObjectName("subLabel")
@@ -2417,7 +2421,7 @@ class MainWindow(QMainWindow):
         self.cover_source_combo.currentIndexChanged.connect(self._on_cover_source_changed)
         art_layout.addWidget(self._field_label("COVER SOURCE"))
         art_layout.addWidget(self.cover_source_combo)
-        hint = QLabel('Episode names and stills use TMDB with either cover source. '
+        hint = QLabel('Title logos, episode names and stills use TMDB with either cover source. '
                       '<a href="https://www.themoviedb.org/settings/api">Get a TMDB key</a>.')
         hint.setWordWrap(True); hint.setOpenExternalLinks(True); hint.setObjectName("subLabel")
         art_layout.addWidget(hint)
@@ -2715,15 +2719,17 @@ class MainWindow(QMainWindow):
         self.streaming_hint.setText(f"Watch actions open on {site}. Saved episodes on that site resume directly.")
 
     def _set_overview_logo(self, enabled):
-        self.cfg.set(overview_title_logo=enabled)
+        self.cfg.set(banner_title_logo=enabled)
         self._refresh_overview_logo()
+        if self._cinema_overview.isVisible():
+            self._cinema_overview.refresh_features()
 
     def _refresh_overview_logo(self):
         if not hasattr(self, "anime_logo"):
             return
         payload = self._current_payload or {}
         self.anime_logo.url = payload.get("title_logo") or ""
-        show = bool(self.cfg.data.overview_title_logo and self.anime_logo.url
+        show = bool(self.cfg.data.banner_title_logo and self.anime_logo.url
                     and not self.anime_logo.pixmap().isNull())
         self.anime_logo.setVisible(show)
         self.anime_title.setVisible(not show)

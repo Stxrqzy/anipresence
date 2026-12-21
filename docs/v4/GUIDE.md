@@ -1,4 +1,4 @@
-# AniPresence 4.4.1
+# AniPresence 4.4.2
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -12,18 +12,23 @@ installation once. The former default feed migrates to the main repository.
 - Browse the [Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)
   and review the destination account and permissions on the desktop.
   [Extensions](#extensions) covers installation, updates and diagnostics.
-- Open **Settings → Appearance & fonts** to manage [themes, Discord presets
+- Open **⋮ → Settings → Appearance & fonts** to manage [themes, Discord presets
   and dashboard layouts](CREATIVE.md). Installing and applying are separate steps.
 - Open [AI Assistant](ASSISTANT.md) in the sidebar or top bar. Try “Plan a 60 minute
   session” after refreshing your library. Choose **Library only** to stay offline.
 
 ## Quick controls
 
-Change **Settings → Experience → Navigation** to **Top bar** for a wider
-workspace. Hover over an icon for its page name. The accent line marks the
-current page. Turn off smooth animations to keep both indicators stationary
-between selections. On small screens, open **More actions** (⋮) to reach
-additional pages, Incognito, dashboard customization and the sidebar switch.
+Open **More actions** (⋮) in the header and choose **Settings**, or press
+**Ctrl+6**. Use **↑ / ↓** to move through the menu, **Enter** to choose and
+**Esc** to close. The menu also includes Incognito, dashboard customization,
+hidden pages and a switch between top bar and sidebar navigation.
+
+![More actions with Settings first](more-actions.png)
+
+In the top bar, hover over an icon for its page name. The accent line marks
+the current page. Turn off smooth transitions to disable the menu animation
+and keep the indicators stationary between selections.
 
 The **Refresh AniList** icon stays in the header in both layouts. It refreshes
 the current account's library and calendar. On **History** and **Statistics**
@@ -48,6 +53,15 @@ position. Sites that open a search page may require manual navigation.
 
 Use **•••** on the banner to set its minimum height, brightness, gradient
 strength and ambient color, or choose a background for the featured anime.
+Select **Choose title logo…** and **Save** to use a local image for that
+anime on this account. Transparent PNG or WebP images work best. The app
+keeps a local copy. **Remove logo** restores automatic selection.
+
+For automatic logos, enter a TMDB key or read access token in **Settings →
+Artwork & metadata**. The banner shows the title while loading or when no
+logo is available. Hover over a logo to read the title. Logos are enabled
+on upgrade; turn them off in **Settings → Appearance & fonts** to use text.
+
 Use **Settings → Experience** for animation speed, timestamp resume and the
 up-next prompt. Low resource mode and disabled smooth animations take priority.
 

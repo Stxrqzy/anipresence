@@ -118,6 +118,17 @@ class Marker(QAbstractButton):
             p.end()
 
 
+class BannerLogo(Artwork):
+    local_path = ""
+
+    def pixmap(self):
+        if self.local_path:
+            image = self.window()._images.get(self.local_path, 960, 540)
+            if not image.isNull():
+                return image
+        return super().pixmap()
+
+
 class FeaturedHero(Hero):
     def __init__(self, overview):
         super().__init__()
@@ -147,9 +158,10 @@ class FeaturedHero(Hero):
         body.setContentsMargins(36, 36, 36, 36)
         body.setSpacing(14)
         self.eyebrow = text("", "heroStatus")
-        self.logo = Artwork(fit=True)
+        self.logo = BannerLogo(fit=True)
         self.logo.setFixedHeight(106)
         self.logo.setMaximumWidth(440)
+        self.logo.hide()
         self.title = text("", "overviewTitle")
         self.subtitle = text("", "detailSynopsis")
         body.addStretch()
@@ -221,7 +233,9 @@ class FeaturedHero(Hero):
         self.tabs.sync(False)
         self.local_image = ""
         self.settings = {}
-        self.url = self.logo.url = ""
+        self.url = self.logo.url = self.logo.local_path = ""
+        self.logo.hide()
+        self.logo.setToolTip("")
         self._background_key = None
         self._background = QPixmap()
         self.update_position({})
@@ -335,8 +349,8 @@ class FeaturedHero(Hero):
         self.tabs.sync(animate)
         entry = self.selected
         self.settings = preferences(w)
-        self.local_image = (self.settings.get("images", {}).get(artwork_key(entry), "")
-                            if not w.controller.privacy.active() else "")
+        key = artwork_key(entry) if not w.controller.privacy.active() else ""
+        self.local_image = self.settings.get("images", {}).get(key, "") if key else ""
         if len(self.slides) > 1 and (animate or not self.preload.isActive()):
             self.preload.start()
         label = self.slides[self.index][0] if self.slides else "DISCOVER"
@@ -345,12 +359,15 @@ class FeaturedHero(Hero):
             entry = w._artwork.enrich(entry, priority=2)
         self.url = (entry.get("backdrop") or entry.get("banner_url") or
                     entry.get("cover_url") or entry.get("cover") or "")
-        self.logo.url = entry.get("title_logo") or ""
-        show_logo = bool(w.cfg.data.overview_title_logo and self.logo.url and not self.logo.pixmap().isNull())
+        use_logo = key and w.cfg.data.banner_title_logo
+        self.logo.local_path = self.settings.get("logos", {}).get(key, "") if use_logo else ""
+        self.logo.url = (entry.get("title_logo") or "") if use_logo else ""
+        show_logo = bool(use_logo and not self.logo.pixmap().isNull())
         self.logo.setVisible(show_logo)
         self.title.setVisible(not show_logo)
         title = entry.get("title_english") or entry.get("title") or "Find your next anime"
         self.logo.setAccessibleName(title)
+        self.logo.setToolTip(title)
         self.title.setAccessibleName(title)
         self.eyebrow.setText(label)
         if live:
@@ -383,6 +400,7 @@ class FeaturedHero(Hero):
         margins = self.layout().contentsMargins()
         available = max(1, self.width() - margins.left() - margins.right())
         width = min(available, max(330, int(self.width() * .55)), 670)
+        self.logo.setMaximumWidth(min(width, 440))
         for label in (self.title, self.subtitle):
             label.setMaximumWidth(width)
             value = label.accessibleName()

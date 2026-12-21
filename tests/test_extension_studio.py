@@ -57,7 +57,7 @@ def test_marketplace_details_navigation_filters_and_no_registry(make_window, mon
     market = owner._extensions
     wait(market.task)
     assert owner.stack.currentWidget() is owner._extensions_host and owner._extensions_button.isChecked()
-    assert owner._sidebar_layout.indexOf(owner._extensions_button) < owner._sidebar_layout.indexOf(owner._nav_buttons[owner._settings_tab_index])
+    assert 0 < owner._sidebar_layout.indexOf(owner._extensions_button) < owner._sidebar_layout.indexOf(owner._nav_buttons[owner._log_tab_index])
     assert not owner._extensions_button.icon().isNull()
     market.search.setText("HIDIVE")
     assert market.list.model().rowCount() == 1

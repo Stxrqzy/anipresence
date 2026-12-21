@@ -370,14 +370,17 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         "custom_sites": sites if version == "4.1.3" else [],
         **({"navigation_layout": "top", "cinematic_style": "diagonal",
             "dashboard_order": ["watching", "hero"], "dashboard_hidden": ["upcoming"]}
-           if version in ("4.2.4", "4.2.5", "4.3.0", "4.3.1", "4.4.0") else {}),
+           if version in ("4.2.4", "4.2.5", "4.3.0", "4.3.1", "4.4.0", "4.4.1") else {}),
         **({"episode_views": {"local": "grouped"}, "tmdb_arc_airing_hours": 5,
             "hotkey_toggle": "Ctrl+Alt+W", "mini_companion": {"pinned": True}}
-           if version in ("4.2.5", "4.3.0", "4.3.1", "4.4.0") else {}),
+           if version in ("4.2.5", "4.3.0", "4.3.1", "4.4.0", "4.4.1") else {}),
         **({"font_family": "Figtree", "animation_speed": 125, "accent": "#6d8bef",
             "auto_accent": False, "artwork_theme": "custom:test",
             "custom_themes": {"custom:test": {"name": "Night", "base": "Winter Frost",
-                                               "effects": {"radius": 9}}}} if version == "4.4.0" else {}),
+                                               "effects": {"radius": 9}}}} if version in ("4.4.0", "4.4.1") else {}),
+        **({"theme": "scheduled", "day_start": 510, "night_start": 1155, "text_scale": 115,
+            "interface_radius": 12, "panel_opacity": 80, "sidebar_hidden_pages": [1],
+            "banner_preferences": {"local": {"brightness": 81}}} if version == "4.4.1" else {}),
     }), encoding="utf-8")
     old = run_application(previous, profile, version)
     before = json.loads(config.read_bytes())
@@ -394,7 +397,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
                 WHERE collection='integrations' ORDER BY identity""").fetchall()
 
     records = inventory()
-    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "4.3.0", "4.3.1", "4.4.0")
+    preserve_private = version in ("4.2.0", "4.2.2", "4.2.3", "4.2.4", "4.2.5", "4.3.0", "4.3.1", "4.4.0", "4.4.1")
     assert len(records) == (16 if preserve_private else 17)
     if preserve_private:
         from src.core.private_store import PrivateStore
@@ -424,14 +427,18 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         assert upgraded_secrets.pop("gemini_keys", {}) == {}
         assert upgraded_secrets == secrets
         assert after["ui_layout"] == "cinema"
-        if version == "4.4.0":
+        if version == "4.4.1":
+            for key in ("theme", "day_start", "night_start", "text_scale", "interface_radius",
+                        "panel_opacity", "sidebar_hidden_pages", "banner_preferences"):
+                assert after[key] == before[key]
+        if version in ("4.4.0", "4.4.1"):
             for key in ("font_family", "animation_speed", "accent", "auto_accent", "artwork_theme", "custom_themes"):
                 assert after[key] == before[key]
-        if version in ("4.2.4", "4.2.5", "4.3.0", "4.3.1", "4.4.0"):
+        if version in ("4.2.4", "4.2.5", "4.3.0", "4.3.1", "4.4.0", "4.4.1"):
             assert before["navigation_layout"] == after["navigation_layout"] == "top"
             assert before["cinematic_style"] == after["cinematic_style"] == "diagonal"
             assert before["dashboard_layouts"] and before["dashboard_layouts"] == after["dashboard_layouts"]
-        if version in ("4.2.5", "4.3.0", "4.3.1", "4.4.0"):
+        if version in ("4.2.5", "4.3.0", "4.3.1", "4.4.0", "4.4.1"):
             assert after["hotkey_toggle"] == "Ctrl+Alt+W" and after["mini_companion"]["pinned"]
             # Opening an existing profile need not rewrite it until a setting changes.
             from src.config import ConfigManager
@@ -468,6 +475,7 @@ def main():
     parser.add_argument("--v430-directory", type=Path, help="Extracted 4.3.0 application for Overview upgrade")
     parser.add_argument("--v431-directory", type=Path, help="Extracted 4.3.1 application for player upgrade")
     parser.add_argument("--v440-directory", type=Path, help="Extracted 4.4.0 application for appearance upgrade")
+    parser.add_argument("--v441-directory", type=Path, help="Extracted 4.4.1 application for navigation upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -505,6 +513,8 @@ def main():
             report["player_upgrade"] = check_release_feed_profile(args.v431_directory.resolve(), folder, output, "4.3.1")
         if args.v440_directory:
             report["appearance_upgrade"] = check_release_feed_profile(args.v440_directory.resolve(), folder, output, "4.4.0")
+        if args.v441_directory:
+            report["banner_upgrade"] = check_release_feed_profile(args.v441_directory.resolve(), folder, output, "4.4.1")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

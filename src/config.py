@@ -40,7 +40,8 @@ class Config:
     anilist_cache_ttl_days: int = 7
     tmdb_credential: str = field(default="", repr=False)
     cover_source: str = "tmdb"       # TMDB posters with AniList fallback, or AniList posters
-    overview_title_logo: bool = False
+    # Older releases wrote overview_title_logo=False even for untouched profiles.
+    banner_title_logo: bool = True
     show_paused_presence: bool = True
     presence_episode_names: bool = True
     presence_airing_dates: bool = True

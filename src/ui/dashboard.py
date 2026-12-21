@@ -485,7 +485,7 @@ class NavigationEditor(DashboardEditor):
         self.setWindowTitle("Customize sidebar")
         self.heading.setText("Customize Sidebar")
         self.notice.setText(
-            "Reorder or hide main pages. Settings and Activity log stay fixed at the bottom.")
+            "Reorder or hide main pages. Find Settings and hidden pages in More actions (⋮).")
         self.list.setAccessibleName("Sidebar page order and visibility")
         if owner.cfg.data.navigation_layout == "top":
             self.setWindowTitle("Customize top bar")

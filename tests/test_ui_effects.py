@@ -752,7 +752,8 @@ def test_sidebar_custom_order_resource_profile_and_controller_actions(make_windo
     assert window.cfg.data.sidebar_order[4] == 4
     assert window._nav_buttons[1].isHidden()
     assert window._sidebar_layout.indexOf(window._brand) == 0
-    assert not window._nav_buttons[window._settings_tab_index].isHidden()
+    assert window._nav_buttons[window._settings_tab_index].isHidden()
+    assert window._topbar.more.isVisible()
     editor.deleteLater()
     settings = window.findChild(ExperienceSettings)
     settings.sidebar.setCurrentIndex(settings.sidebar.findData("compact"))
@@ -1101,8 +1102,11 @@ def test_settings_pinned_search_matches_and_shortcuts(make_window):
     app, window = make_window(navigation_layout="top", smooth_animations=False)
     window.resize(600, 700)
     window.show()
-    window._topbar.nav.buttons[5].click()
-    app.processEvents()
+    assert QTest.qWaitForWindowActive(window)
+    window._topbar.more.click()
+    assert QTest.qWaitForWindowExposed(window._topbar.popup)
+    window._topbar.popup.rows[0].click()
+    QTest.qWait(50)
     page = window._settings_page
     page.verticalScrollBar().setValue(400)
     assert page.bar.y() == 0 and page.scroll.y() >= page.bar.height()
@@ -1610,13 +1614,15 @@ def test_reference_sidebar_alignment_bottom_actions_and_popup(make_window, tmp_p
             app.processEvents()
             account = window._sidebar_account
             settings, log = window._nav_buttons[5], window._nav_buttons[6]
-            assert settings.isVisible() and log.isVisible()
-            assert settings.geometry().bottom() < log.y() < account.y()
-            assert all(b.geometry().bottom() < settings.y() for i,b in enumerate(window._nav_buttons)
+            assert settings.isHidden() and log.isVisible() and window._topbar.more.isVisible()
+            assert log.geometry().bottom() < account.y()
+            assert all(b.geometry().bottom() < log.y() for i,b in enumerate(window._nav_buttons)
                        if i not in (5,6) and b.isVisible())
             assert window._sidebar.height()-account.geometry().bottom() <= 16
             assert account.geometry().bottom() < window._sidebar.height()
             for button in [*window._nav_buttons, account]:
+                if button.isHidden():
+                    continue
                 rect = button.icon_rect()
                 assert button.rect().contains(rect.toRect())
                 if account.compact:
@@ -1644,7 +1650,7 @@ def test_reference_sidebar_alignment_bottom_actions_and_popup(make_window, tmp_p
 
 def test_overview_logo_fallback_and_account_flyout(make_window, monkeypatch, tmp_path):
     from PySide6.QtGui import QPixmap, QColor
-    app, window = make_window(overview_title_logo=True, anilist_accounts=["Alice", "Bob"],
+    app, window = make_window(anilist_accounts=["Alice", "Bob"],
                               anilist_username="Alice", anilist_access_token="alice-test",
                               anilist_sync_account="Alice", anilist_sessions={"bob": "bob-test"})
     window._current_payload = {"title": "Example", "title_logo": "https://test/logo.png"}

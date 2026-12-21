@@ -42,7 +42,7 @@ def apply_navigation(owner):
     cfg = owner.cfg.data
     defaults = [i for group in NAVIGATION_GROUPS.values() for i in group]
     order = navigation_order(cfg)
-    bottom = (owner._extensions_tab_index, owner._settings_tab_index, owner._log_tab_index)
+    bottom = (owner._extensions_tab_index, owner._log_tab_index)
     hidden = {i for i in cfg.sidebar_hidden_pages if type(i) is int and i in defaults}
     signature = tuple(order), tuple(sorted(hidden))
     if signature == getattr(owner, "_sidebar_custom_signature", None):

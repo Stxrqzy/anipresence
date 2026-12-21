@@ -158,8 +158,8 @@ pre-existing immediate-write behavior; they are not an offline editing queue.
 Choose Responsive, Compact icons or Expanded labels in Settings → Experience.
 The compact rail centers icons and the account avatar. Expanded mode uses grouped
 labels; long account names are elided rather than overlapping the subtitle.
-Settings and Activity log always stay at the bottom, above the account button,
-including after changing the order or hiding main pages.
+Extensions and Activity log stay above the account button. Open Settings
+from the header's **⋮** menu or press **Ctrl+6**.
 
 Click the account button to open **Switch Accounts** beside the sidebar. It shows
 the active selection, profile avatars and Connected/Public/Local status. Select a

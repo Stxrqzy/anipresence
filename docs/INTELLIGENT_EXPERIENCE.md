@@ -34,8 +34,8 @@ Publication remains manual.
 - New `ui/sidebar.py` draws reference-style icon tiles, expanded labels and the
   account button with explicit geometry. Compact avatars/icons are centered;
   expanded titles/subtitles elide within separate rectangles.
-- Settings and Activity log remain visible and fixed at the bottom regardless
-  of custom main-page order/hiding. Old default orders adopt the new grouped
+- Extensions and Activity log stay at the bottom. Settings is the first item
+  in the header's **⋮** menu. Old default orders adopt the new grouped
   arrangement. Both V2/V3 share the same geometry and styling.
 - The account flyout shows active selection, circular avatars, accurate
   Connected/Public/Local state, add/connect and account settings. It is

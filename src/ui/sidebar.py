@@ -208,7 +208,10 @@ class AccountRow(QPushButton):
         p.drawText(QRectF(112, 32, self.width()-124, 24), Qt.AlignVCenter, self.status)
 
 
-class AccountPopup(QFrame):
+class AnimatedPopup(QFrame):
+    """Keep popup actions deferred until the closing transition completes."""
+    offset = 10
+
     def __init__(self, owner):
         super().__init__(owner, Qt.Popup | Qt.FramelessWindowHint)
         self.owner = owner
@@ -218,6 +221,59 @@ class AccountPopup(QFrame):
         self.motion = None
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_TranslucentBackground)
+
+    def closeEvent(self, event):
+        if not self._close_complete and self.isVisible() and self.animated():
+            event.ignore()
+            if not self._closing:
+                self._closing = True
+                self.animate(False)
+            return
+        super().closeEvent(event)
+        callback, self._after_close = self._after_close, None
+        if callback:
+            # Release Qt's popup grab before opening a page or modal dialog.
+            self.hide()
+            callback()
+
+    def animated(self):
+        return self.owner.cfg.data.smooth_animations and self.owner.cfg.data.performance_profile != "low"
+
+    def animate(self, opening):
+        from .motion import duration
+        if self.motion:
+            self.motion.stop()
+            self.motion.deleteLater()
+        self.motion = QParallelAnimationGroup(self)
+        opacity = QPropertyAnimation(self, b"windowOpacity")
+        opacity.setStartValue(0.0 if opening else self.windowOpacity())
+        opacity.setEndValue(1.0 if opening else 0.0)
+        position = QPropertyAnimation(self, b"pos")
+        end = self.pos()
+        position.setStartValue(end+QPoint(0, self.offset) if opening else end)
+        position.setEndValue(end if opening else end+QPoint(0, self.offset))
+        for animation in (opacity, position):
+            animation.setDuration(duration(self.owner.cfg.data, 170 if opening else 130))
+            animation.setEasingCurve(QEasingCurve.OutCubic if opening else QEasingCurve.InCubic)
+            self.motion.addAnimation(animation)
+        if not opening:
+            self.motion.finished.connect(self.finish_close)
+        self.motion.start()
+
+    def finish_close(self):
+        self._close_complete = True
+        self.close()
+
+    def run_action(self, callback):
+        if self._closing:
+            return
+        self._after_close = callback
+        self.close()
+
+
+class AccountPopup(AnimatedPopup):
+    def __init__(self, owner):
+        super().__init__(owner)
         self.setObjectName("accountSwitcher")
         self.setAccessibleName("Switch Accounts")
         body = QVBoxLayout(self); body.setContentsMargins(14, 18, 14, 18); body.setSpacing(10)
@@ -286,44 +342,7 @@ class AccountPopup(QFrame):
 
     def closeEvent(self, event):
         self.stop.set()
-        if not self._close_complete and self.isVisible() and self.animated():
-            event.ignore()
-            if not self._closing:
-                self._closing = True
-                self.setEnabled(False)
-                self.animate(False)
-            return
         super().closeEvent(event)
-        callback, self._after_close = self._after_close, None
-        if callback:
-            callback()
-
-    def animated(self):
-        return self.owner.cfg.data.smooth_animations and self.owner.cfg.data.performance_profile != "low"
-
-    def animate(self, opening):
-        if self.motion:
-            self.motion.stop()
-            self.motion.deleteLater()
-        self.motion = QParallelAnimationGroup(self)
-        opacity = QPropertyAnimation(self,b"windowOpacity")
-        opacity.setStartValue(0.0 if opening else self.windowOpacity())
-        opacity.setEndValue(1.0 if opening else 0.0)
-        position = QPropertyAnimation(self,b"pos")
-        end = self.pos()
-        position.setStartValue(end+QPoint(0,10) if opening else end)
-        position.setEndValue(end if opening else end+QPoint(0,8))
-        for animation in (opacity, position):
-            animation.setDuration(170 if opening else 130)
-            animation.setEasingCurve(QEasingCurve.OutCubic if opening else QEasingCurve.InCubic)
-            self.motion.addAnimation(animation)
-        if not opening:
-            self.motion.finished.connect(self.finish_close)
-        self.motion.start()
-
-    def finish_close(self):
-        self._close_complete = True
-        self.close()
 
     def update_rows(self):
         for row in self.rows:
@@ -331,12 +350,6 @@ class AccountPopup(QFrame):
 
     def choose(self, account):
         self.run_action(lambda: self.owner._switch_account_menu(account))
-
-    def run_action(self, callback):
-        if self._closing:
-            return
-        self._after_close = callback
-        self.close()
 
     def present(self, anchor):
         origin = anchor.mapToGlobal(QPoint(anchor.width()+8, anchor.height()))

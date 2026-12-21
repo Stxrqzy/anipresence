@@ -1,5 +1,25 @@
 # 4.x implementation and verification ledger
 
+## 4.4.2 · Dashboard logos and navigation
+
+- Checked logo loading, title fallback, switching featured titles, removing a
+  local logo and moving its original file. Exercised account switching and
+  Incognito with a local image. TMDB selection used test data.
+- Opened Settings by keyboard and through the header menu in both layouts.
+  Checked the popup in dark and light themes, interruption during opening,
+  Escape, outside clicks, reduced motion and the navigation layout switch.
+- Measured Library and Browse at 600, 920, 1200, 1287 and 1680 px with full
+  and short rows. The first and last poster edges were within one logical
+  pixel of equal margins. Checked poster hit testing and repeated the new
+  tests at 150% scaling. A separate grid sweep covered every integer width
+  from 390 to 2000 px with 1, 2, 4, 7 and 28 posters (8,055 cases).
+- Matched 324 installer files to the build and checked 151 frozen modules.
+  Used Windows UI Automation to open **⋮ → Settings** in the extracted app
+  with each navigation layout and verified the saved page on exit. Upgrading
+  a 4.4.1 profile and restarting preserved the schedule, banner settings,
+  display preferences, protected credentials, journal, bookmarks and all
+  16 integrations.
+
 ## 4.4.1 · Appearance and performance
 
 - Checked day/night boundaries including midnight, live color preview and

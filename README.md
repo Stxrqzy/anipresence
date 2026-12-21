@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.4.1](docs/RELEASE_4.4.1.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.4.2](docs/RELEASE_4.4.2.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -56,9 +56,8 @@ is an optional alternative for users who already run Vencord.
 
 ## Navigation and Browse
 
-Choose **Settings → Experience → Navigation → Top bar** for icon navigation
-without page banners. The sidebar remains the default. Use **More actions**
-in the top bar to customize the dashboard or switch back to the sidebar.
+Open **⋮ → Settings** in the header or press **Ctrl+6**. The same menu lets
+you customize the dashboard and switch between the sidebar and top bar.
 In **Browse**, open **Advanced** for recommendations, seasonal picks, the
 airing schedule, minimum score and story search.
 
@@ -67,6 +66,8 @@ press **P** to preview it. Open an anime to browse episodes in groups of 50,
 jump to a number or play an available trailer.
 
 On **Overview**, scroll through the featured titles and recommendations.
+The banner shows anime logos when available. Set up TMDB under **Settings →
+Artwork & metadata** or use **••• → Choose title logo…** on the banner.
 Choose **Edit widgets** to drag sections into place, then **Save** to keep
 the layout for this account. In Settings, press **Ctrl+F** to find keyboard
 shortcuts, theme controls and the dynamic anime background.

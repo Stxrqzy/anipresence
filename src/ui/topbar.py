@@ -1,15 +1,16 @@
 """Compact navigation embedded in the draggable title bar."""
 from PySide6.QtCore import Qt, QEvent, QEasingCurve, QVariantAnimation, QPoint, QRectF, QTimer
-from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLineEdit, QWidget
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractButton, QFrame, QHBoxLayout, QLineEdit,
+                               QScrollArea, QVBoxLayout, QWidget)
 
 from ..logo import OrbitWordmark
 from .experience import navigation_order
-from .library import StatusMenu
 from .modern import navigation_icon
 from .motion import duration
 from .quick_search import SearchPanel
-from .sidebar import colors, avatar
+from .sidebar import AnimatedPopup, colors, avatar, font
+from .theme_art import effects
 
 
 def motion_enabled(owner):
@@ -262,6 +263,8 @@ class Navigation(QWidget):
         self.row.setSpacing(0)
         self.buttons = {}
         for i, title in enumerate(owner._page_names):
+            if i == owner._settings_tab_index:
+                continue
             icon = {7: 9, 8: 13}.get(i, i)
             button = NavigationButton(owner, title, icon, lambda checked=False, index=i: owner._navigate(index))
             button.setParent(self)
@@ -317,7 +320,7 @@ class Navigation(QWidget):
     def configure(self, width, available):
         cfg = self.owner.cfg.data
         order = [i for i in navigation_order(cfg, top=True) if i not in cfg.sidebar_hidden_pages]
-        order += [7, 5]
+        order.append(self.owner._extensions_tab_index)
         order = order[:max(1, available//34)]
         cell = 56 if width >= 1640 else 46 if width >= 1120 else 38 if width >= 780 else 34
         # Give the query another 80 px before widening the icon cells.
@@ -370,6 +373,147 @@ class Navigation(QWidget):
         p.end()
 
 
+class MenuRow(QAbstractButton):
+    def __init__(self, popup, label, icon, callback, shortcut):
+        super().__init__()
+        self.popup = popup
+        self.setText(label)
+        self.setAccessibleName(label)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAttribute(Qt.WA_Hover)
+        self.setFixedHeight(max(40, popup.text_size + 25))
+        self.setIcon(navigation_icon(icon, popup.palette_colors["muted"].name()))
+        self.shortcut = shortcut
+        self.clicked.connect(lambda: popup.run_action(callback))
+
+    def paintEvent(self, event):
+        c = self.popup.palette_colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.underMouse() or self.hasFocus():
+            fill = QColor(c["accent"])
+            fill.setAlpha(42 if self.underMouse() else 27)
+            p.setBrush(fill)
+            p.setPen(Qt.NoPen)
+            radius = min(10, self.popup.radius)
+            p.drawRoundedRect(self.rect(), radius, radius)
+        self.icon().paint(p, 12, (self.height()-20)//2, 20, 20)
+        rect = self.rect().adjusted(44, 0, -12, 0)
+        if self.shortcut:
+            p.setFont(font(self, self.popup.text_size-2))
+            p.setPen(c["muted"])
+            size = p.fontMetrics().horizontalAdvance(self.shortcut)
+            if size < rect.width()//2:
+                p.drawText(rect, Qt.AlignRight | Qt.AlignVCenter, self.shortcut)
+                rect.adjust(0, 0, -size-12, 0)
+        p.setFont(font(self, self.popup.text_size, self.hasFocus()))
+        p.setPen(c["text"])
+        p.drawText(rect, Qt.AlignVCenter, p.fontMetrics().elidedText(self.text(), Qt.ElideRight, rect.width()))
+
+    def enterEvent(self, event):
+        self.setFocus(Qt.MouseFocusReason)
+        super().enterEvent(event)
+
+
+class MorePopup(AnimatedPopup):
+    offset = -8
+
+    def __init__(self, bar):
+        w = bar.owner
+        super().__init__(w)
+        self.setAccessibleName("More actions and pages")
+        self.palette_colors = colors(w)
+        self.radius = effects(w.cfg.data)["radius"]
+        self.text_size = round(14*w.cfg.data.text_scale/100)
+        self.rows = []
+        body = QVBoxLayout(self)
+        body.setContentsMargins(9, 9, 9, 9)
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget {background:transparent;border:0;}")
+        host = QWidget()
+        self.items = QVBoxLayout(host)
+        self.items.setContentsMargins(0, 0, 0, 0)
+        self.items.setSpacing(2)
+        self.scroll.setWidget(host)
+        body.addWidget(self.scroll)
+
+        def add(label, icon, callback, shortcut=""):
+            row = MenuRow(self, label, icon, callback, w._shortcut_specs.get(shortcut, ""))
+            self.items.addWidget(row)
+            self.rows.append(row)
+
+        add("Settings", 5, lambda: w._navigate(w._settings_tab_index), "settings")
+        add("Customize dashboard", 16, w._cinema_overview.customize)
+        add("Switch to sidebar" if bar.mode else "Switch to top bar", 21 if bar.mode else 22,
+            lambda: w.experience.navigation.setCurrentIndex(0 if bar.mode else 1))
+        self.divider()
+        if bar.inbox.isHidden() and w.notifications_button.isHidden():
+            add(bar.inbox.accessibleName(), 14, w._open_notifications, "inbox")
+        add(w.incognito_button.text(), 19, w._open_incognito)
+        add("Mini-player", 20, w._open_mini_companion, "mini")
+        hidden = [i for i in range(len(w._page_names)) if i != w._settings_tab_index
+                  and (i not in bar.nav.order if bar.mode else not w._nav_buttons[i].isVisible())]
+        if hidden:
+            self.divider()
+        for i in hidden:
+            add(w._page_names[i], {7: 9, 8: 13}.get(i, i), lambda index=i: w._navigate(index))
+
+    def divider(self):
+        line = QFrame()
+        line.setFixedHeight(11)
+        line.setStyleSheet(f"background:{self.palette_colors['edge'].name()};margin:5px 12px;")
+        self.items.addWidget(line)
+
+    def present(self, anchor):
+        available = anchor.screen().availableGeometry().adjusted(8, 8, -8, -8)
+        origin = anchor.mapToGlobal(QPoint(anchor.width(), anchor.height()+5))
+        self.resize(min(available.width(), max(272, self.text_size*19)),
+                    min(available.height(), self.items.sizeHint().height()+18))
+        x = max(available.left(), min(origin.x()-self.width(), available.right()-self.width()+1))
+        y = max(available.top(), min(origin.y(), available.bottom()-self.height()+1))
+        self.move(x, y)
+        if self.animated():
+            self.setWindowOpacity(0)
+        self.show()
+        self.rows[0].setFocus()
+        if self.animated():
+            self.animate(True)
+
+    def mousePressEvent(self, event):
+        if not self.rect().contains(event.position().toPoint()):
+            self.setAttribute(Qt.WA_NoMouseReplay)
+            self.close()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key == Qt.Key_Escape:
+            self.close()
+            return
+        row = next((i for i, button in enumerate(self.rows) if button.hasFocus()), 0)
+        if key in (Qt.Key_Return, Qt.Key_Enter):
+            self.rows[row].click()
+            return
+        if key in (Qt.Key_Down, Qt.Key_Up):
+            target = self.rows[(row + (1 if key == Qt.Key_Down else -1)) % len(self.rows)]
+            target.setFocus()
+            self.scroll.ensureWidgetVisible(target)
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(self.palette_colors["background"])
+        p.setPen(QPen(self.palette_colors["edge"], 1.2))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), self.radius, self.radius)
+
+
 class TopBar:
     """Reuse the existing title bar, connection buttons and window controls."""
     def __init__(self, owner):
@@ -393,6 +537,7 @@ class TopBar:
         for i, widget in enumerate(self.trailing):
             header.insertWidget(header.indexOf(owner.discord_chip)+1+i, widget)
         self.mode = None
+        self.popup = None
 
     def focus_search(self):
         if not self.search.isVisible():
@@ -411,8 +556,12 @@ class TopBar:
             for widget in (w.sidebar_toggle, w.quick_search_button, w.notifications_button, w.incognito_button):
                 widget.setVisible(not top)
             for widget in self.leading + self.trailing:
-                widget.setVisible(top or widget is self.refresh)
+                widget.setVisible(top or widget in (self.refresh, self.more))
         if not top:
+            # Keep the window buttons clear at high text scales. Incognito
+            # remains available in More and its active dot stays visible.
+            w.incognito_button.setVisible(width >= 1100)
+            self.update_actions()
             return
         self.logo.configure(w.cfg.data.accent, w._applied_theme)
         self.logo.setFixedSize(157 if width >= 1300 else 114 if width >= 1000 else 40, 46)
@@ -436,24 +585,15 @@ class TopBar:
     def update_actions(self):
         w = self.owner
         self.profile.setToolTip(w.controller.active_anilist_account or "Switch accounts")
-        self.more.setToolTip("Incognito is on · More actions" if w.controller.privacy.active() else "More actions")
+        self.more.setToolTip(("Incognito is on · " if w.controller.privacy.active() else "") + "Settings and more")
         self.more.update()
         self.inbox.update()
         self.profile.update()
 
     def menu(self):
-        w = self.owner
-        menu = StatusMenu(self.more, w._applied_theme == "light")
-        menu.setAttribute(Qt.WA_DeleteOnClose)
-        for i, title in enumerate(w._page_names):
-            if i not in self.nav.order:
-                menu.addAction(title, lambda checked=False, index=i: w._navigate(index))
-        menu.addSeparator()
-        if self.inbox.isHidden():
-            menu.addAction(self.inbox.accessibleName(), self.inbox.click)
-        menu.addAction(w.incognito_button.text(), w._open_incognito)
-        menu.addAction("Mini-player", w._open_mini_companion)
-        menu.addAction("Customize dashboard", w._cinema_overview.customize)
-        menu.addSeparator()
-        menu.addAction("Switch to sidebar", lambda: w.experience.navigation.setCurrentIndex(0))
-        menu.popup(self.more.mapToGlobal(QPoint(0, self.more.height())))
+        if self.popup and self.popup.isVisible():
+            self.popup.close()
+            return
+        menu = self.popup = MorePopup(self)
+        menu.destroyed.connect(lambda: setattr(self, "popup", None) if self.popup is menu else None)
+        menu.present(self.more)

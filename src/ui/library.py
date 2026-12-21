@@ -410,6 +410,12 @@ class PosterGrid(QListWidget):
         self.setItemDelegate(PosterDelegate(self))
         self.setMinimumHeight(280)
         self.setGridSize(QSize(190, 302))
+        # Coalesce bulk inserts. A short, single row needs centering too.
+        self.layout_timer = QTimer(self, singleShot=True)
+        self.layout_timer.timeout.connect(self.reflow)
+        self.model().modelReset.connect(self._row_count_changed)
+        self.model().rowsInserted.connect(self._row_count_changed)
+        self.model().rowsRemoved.connect(self._row_count_changed)
         self._loading = False
         self.skeleton_timer = QTimer(self, interval=50)
         self.skeleton_timer.timeout.connect(self._skeleton_tick)
@@ -627,10 +633,23 @@ class PosterGrid(QListWidget):
         super().resizeEvent(event)
         self.reflow()
 
+    def _row_count_changed(self, parent=None, first=0, last=0):
+        if first < 8 and self.isWrapping() and not self.layout_timer.isActive():
+            self.layout_timer.start()
+
     def reflow(self):
-        columns = max(1, min(8, self.viewport().width()//210))
-        # Leave room for Qt's icon-mode wrapping/scrollbar layout margins.
-        width = max(140, (self.viewport().width()-24)//columns)
+        # Center the viewport itself so painting, hit testing and previews agree.
+        space = self.contentsRect().width()
+        bar = self.verticalScrollBar().width() if self.verticalScrollBar().isVisible() else 0
+        available = space - 2*bar
+        columns = max(1, min(8, available//210))
+        # Qt wraps the final icon if the row ends exactly at the viewport edge.
+        width = max(140, (available-1)//columns)
+        used = min(columns, self.count() or columns)
+        margin = max(0, (space - used*width)//2)
+        right = max(0, space-used*width-margin-bar-1)
+        if (self.viewportMargins().left(), self.viewportMargins().right()) != (margin, right):
+            self.setViewportMargins(margin, 0, right, 0)
         height = int((width-14)*1.5)+38
         size = QSize(width, height)
         if size != self.gridSize():
