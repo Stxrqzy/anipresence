@@ -1,4 +1,4 @@
-# AniPresence 4.4.3
+# AniPresence 4.4.4
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -306,7 +306,7 @@ voice credits. Missing portraits and credits depend on AniList coverage.
 
 - Replaying the same minute adds elapsed time but does not fill a different
   minute. A seek, pause, player change or long gap breaks measurement.
-- Automatic AniList advancement requires an eligible matched numbered episode,
+- Automatic AniList and MyAnimeList advancement requires an eligible matched numbered episode,
   a connected sync account, at least 90% measured coverage and at least 90%
   playback position. A resume point or imported progress cannot supply coverage.
   `12.50`, `12` and `SP1` are distinct labels.
@@ -318,6 +318,34 @@ are shared for seven days. On another paired desktop, open the same episode in a
 matching player, load the handoff and choose **Resume here**. The paired web
 app can display or clear it. If another device changed it, reload before writing.
 Sharing is unavailable in Incognito. Resuming does not count as watching.
+
+## MyAnimeList
+
+1. Open **Settings → MyAnimeList account & sync**. Choose **Copy URL**, then
+   **[Register app](https://myanimelist.net/apiconfig)**. Select **other** for
+   the app type and enter `http://127.0.0.1:8795/callback` as the redirect URL.
+   Paste the 32-character **client ID** into AniPresence. Leave the client secret
+   on MyAnimeList.
+2. **Posters:** in **Settings → Artwork & metadata → Cover source**, choose
+   **MyAnimeList covers**. The client ID is enough for artwork. When a match or
+   image is unavailable, AniPresence keeps the AniList cover. You can still
+   use TMDB for logos, backgrounds and episode stills.
+3. **List:** select the desktop profile you want to use, including **Default**
+   if you don't use AniList. Choose **Connect MAL** and approve access in the
+   browser. Check the account name. Open **Library → More → MyAnimeList** to
+   refresh your list, filter by title, edit a status or episode count and
+   **Save to MAL**. To add an anime, open its details and choose the **eye →
+   Edit on MyAnimeList…**. If the entry changed elsewhere, refresh before saving.
+4. **Automatic progress:** turn on **Sync watched episodes to MyAnimeList** for
+   this profile. The [playback checks](#anime-details-and-progress) apply even
+   when AniList sync is off. MAL updates use the explicit MAL ID from AniList.
+   The app skips unmatched titles, conflicting episode totals, rewatches,
+   completed, dropped and on-hold entries. It won't lower progress automatically.
+
+Automatic updates retry after a connection failure. **Disconnect** removes
+the current profile's login and pending updates. Your online list stays intact.
+The client ID and cover preference apply across the desktop. AniList and MAL
+list edits are separate; connecting both does not copy one library into the other.
 
 ## Anime Universe
 

@@ -35,14 +35,13 @@ document.getElementById('status').textContent = r.ok
 </script>"""
 
 
-class OAuthLogin:
-    def __init__(self, client_id, complete, port=8794, timeout=180, client_secret=""):
-        if not str(client_id).strip().isdigit():
-            raise ValueError("Set the AniList OAuth client ID in Settings first.")
+class BrowserLogin:
+    """One-use, state-checked loopback callback shared by desktop logins."""
+
+    def __init__(self, client_id, complete, port, timeout, response_type):
         self.state = secrets.token_urlsafe(32)
         self.client_id = str(client_id).strip()
-        self._client_secret = (client_secret or '').strip()
-        self.response_type = 'code' if self._client_secret else 'token'
+        self.response_type = response_type
         self.cancelled = threading.Event()
         self.result = None
         self.result_lock = threading.Lock()
@@ -76,9 +75,10 @@ class OAuthLogin:
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Cache-Control', 'no-store')
                 self.send_header('Referrer-Policy', 'no-referrer')
-                self.send_header('Content-Length', str(len(CALLBACK_PAGE)))
+                page = CALLBACK_PAGE.replace(b"AniList", owner.provider.encode("ascii"))
+                self.send_header('Content-Length', str(len(page)))
                 self.end_headers()
-                self.wfile.write(CALLBACK_PAGE)
+                self.wfile.write(page)
 
             def do_POST(self):  # noqa: N802
                 origin = f'http://127.0.0.1:{self.server.server_port}'
@@ -113,15 +113,10 @@ class OAuthLogin:
         self.server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
         self.server.timeout = 0.25
         self.redirect_uri = f'http://127.0.0.1:{self.server.server_port}/callback'
-        self.url = 'https://anilist.co/api/v2/oauth/authorize?' + urlencode({
-            'client_id': self.client_id, 'response_type': self.response_type,
-            'redirect_uri': self.redirect_uri,
-            'state': self.state,
-        })
         self.launch_url = f'http://127.0.0.1:{self.server.server_port}/start/{self.state}'
 
     def start(self):
-        threading.Thread(target=self._run, daemon=True, name='anilist-login').start()
+        threading.Thread(target=self._run, daemon=True, name=self.provider.lower()+'-login').start()
 
     def cancel(self):
         self.cancelled.set()
@@ -130,7 +125,7 @@ class OAuthLogin:
         try:
             result = self._authenticate()
         except Exception:
-            result = {'message': 'AniList login failed. Start a new login attempt.'}
+            result = {'message': f'{self.provider} login failed. Start a new login attempt.'}
         finally:
             self._client_secret = ''
             self.result = None
@@ -147,9 +142,26 @@ class OAuthLogin:
         if self.cancelled.is_set():
             return
         if self.result is None:
-            return {'message': 'AniList login timed out. Try connecting again.'}
+            return {'message': f'{self.provider} login timed out. Try connecting again.'}
         if self.result.get('error'):
-            return {'message': 'AniList authorization was declined.'}
+            return {'message': f'{self.provider} authorization was declined.'}
+        return self._verify()
+
+
+class OAuthLogin(BrowserLogin):
+    provider = "AniList"
+
+    def __init__(self, client_id, complete, port=8794, timeout=180, client_secret=""):
+        if not str(client_id).strip().isdigit():
+            raise ValueError("Set the AniList OAuth client ID in Settings first.")
+        self._client_secret = (client_secret or '').strip()
+        super().__init__(client_id, complete, port, timeout, 'code' if self._client_secret else 'token')
+        self.url = 'https://anilist.co/api/v2/oauth/authorize?' + urlencode({
+            'client_id': self.client_id, 'response_type': self.response_type,
+            'redirect_uri': self.redirect_uri, 'state': self.state,
+        })
+
+    def _verify(self):
         try:
             token = self._exchange_code(self.result['code']) if self.response_type == 'code' else self.result['token']
         except ValueError as exc:

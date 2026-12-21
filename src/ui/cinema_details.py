@@ -479,7 +479,7 @@ class CinemaDetails(DetailsPage):
                                                   if section == found.get("library_section")), "")
             return dict(found), status
         # A first-time add should persist catalogue fields, never playback URLs or nested results.
-        fields = ("title", "title_english", "aliases", "cover", "cover_url", "banner_url", "episodes",
+        fields = ("title", "title_english", "aliases", "mal_id", "cover", "cover_url", "banner_url", "episodes",
                   "duration", "genres", "media_status", "season_year", "format", "mean_score", "season")
         row = {key: entry[key] for key in fields if key in entry}
         row.update(anilist_id=identity, next_airing_at=entry.get("airing_at") or entry.get("next_airing_at"),

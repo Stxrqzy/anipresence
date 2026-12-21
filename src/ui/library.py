@@ -690,6 +690,7 @@ class LibraryPanel(QWidget):
         menu.addAction("Collections", lambda: self.window()._open_organization("Collections"))
         menu.addAction("Backlog", lambda: self.window()._open_organization("Backlog"))
         menu.addAction("Advanced editor", lambda: self.window()._open_library_editor())
+        menu.addAction("MyAnimeList…", lambda: self.window().mal_panel.open_list())
         self.bar.addWidget(self.tabs,0,0);self.bar.addWidget(self.tools,0,1);self.bar.setColumnStretch(1,1)
         self.layout_root.addLayout(self.bar)
         self.filter_box=QWidget();filters=QHBoxLayout(self.filter_box);filters.setContentsMargins(0,0,0,0)
@@ -739,6 +740,9 @@ class LibraryPanel(QWidget):
         queue = menu.addAction("Add to Smart Queue")
         queue.triggered.connect(lambda: window._open_organization(entry=entry)
                                 if session() == opened else None)
+        if hasattr(window, "mal_panel") and controller.mal.session():
+            edit_mal = menu.addAction("Edit on MyAnimeList…")
+            edit_mal.triggered.connect(lambda: window.mal_panel.open_list(entry) if session() == opened else None)
         menu.aboutToHide.connect(menu.deleteLater)
         self._status_menu=menu
         menu.popup(position)

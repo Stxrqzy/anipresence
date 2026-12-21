@@ -1210,6 +1210,8 @@ class MainWindow(QMainWindow):
             self._scrolling.install(self._extensions)
 
     def _refresh_incognito(self, *_):
+        if hasattr(self, "mal_panel"):
+            self.mal_panel.refresh()
         session = self.controller._account_generation, self.controller.privacy.epoch
         if getattr(self, "_playback_session", None) != session:
             self._playback_session = session
@@ -2417,11 +2419,13 @@ class MainWindow(QMainWindow):
         self.cover_source_combo = QComboBox()
         self.cover_source_combo.addItem("TMDB covers · AniList fallback", "tmdb")
         self.cover_source_combo.addItem("AniList covers", "anilist")
+        self.cover_source_combo.addItem("MyAnimeList covers · AniList fallback", "mal")
         self.cover_source_combo.setCurrentIndex(max(0, self.cover_source_combo.findData(self.cfg.data.cover_source)))
         self.cover_source_combo.currentIndexChanged.connect(self._on_cover_source_changed)
         art_layout.addWidget(self._field_label("COVER SOURCE"))
         art_layout.addWidget(self.cover_source_combo)
-        hint = QLabel('Title logos, episode names and stills use TMDB with either cover source. '
+        hint = QLabel('MyAnimeList posters use the client ID under MyAnimeList account & sync. '
+                      'Title logos, episode names and stills use TMDB with any cover source. '
                       '<a href="https://www.themoviedb.org/settings/api">Get a TMDB key</a>.')
         hint.setWordWrap(True); hint.setOpenExternalLinks(True); hint.setObjectName("subLabel")
         art_layout.addWidget(hint)
@@ -2675,12 +2679,15 @@ class MainWindow(QMainWindow):
         experience = self.experience = ExperienceSettings(self)
         from .ai_settings import AISettings
         self.ai_settings = AISettings(self)
+        from .mal import MALPanel
+        self.mal_panel = MALPanel(self)
         sections = [
             (appearance, "Appearance & fonts", True, "Interface"),
             (experience, "Experience · Navigation, performance & TV", False, "Interface"),
             (hotkeys, "Keyboard shortcuts", False, "Interface"),
             (self._general_settings, "General & privacy", False, "Account"),
             (misc, "AniList account & sync", True, "Account"),
+            (self.mal_panel, "MyAnimeList account & sync", False, "Account"),
             (companion, "Cloud companion · Phone & web", False, "Account"),
             (conn, "Detection & Discord", False, "Playback"),
             (streaming, "Streaming destination", True, "Playback"),
@@ -2703,6 +2710,7 @@ class MainWindow(QMainWindow):
             page.add_section(section, category)
             layout.addWidget(section)
             if content is misc: self._account_section = section
+            if content is self.mal_panel: self._mal_section = section
             if content is conn: self._discord_section = section
             if content is updates: self._updates_section = section
         layout.addStretch(1)
@@ -3834,6 +3842,7 @@ class MainWindow(QMainWindow):
             self._rebuilding = False
 
     def _do_rebuild(self):
+        self.mal_panel.cancel()
         current_tab = self.tabbar.currentIndex()
         settings_filter = self.settings_search.text(), self._settings_page.category.currentText()
         tools = self._cinema_overview.tools
@@ -3964,6 +3973,8 @@ class MainWindow(QMainWindow):
             self._sync_airing_account()
             self._render_airing()
         if hasattr(self,"_companion"):self._companion.account_changed()
+        if hasattr(self, "mal_panel"):
+            self.mal_panel.refresh()
         with QSignalBlocker(self.anilist_combo):
             self.anilist_combo.clear()
             self.anilist_combo.addItem("Default", "")
@@ -5522,6 +5533,7 @@ class MainWindow(QMainWindow):
         if self._assistant:
             self._assistant.shutdown()
         self._stop_tunnel()
+        self.mal_panel.cancel()
         if self._login_flow:
             self._login_flow.cancel()
             self._login_generation += 1

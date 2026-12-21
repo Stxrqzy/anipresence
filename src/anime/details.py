@@ -18,10 +18,10 @@ query ($id: Int, $search: String) {
     studios(isMain: true) { nodes { name } }
     relations { edges { relationType node {
       id type isAdult title { english romaji native }
-      coverImage { extraLarge large } episodes seasonYear
+      idMal coverImage { extraLarge large } episodes seasonYear
     } } }
     recommendations(perPage: 18, sort: RATING_DESC) { nodes { mediaRecommendation {
-      id type isAdult title { english romaji native } coverImage { extraLarge large }
+      id idMal type isAdult title { english romaji native } coverImage { extraLarge large }
       episodes seasonYear meanScore genres format
     } } }
   }
@@ -84,6 +84,7 @@ def entry_from_media(media):
         raise ValueError("Expected anime catalogue metadata")
     titles = media.get("title") or {}
     return {"anilist_id": media["id"],
+            "mal_id": media.get("idMal"),
             "media_type": "ANIME",
             "popularity": media.get("popularity"), "source": media.get("source"),
             "title": titles.get("english") or titles.get("romaji") or titles.get("native") or "Unknown",

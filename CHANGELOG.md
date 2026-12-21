@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.4.4
+
+- Restored the 2004 **Bleach** logo, including for cached TMDB matches.
+  Thousand-Year Blood War and custom banner logos keep their own artwork.
+- Added MyAnimeList posters with AniList fallback. TMDB still supplies
+  title logos, backdrops and episode images.
+- Added profile-specific MyAnimeList login, a searchable list editor and
+  optional automatic episode updates after 90% measured playback.
+
 ## 4.4.3
 
 - Fixed missing title logos and repeated series banners on episode cards

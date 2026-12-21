@@ -210,8 +210,11 @@ class Controller:
                 logger.warning("Could not migrate legacy history; original file retained")
         self.recent = RecentHistory(path=recent_path_for(self._active_account, APP_DIR), account=self._active_account)
         from .artwork import ArtworkService
-        self.artwork = ArtworkService(APP_DIR, self.bridge.artwork_ready.emit)
-        self.artwork.configure(cfg.data.tmdb_credential, cfg.data.cover_source)
+        from .mal_sync import MALSync
+        self.mal = MALSync(self)
+        self.artwork = ArtworkService(APP_DIR, self.bridge.artwork_ready.emit,
+            lambda: None if self.privacy.active() or cfg.data.privacy_mode else (self._account_generation, self.privacy.epoch))
+        self.artwork.configure(cfg.data.tmdb_credential, cfg.data.cover_source, cfg.data.mal_client_id)
 
         # Localhost bridge the browser extension reports into. The token is
         # generated once per install and persisted so the extension can be
@@ -676,6 +679,7 @@ class Controller:
         generation = self._account_generation
         privacy_epoch = self.privacy.epoch
         self._retry_pending_episodes()
+        self.mal.tick()
         if self._manual:
             self._trace("manual", title=self._manual.get("title", ""), episode=self._manual.get("episode"))
             # Manual mode: broadcast whatever the user typed and skip detection.
@@ -1124,10 +1128,11 @@ class Controller:
         return video.current_time >= video.duration * 0.9
 
     def _maybe_sync_anilist(self, session, video):
-        """Advance AniList once per episode after playback is confidently complete."""
+        """Apply the same playback checks to each independently enabled list."""
         if self.privacy.blocked("sync") or session.key in self._private_sync_keys:
             return
-        if not self.cfg.data.anilist_sync_enabled or not self.cfg.data.anilist_access_token:
+        anilist = self.cfg.data.anilist_sync_enabled and self.cfg.data.anilist_access_token
+        if not anilist and not self.mal.automatic():
             return
         if self._manual or not self.cfg.data.detection_enabled:
             return
@@ -1155,7 +1160,9 @@ class Controller:
         if correction and episode>correction["progress"] and session.session_start<=correction["at"]:
             return  # An explicit correction wins over the already-playing episode.
         account = self._active_account
-        if not account or account.casefold() != self.cfg.data.anilist_sync_account.casefold():
+        if self.mal.automatic():
+            self.mal.enqueue(session.media, episode, session.session_start)
+        if not anilist or not account or account.casefold() != self.cfg.data.anilist_sync_account.casefold():
             return
         from .anime_sync import AnimeSyncQueue
         from .media_identity import media_id
@@ -1556,6 +1563,7 @@ class Controller:
             "title_english": media.title_english if media else "",
             "url": detection.url,
             "anilist_id": media.id if media else None,
+            "mal_id": getattr(media, "mal_id", None),
             "anilist_url": media.site_url if media else "",
             "cover": (media.cover_extra_large or media.cover_large) if media else "",
             "episodes_total": media.episodes if media else None,
@@ -1698,6 +1706,7 @@ class Controller:
         if not username or username not in self._accounts:
             return
         self._accounts.remove(username)
+        self.mal.disconnect(username)
         sessions = dict(self.cfg.data.anilist_sessions)
         sessions.pop(username.casefold(), None)
         changes = {"anilist_sessions": sessions, "anilist_accounts": self._accounts}
@@ -2134,6 +2143,7 @@ class Controller:
                     "title_english": media.title_english,
                     "cover": media.cover_extra_large or media.cover_large,
                     "anilist_id": media.id,
+                    "mal_id": media.mal_id,
                     "episodes": media.episodes,
                     "mean_score": media.mean_score,
                     "genres": list(media.genres),
@@ -2176,6 +2186,7 @@ class Controller:
                 "url": media.site_url,
                 "cover": media.cover_extra_large or media.cover_large,
                 "anilist_id": media.id,
+                "mal_id": media.mal_id,
                 "status": status,
                 "progress": progress,
                 "score": item.get("score") or 0,
@@ -2234,6 +2245,7 @@ class Controller:
             "is_adult": media.is_adult_content(),
             "seconds": progress * (media.duration or 24) * 60,
             "media_id": media.id,
+            "mal_id": media.mal_id,
             "genres": list(media.genres),
             "mean_score": media.mean_score,
             "next_airing_at": media.next_airing_at,
@@ -2273,6 +2285,7 @@ class Controller:
             "title": title,
             "detected_title": detection.cleaned_title or detection.raw_title,
             "anilist_id": media.id if media else None,
+            "mal_id": getattr(media, "mal_id", None),
             "episode_title": detection.episode_title,
             "aliases": [media.title_english, media.title_romaji, media.title_native] if media else [],
             "title_english": media.title_english if media else "",
@@ -2304,6 +2317,7 @@ class Controller:
         if not media:
             return None
         entry = {"title": media.display_title(), "media_id": media.id,
+                 "mal_id": getattr(media, "mal_id", None),
                  "title_english": media.title_english,
                   "aliases": [media.title_english, media.title_romaji, media.title_native],
                   "season_year": media.season_year, "episodes": media.episodes,

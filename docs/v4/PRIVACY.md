@@ -50,6 +50,15 @@
 - **Trailers:** selecting a trailer contacts YouTube or Dailymotion through
   WebView2 or your browser. The provider receives ordinary web requests.
   The embedded player uses a temporary local page on `127.0.0.1`.
+- **MyAnimeList:** choosing MAL posters sends the public client ID and anime
+  ID to MAL and downloads images from its CDN. Older cached entries can
+  require an AniList lookup by ID. Privacy mode and Incognito pause MAL artwork
+  requests. Connecting a profile uses a browser callback on `127.0.0.1:8795`.
+  Windows DPAPI protects that profile's tokens and pending episode updates.
+  Opening the list requests your MAL entries. Saving an edit or enabling
+  automatic sync can send an anime ID, status and episode count. Incognito's
+  **Pause anime synchronization** covers MAL. Disconnecting clears the local
+  connection; you can also revoke access on MyAnimeList.
 - **Weekly reports and themes:** reports use the active profile's local
   measurements. Exported custom themes include selected wallpaper and other
   artwork. Review these images before sharing a theme.

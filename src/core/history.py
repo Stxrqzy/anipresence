@@ -109,6 +109,7 @@ def combined_history(local, snapshot, references=(), cleared_before=0, dismissed
         covers = media.get("coverImage") or {}
         entries[key] = {"title": titles.get("english") or titles.get("romaji") or titles.get("native") or "Unknown",
                         "title_english": titles.get("english") or "", "anilist_id": media["id"],
+                        "mal_id": media.get("idMal"),
                         "aliases": list(filter(None, titles.values())), "season_year": media.get("seasonYear"),
                         "episode": None, "activity_status": status.capitalize(), "website": "AniList",
                         "url": media.get("siteUrl") or f"https://anilist.co/anime/{media['id']}",

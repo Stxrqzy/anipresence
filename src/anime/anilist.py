@@ -21,7 +21,7 @@ _SEARCH_QUERY = """
 query ($search: String, $perPage: Int) {
   Page(page: 1, perPage: $perPage) {
     media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
-      id
+      id idMal
       format
       title { romaji english native }
       synonyms
@@ -46,7 +46,7 @@ query ($search: String, $perPage: Int) {
 _MEDIA_QUERY = """
 query ($id: Int) {
   Media(id: $id, type: ANIME) {
-    id
+    id idMal
     format
     title { romaji english native }
     synonyms
@@ -81,7 +81,7 @@ query ($name: String) {
         score(format: POINT_100)
         updatedAt
         media {
-          id
+          id idMal
           title { romaji english native }
           coverImage { extraLarge large }
           siteUrl
@@ -118,7 +118,7 @@ query ($userId: Int) {
         score(format: POINT_100)
         updatedAt
         media {
-          id
+          id idMal
           title { romaji english native }
           coverImage { extraLarge large }
           siteUrl
@@ -160,7 +160,7 @@ query ($userId: Int, $page: Int, $since: Int) {
       ... on ListActivity {
         id status progress createdAt
         media {
-          id type title { romaji english native } synonyms
+          id idMal type title { romaji english native } synonyms
           duration episodes seasonYear genres siteUrl coverImage { extraLarge large }
         }
       }
@@ -180,7 +180,7 @@ query ($season: MediaSeason, $seasonYear: Int, $perPage: Int) {
       sort: POPULARITY_DESC
       isAdult: false
     ) {
-      id
+      id idMal
       title { romaji english native }
       coverImage { large extraLarge }
       siteUrl
@@ -233,6 +233,7 @@ class Media:
     media_status: str = ""
     format: str = ""
     source: str = ""
+    mal_id: Optional[int] = None
 
     @classmethod
     def from_dict(cls, d):
@@ -245,6 +246,7 @@ class Media:
         next_airing = d.get("nextAiringEpisode") or {}
         return cls(
             id=d.get("id"),
+            mal_id=d.get("idMal", d.get("mal_id")),
             format=d.get("format") or "",
             source=d.get("source") or "",
             title_romaji=(title.get("romaji") if not flat else d.get("title_romaji")) or "",

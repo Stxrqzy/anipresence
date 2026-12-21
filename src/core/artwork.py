@@ -1,4 +1,4 @@
-"""Non-blocking, disk-cached TMDB enrichment; original AniList data is retained."""
+"""Non-blocking TMDB artwork and MyAnimeList covers with AniList fallbacks."""
 import hashlib
 import json
 import queue
@@ -10,17 +10,28 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QIODevice, QSaveFile
 from PySide6.QtGui import QImage
 from ..anime.tmdb import TMDBClient
+from ..anime import mal
 from .media_identity import media_id, normalized_title
 
 
 _IMAGES = ("title_logo", "episode_art", "poster", "backdrop")
+# TMDB groups the 2004 show and Thousand-Year Blood War under TV 30984.
+_BLEACH_LOGO = TMDBClient.image("/21zm3sP3j6rmpbZR3j0quusRe6h.png")
+
+
+def _series_art(key, show):
+    if key == "anime:269" and show.get("tmdb_id") == 30984 and show.get("tmdb_kind") == "tv":
+        return dict(show, title_logo=_BLEACH_LOGO)
+    return show
 
 
 class ArtworkService:
-    def __init__(self, directory, ready):
+    def __init__(self, directory, ready, mal_context=lambda: True):
         self.directory = Path(directory)
         self.ready = ready
         self.credential = ""
+        self.mal_client_id = ""
+        self.mal_context = mal_context
         self.cover_source = "tmdb"
         self.generation = 0
         self.cache = {}
@@ -38,7 +49,10 @@ class ArtworkService:
                 entries, responses = saved.get("entries"), saved.get("responses")
                 if isinstance(entries, dict):
                     self.cache = {k: v for k, v in entries.items()
-                                  if isinstance(v, dict) and k.startswith(("anime:", "title:"))}
+                                  if isinstance(v, dict) and k.startswith(("anime:", "title:", "mal:"))}
+                    original = self.cache.get("anime:269")
+                    if original and isinstance(original.get("value"), dict):
+                        original["value"] = _series_art("anime:269", original["value"])
                 if isinstance(responses, dict):
                     self.api_cache = {k: v for k, v in responses.items()
                                       if isinstance(v, dict) and "/episode_group" not in k.partition("[")[0]}
@@ -47,11 +61,14 @@ class ArtworkService:
         self.worker = None
         self._saved_at = 0
 
-    def configure(self, credential, cover_source=None):
+    def configure(self, credential, cover_source=None, mal_client_id=None):
         with self.lock:
-            if cover_source in ("tmdb", "anilist"):
+            if cover_source in ("tmdb", "anilist", "mal"):
                 self.cover_source = cover_source
-            if credential.strip() != self.credential:
+            if mal_client_id is None:
+                mal_client_id = self.mal_client_id
+            if credential.strip() != self.credential or mal_client_id != self.mal_client_id:
+                self.mal_client_id = mal_client_id
                 self.credential = credential.strip()
                 self.generation += 1
                 self.pending.clear()
@@ -84,23 +101,31 @@ class ArtworkService:
 
     def enrich(self, entry, episode=False, priority=20, request=True, *, images=_IMAGES):
         result = dict(entry)
-        if self.cover_source == "anilist" and entry.get("anilist_cover"):
+        if entry.get("anilist_cover"):
             result["cover"] = entry["anilist_cover"]
             if "cover_url" in result:
                 result["cover_url"] = result["cover_extra_url"] = entry["anilist_cover"]
         if entry.get("title_english"):
             result["title"] = entry["title_english"]
-        if not self.credential or not entry.get("title") or self.closed:
+        if not entry.get("title") or self.closed:
             return result
         show_key = self.key(entry)
+        if self.cover_source == "mal" and "poster" in images and media_id(entry):
+            self._mal_cover(show_key, entry, result, request, priority)
+        if not self.credential:
+            return result
         ep = entry.get("episode") if episode else None
         key = f"{show_key}:episode:{ep}" if ep else show_key
         with self.lock:
             show = self._cached(show_key)
             detail = self._cached(key) if ep else show
             needs_work = detail is None or show is None
-            if self.cover_source == "anilist":
+            if self.cover_source != "tmdb":
                 images = tuple(field for field in images if field != "poster")
+                if not images and not ep:
+                    return result
+            if show_key == "anime:269" and (result.get("title_logo") or "").startswith("https://image.tmdb.org/"):
+                result.pop("title_logo", None)
             # The cover budget can evict files before the metadata expires.
             # Keep fallbacks visible until the worker publishes a complete image.
             for data in ((show, detail) if ep else (show,)):
@@ -114,10 +139,7 @@ class ArtworkService:
                         if self.image_retry_at.get(url, 0) <= time.time():
                             needs_work = True
                     elif field == "poster":
-                        result["anilist_cover"] = entry.get("anilist_cover") or entry.get("cover") or entry.get("cover_url") or ""
-                        result["cover"] = url
-                        if "cover_url" in result:
-                            result["cover_url"] = result["cover_extra_url"] = url
+                        self._set_cover(result, url)
                     else:
                         result[field] = url
                 if not result.get("episode_title") and data.get("episode_title"):
@@ -127,19 +149,62 @@ class ArtworkService:
                         result[field] = data[field]
                 if data.get("title_english") and not entry.get("title_english"):
                     result["title"] = data["title_english"]
-            if request and needs_work and priority < self.pending.get(key, 9999):
-                try:
-                    self.jobs.put_nowait((priority, next(self.sequence), self.generation, self.credential,
-                                          key, dict(entry), ep, images))
-                    self.pending[key] = priority
-                    if self.worker is None:
-                        self.worker = threading.Thread(target=self._run, daemon=True, name="tmdb-artwork")
-                        self.worker.start()
-                except queue.Full:
-                    pass
+            if request and needs_work:
+                self._enqueue(key, entry, ep, images, priority)
         return result
 
-    def _download(self, client, data, images, generation, *, validate_existing):
+    @staticmethod
+    def _set_cover(result, url):
+        result["anilist_cover"] = result.get("anilist_cover") or result.get("cover") or result.get("cover_url") or ""
+        result["cover"] = url
+        if "cover_url" in result:
+            result["cover_url"] = result["cover_extra_url"] = url
+
+    def _enqueue(self, key, entry, ep, images, priority, context=None):
+        if priority >= self.pending.get(key, 9999):
+            return
+        try:
+            self.jobs.put_nowait((priority, next(self.sequence), self.generation, self.credential,
+                                  key, dict(entry), ep, images, context))
+        except queue.Full:
+            return
+        self.pending[key] = priority
+        if self.worker is None:
+            self.worker = threading.Thread(target=self._run, daemon=True, name="anime-artwork")
+            self.worker.start()
+
+    def _mal_cover(self, show_key, entry, result, request, priority):
+        context = self.mal_context()
+        if context is None or not mal.valid_client(self.mal_client_id):
+            return
+        key = "mal:" + show_key
+        with self.lock:
+            data = self._cached(key)
+            url = (data or {}).get("poster")
+            if url and mal.valid_picture(url) and self._available(url):
+                self._set_cover(result, url)
+            elif request and (data is None or url and self.image_retry_at.get(url, 0) <= time.time()):
+                self._enqueue(key, entry, None, ("poster",), priority, context)
+
+    def _load_mal(self, client, key, entry, generation, context):
+        if self.cover_source != "mal" or self.mal_context() != context:
+            return
+        data = self._cached(key)
+        if data is None:
+            try:
+                identity = mal.resolve_id(media_id(entry), entry.get("mal_id"))
+                if generation != self.generation or self.mal_context() != context or self.cover_source != "mal":
+                    return
+                url = mal.poster(self.mal_client_id, identity)
+                data = {"poster": url, "mal_id": identity} if url else {}
+            except Exception:
+                data = {}
+            if self.mal_context() != context or self.cover_source != "mal":
+                return
+            self._store(key, data, generation)
+        self._download(client, data, ("poster",), generation, validate_existing=False, context=context)
+
+    def _download(self, client, data, images, generation, *, validate_existing, context=None):
         for field in images:
             if self.closed or generation != self.generation:
                 return
@@ -151,7 +216,12 @@ class ArtworkService:
             if self._available(url) and (not validate_existing or not QImage(str(path)).isNull()):
                 continue
             try:
-                if not url.startswith("https://image.tmdb.org/t/p/"):
+                if context is not None:
+                    if self.mal_context() != context or self.cover_source != "mal":
+                        return
+                    if not mal.valid_picture(url):
+                        raise ValueError("Invalid MAL cover URL")
+                elif not url.startswith("https://image.tmdb.org/t/p/"):
                     raise ValueError("Invalid TMDB image URL")
                 response = client.session.get(url, timeout=10, allow_redirects=False)
                 response.raise_for_status()
@@ -178,7 +248,7 @@ class ArtworkService:
             job = self.jobs.get()
             if len(job) == 3:
                 return
-            priority, _, generation, credential, key, entry, ep, images = job
+            priority, _, generation, credential, key, entry, ep, images, context = job
             if generation != self.generation or self.pending.get(key) != priority:
                 continue
             client = TMDBClient(credential)
@@ -188,12 +258,17 @@ class ArtworkService:
                 show = self._cached(show_key)
                 detail = self._cached(key) if ep else None
             try:
+                if context is not None:
+                    self._load_mal(client, key, entry, generation, context)
+                    continue
                 refresh_show = show is None
                 if refresh_show:
                     show = client.match(entry)
                     if show:
                         try:
-                            show["title_logo"] = client.logo(show)
+                            show = _series_art(show_key, show)
+                            if not show.get("title_logo"):
+                                show["title_logo"] = client.logo(show)
                         except Exception:
                             pass  # A missing logo must not discard a confident match.
                     self._store(show_key, show, generation)
@@ -206,6 +281,9 @@ class ArtworkService:
                     self._download(client, detail, images, generation, validate_existing=refresh_episode)
             except Exception:
                 # Never log requests exceptions: their URL can contain an API key.
+                if context is not None:
+                    self._store(key, {}, generation)
+                    continue
                 if show is None:
                     self._store(show_key, {}, generation)
                 if ep and detail is None:

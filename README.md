@@ -1,7 +1,7 @@
 # AniPresence
 
 AniPresence is a Windows app that detects anime playback, displays it on Discord,
-tracks your progress on AniList and helps you find what to watch next. Bring your
+tracks progress on AniList or MyAnimeList and helps you find what to watch next. Bring your
 own browser or local player. AniPresence does not host or stream episodes.
 
 [![Windows releases](https://img.shields.io/github/v/release/Stxrqzy/anipresence?label=Windows)](https://github.com/Stxrqzy/anipresence/releases/latest)
@@ -11,7 +11,7 @@ own browser or local player. AniPresence does not host or stream episodes.
 
 **[Download the Windows installer](https://github.com/Stxrqzy/anipresence/releases/latest)** ·
 [User guide](docs/v4/GUIDE.md) · [Supported sites](docs/SUPPORTED_SITES.md) ·
-[What's new in 4.4.3](docs/RELEASE_4.4.3.md) · [Privacy](docs/v4/PRIVACY.md)
+[What's new in 4.4.4](docs/RELEASE_4.4.4.md) · [Privacy](docs/v4/PRIVACY.md)
 
 **[Browse the Marketplace](https://anipresence-marketplace.tnahexy.workers.dev/)** ·
 [AI Assistant](docs/v4/ASSISTANT.md) · [Themes, presence and layouts](docs/v4/CREATIVE.md)
@@ -30,7 +30,7 @@ own browser or local player. AniPresence does not host or stream episodes.
    under **Settings → Experience**. Configure mpv's local IPC pipe or VLC's
    password-protected loopback interface. Neither is required for browser playback.
 4. Start an episode and check **Overview**. Correct an incorrect match before
-   connecting tracking. Discord and AniList are independent; enable either or both.
+   connecting tracking. Enable Discord, AniList and MyAnimeList independently.
 
 **Upgrading?** Desktop releases now live in this public repository. If your
 old updater can't find the current release, install it manually once. The previous default
@@ -85,6 +85,14 @@ shortcuts, theme controls and the dynamic anime background.
   fill gaps. Specials, fractional labels and local rewatch cycles stay distinct.
 - Explore watch time, activity history, statistics and Rewind. Export or restore
   portable account backups.
+
+## MyAnimeList
+
+Open **Settings → MyAnimeList account & sync** to register a desktop client.
+Its client ID lets you choose MAL posters under **Artwork & metadata**.
+Connect your account to edit status and episode counts in **Library → More →
+MyAnimeList** or enable automatic progress updates. Each profile has its own
+connection. [Setup and sync rules](docs/v4/GUIDE.md#myanimelist).
 
 ## Discovery and playback tools
 

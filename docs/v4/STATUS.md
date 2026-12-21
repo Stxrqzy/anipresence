@@ -1,5 +1,20 @@
 # 4.x implementation and verification ledger
 
+## 4.4.4 · MyAnimeList and Bleach artwork
+
+- Checked live AniList mappings for Bleach (269 → MAL 269) and Thousand-Year
+  Blood War (116674 → MAL 41467). The original series recovered its transparent
+  1440 × 318 logo from cached TMDB metadata. Tested new matches, sequel artwork
+  and the profile-specific logo override.
+- Verified a live 400 × 600 MAL cover download from a cached CDN URL. Used
+  simulated API responses for poster lookup, loopback login, token rotation,
+  paginated lists and writes. No live MAL account was connected or modified.
+- Tested list editing, newer remote edits, retry after failure, measured
+  playback, Incognito, profile changes and Windows credential protection.
+- Matched all 324 extracted installer files and checked 156 frozen modules.
+  Verified clean startup, upgrade from 4.4.3 and restart with 16 extensions
+  preserved. The packaged dashboard downloaded the original logo and MAL poster.
+
 ## 4.4.3 · Artwork recovery
 
 - Reproduced the loss of a dashboard logo and Continue Watching still in

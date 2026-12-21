@@ -69,7 +69,7 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
     media(type: ANIME, search: $search, sort: $sort, genre: $genre, tag: $tag,
           seasonYear: $year, season: $season, format: $format, status: $status,
           countryOfOrigin: $country, averageScore_greater: $score, isAdult: $adult) {
-      id title { english romaji native } isAdult synonyms coverImage { extraLarge large }
+      id idMal type countryOfOrigin title { english romaji native } isAdult synonyms coverImage { extraLarge large }
       episodes duration meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false) popularity source
       studios(isMain:true) { nodes { name } } tags { name isAdult isMediaSpoiler }
       trailer { id site } nextAiringEpisode { episode airingAt }
@@ -121,7 +121,7 @@ def airing_schedule(start,end,page=1,hide_adult=True):
           Page(page:$page,perPage:40) {
             pageInfo { hasNextPage }
             airingSchedules(airingAt_greater:$start,airingAt_lesser:$end,sort:TIME) {
-              episode airingAt media { id isAdult title { english romaji native }
+              episode airingAt media { id idMal isAdult title { english romaji native }
               coverImage { large } episodes genres format seasonYear meanScore description(asHtml:false)
               studios(isMain:true) { nodes { name } } trailer { id site } }
             }
@@ -163,7 +163,6 @@ def _catalogue(filters, page=1):
             if not variables["ids"]:
                 return {"entries": [], "total": 0, "hasNextPage": False}
             query = query.replace("$page: Int,", "$ids: [Int], $page: Int,").replace("type: ANIME,", "id_in: $ids, type: ANIME,")
-        query = query.replace("id title { english", "id type countryOfOrigin title { english")
         data = client._query(query, variables).get("Page") or {}
         from .details import entry_from_media
         rows = []
@@ -199,7 +198,7 @@ def recommendations(library, hide_adult=True, preferences=None):
     key=("recommendations",tuple(seeds),json.dumps(library,sort_keys=True),hide_adult,json.dumps(preferences,sort_keys=True))
     cached=_cached(key)
     if cached is not None:return cached
-    fields="""id type isAdult title { english romaji native } coverImage { extraLarge large }
+    fields="""id idMal type isAdult title { english romaji native } coverImage { extraLarge large }
                episodes duration meanScore genres seasonYear format tags { name isAdult isMediaSpoiler }
                popularity source status studios(isMain:true) { nodes { name } } bannerImage
                description(asHtml:false) trailer { id site }"""

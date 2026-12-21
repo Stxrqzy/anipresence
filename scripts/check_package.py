@@ -90,6 +90,8 @@ def verify_files(folder):
     ecosystem.update({"src.ui.banner_playback", "src.ui.banner_settings", "src.ui.motion", "src.ui.search_preview"})
     ecosystem.update({"src.theme", "src.ui.appearance", "src.ui.wallpaper", "src.ui.scrolling", "src.ui.image_cache"})
     ecosystem.update({"src.ui.companion", "src.ui.polish"})
+    ecosystem.update({"src.anime.mal", "src.core.mal_sync", "src.ui.mal", "src.anime.oauth",
+                      "src.credentials", "src.ui.bridge"})
     for plugin in ("qgif.dll", "qwebp.dll"):
         assert (folder / "_internal" / "PySide6" / "plugins" / "imageformats" / plugin).is_file()
     expected.update(ecosystem)
@@ -427,6 +429,7 @@ def check_release_feed_profile(previous, folder, output, version="4.0.1"):
         # intact; a later settings save may introduce the new, empty field.
         upgraded_secrets = unseal(after["protected_credentials"], system_protector())
         assert upgraded_secrets.pop("gemini_keys", {}) == {}
+        assert upgraded_secrets.pop("mal_sessions", {}) == {}
         assert upgraded_secrets == secrets
         assert after["ui_layout"] == "cinema"
         if release >= (4, 4, 2):
@@ -481,6 +484,7 @@ def main():
     parser.add_argument("--v440-directory", type=Path, help="Extracted 4.4.0 application for appearance upgrade")
     parser.add_argument("--v441-directory", type=Path, help="Extracted 4.4.1 application for navigation upgrade")
     parser.add_argument("--v442-directory", type=Path, help="Extracted 4.4.2 application for artwork upgrade")
+    parser.add_argument("--v443-directory", type=Path, help="Extracted 4.4.3 application for MyAnimeList upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -522,6 +526,8 @@ def main():
             report["banner_upgrade"] = check_release_feed_profile(args.v441_directory.resolve(), folder, output, "4.4.1")
         if args.v442_directory:
             report["artwork_upgrade"] = check_release_feed_profile(args.v442_directory.resolve(), folder, output, "4.4.2")
+        if args.v443_directory:
+            report["mal_upgrade"] = check_release_feed_profile(args.v443_directory.resolve(), folder, output, "4.4.3")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

@@ -39,7 +39,9 @@ class Config:
     chrome_path: str = ""
     anilist_cache_ttl_days: int = 7
     tmdb_credential: str = field(default="", repr=False)
-    cover_source: str = "tmdb"       # TMDB posters with AniList fallback, or AniList posters
+    cover_source: str = "tmdb"       # tmdb, anilist or mal
+    mal_client_id: str = ""
+    mal_sessions: dict = field(default_factory=dict, repr=False)
     # Older releases wrote overview_title_logo=False even for untouched profiles.
     banner_title_logo: bool = True
     show_paused_presence: bool = True
@@ -175,6 +177,9 @@ class ConfigManager:
             raw = json.loads(original.decode("utf-8"))
             if not isinstance(raw, dict):
                 return
+            # MAL sessions have never had a plaintext format. A config import
+            # cannot create an account link or enable automatic writes.
+            raw.pop("mal_sessions", None)
             if "protected_credentials" in raw:
                 try:
                     secrets = unseal(raw["protected_credentials"], self._protector)
@@ -194,7 +199,7 @@ class ConfigManager:
                 setattr(self.data, field_name, getattr(Config, field_name))
         if self.data.day_start == self.data.night_start:
             self.data.day_start, self.data.night_start = Config.day_start, Config.night_start
-        if self.data.cover_source not in ("tmdb", "anilist"):
+        if self.data.cover_source not in ("tmdb", "anilist", "mal"):
             self.data.cover_source = "tmdb"
         if raw.get("navigation_version", 1) < 2:
             if self.data.current_tab >= 1:
@@ -253,6 +258,8 @@ class ConfigManager:
             snapshot = asdict(self.data)
             if not self._protector and snapshot["gemini_keys"]:
                 raise CredentialError("Protected credential storage is required for Gemini.")
+            if not self._protector and snapshot["mal_sessions"]:
+                raise CredentialError("MyAnimeList login requires Windows credential protection.")
             if self._protector:
                 secrets = {key: snapshot.pop(key) for key in SECRET_FIELDS}
                 snapshot["protected_credentials"] = seal(secrets, self._protector)
