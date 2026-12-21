@@ -84,7 +84,7 @@ class LandscapeCard(QAbstractButton):
 
     def paintEvent(self, event):
         w = self.window()
-        e = w._artwork.enrich(self.entry, episode=True, priority=2)
+        e = w._artwork.enrich(self.entry, episode=True, priority=2, images=("episode_art", "backdrop", "poster"))
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect().adjusted(1, 1, -1, -1))
         clip = QPainterPath(); clip.addRoundedRect(rect, 22, 22); p.setClipPath(clip)

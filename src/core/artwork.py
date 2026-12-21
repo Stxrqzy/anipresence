@@ -7,9 +7,13 @@ import time
 import itertools
 from pathlib import Path
 from urllib.parse import urlsplit
+from PySide6.QtCore import QIODevice, QSaveFile
 from PySide6.QtGui import QImage
 from ..anime.tmdb import TMDBClient
 from .media_identity import media_id, normalized_title
+
+
+_IMAGES = ("title_logo", "episode_art", "poster", "backdrop")
 
 
 class ArtworkService:
@@ -22,6 +26,7 @@ class ArtworkService:
         self.cache = {}
         self.api_cache = {}
         self.pending = {}
+        self.image_retry_at = {}
         self.sequence = itertools.count()
         self.lock = threading.RLock()
         self.jobs = queue.PriorityQueue(maxsize=2500)
@@ -50,6 +55,7 @@ class ArtworkService:
                 self.credential = credential.strip()
                 self.generation += 1
                 self.pending.clear()
+                self.image_retry_at.clear()
                 # Retry previous failures when credentials change.
                 self.cache = {k: v for k, v in self.cache.items() if v.get("value")}
                 self.api_cache = {k: {field: value for field, value in v.items() if field != "retry_at"}
@@ -70,7 +76,13 @@ class ArtworkService:
             return item.get("value", {})
         return None
 
-    def enrich(self, entry, episode=False, priority=20, request=True):
+    def _available(self, url):
+        try:
+            return self.image_path(url).stat().st_size > 0
+        except OSError:
+            return False
+
+    def enrich(self, entry, episode=False, priority=20, request=True, *, images=_IMAGES):
         result = dict(entry)
         if self.cover_source == "anilist" and entry.get("anilist_cover"):
             result["cover"] = entry["anilist_cover"]
@@ -85,18 +97,29 @@ class ArtworkService:
         key = f"{show_key}:episode:{ep}" if ep else show_key
         with self.lock:
             show = self._cached(show_key)
-            detail = self._cached(key)
-            for data in (show or {}, detail or {}):
-                poster = data.get("poster")
-                if self.cover_source == "tmdb" and poster and self.image_path(poster).exists():
-                    result["anilist_cover"] = entry.get("anilist_cover") or entry.get("cover") or entry.get("cover_url") or ""
-                    result["cover"] = poster
-                    if "cover_url" in result:
-                        result["cover_url"] = poster
-                        result["cover_extra_url"] = poster
-                for field in ("episode_art", "backdrop", "title_logo"):
-                    if data.get(field) and self.image_path(data[field]).exists():
-                        result[field] = data[field]
+            detail = self._cached(key) if ep else show
+            needs_work = detail is None or show is None
+            if self.cover_source == "anilist":
+                images = tuple(field for field in images if field != "poster")
+            # The cover budget can evict files before the metadata expires.
+            # Keep fallbacks visible until the worker publishes a complete image.
+            for data in ((show, detail) if ep else (show,)):
+                if not data:
+                    continue
+                for field in images:
+                    url = data.get(field)
+                    if not url:
+                        continue
+                    if not self._available(url):
+                        if self.image_retry_at.get(url, 0) <= time.time():
+                            needs_work = True
+                    elif field == "poster":
+                        result["anilist_cover"] = entry.get("anilist_cover") or entry.get("cover") or entry.get("cover_url") or ""
+                        result["cover"] = url
+                        if "cover_url" in result:
+                            result["cover_url"] = result["cover_extra_url"] = url
+                    else:
+                        result[field] = url
                 if not result.get("episode_title") and data.get("episode_title"):
                     result["episode_title"] = data["episode_title"]
                 for field in ("episode_description", "episode_air_date"):
@@ -104,9 +127,10 @@ class ArtworkService:
                         result[field] = data[field]
                 if data.get("title_english") and not entry.get("title_english"):
                     result["title"] = data["title_english"]
-            if request and (detail is None or show is None) and priority < self.pending.get(key, 9999):
+            if request and needs_work and priority < self.pending.get(key, 9999):
                 try:
-                    self.jobs.put_nowait((priority, next(self.sequence), self.generation, self.credential, key, dict(entry), ep))
+                    self.jobs.put_nowait((priority, next(self.sequence), self.generation, self.credential,
+                                          key, dict(entry), ep, images))
                     self.pending[key] = priority
                     if self.worker is None:
                         self.worker = threading.Thread(target=self._run, daemon=True, name="tmdb-artwork")
@@ -115,56 +139,77 @@ class ArtworkService:
                     pass
         return result
 
-    def _download(self, client, data):
-        for field in ("poster", "backdrop", "episode_art", "title_logo"):
+    def _download(self, client, data, images, generation, *, validate_existing):
+        for field in images:
+            if self.closed or generation != self.generation:
+                return
             url = data.get(field)
-            if not url:
+            if not url or self.image_retry_at.get(url, 0) > time.time():
                 continue
             path = self.image_path(url)
-            if path.exists() and not QImage(str(path)).isNull():
+            # Recheck old files on metadata refresh, not once per episode.
+            if self._available(url) and (not validate_existing or not QImage(str(path)).isNull()):
                 continue
             try:
-                response = client.session.get(url, timeout=10)
+                if not url.startswith("https://image.tmdb.org/t/p/"):
+                    raise ValueError("Invalid TMDB image URL")
+                response = client.session.get(url, timeout=10, allow_redirects=False)
                 response.raise_for_status()
                 if QImage.fromData(response.content).isNull():
                     raise ValueError("Invalid image")
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(response.content)
+                stream = QSaveFile(str(path))
+                if not stream.open(QIODevice.WriteOnly) or stream.write(response.content) != len(response.content):
+                    raise OSError("Cannot write artwork")
+                with self.lock:
+                    if self.closed or generation != self.generation:
+                        return
+                    if not stream.commit():
+                        raise OSError("Cannot save artwork")
+                    self.image_retry_at.pop(url, None)
             except (OSError, ValueError):
-                data.pop(field, None)
+                # A network failure does not invalidate the URL or episode metadata.
+                with self.lock:
+                    if generation == self.generation:
+                        self.image_retry_at[url] = time.time() + 300
 
     def _run(self):
         while not self.closed:
             job = self.jobs.get()
             if len(job) == 3:
                 return
-            priority, _, generation, credential, key, entry, ep = job
+            priority, _, generation, credential, key, entry, ep, images = job
             if generation != self.generation or self.pending.get(key) != priority:
                 continue
             client = TMDBClient(credential)
             client.response_cache = self.api_cache
-            show = None
+            show_key = self.key(entry)
+            with self.lock:
+                show = self._cached(show_key)
+                detail = self._cached(key) if ep else None
             try:
-                show_key = self.key(entry)
-                with self.lock:
-                    show = self._cached(show_key)
-                if show is None:
+                refresh_show = show is None
+                if refresh_show:
                     show = client.match(entry)
                     if show:
                         try:
                             show["title_logo"] = client.logo(show)
                         except Exception:
                             pass  # A missing logo must not discard a confident match.
-                    self._download(client, show)
                     self._store(show_key, show, generation)
-                value = client.episode(show, ep) if ep and show else (show or {})
-                self._download(client, value)
-                self._store(key, value, generation)
+                self._download(client, show, images, generation, validate_existing=refresh_show)
+                if ep and generation == self.generation and not self.closed:
+                    refresh_episode = detail is None
+                    if refresh_episode:
+                        detail = client.episode(show, ep) if show else {}
+                        self._store(key, detail, generation)
+                    self._download(client, detail, images, generation, validate_existing=refresh_episode)
             except Exception:
                 # Never log requests exceptions: their URL can contain an API key.
                 if show is None:
-                    self._store(self.key(entry), {}, generation)
-                self._store(key, {}, generation)
+                    self._store(show_key, {}, generation)
+                if ep and detail is None:
+                    self._store(key, {}, generation)
             finally:
                 client.session.close()
                 with self.lock:

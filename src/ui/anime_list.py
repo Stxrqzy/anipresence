@@ -24,7 +24,8 @@ class AnimeDelegate(QStyledItemDelegate):
             return super().paint(painter, option, index)
         window = self.parent().window()
         if hasattr(window, "_artwork"):
-            entry = window._artwork.enrich(entry, episode=self.parent().property("variant") == "history", priority=5)
+            entry = window._artwork.enrich(entry, episode=self.parent().property("variant") == "history",
+                                           priority=5, images=("episode_art", "poster"))
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         opt.text = ""

@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.4.3
+
+- Fixed missing title logos and repeated series banners on episode cards
+  after cache cleanup. AniPresence now downloads missing artwork as you browse
+  and reuses the episode names, dates and image links it already has.
+- Kept failed downloads eligible for retry after five minutes. Poster grids
+  only request posters, and episode lists load stills as you scroll.
+
 ## 4.4.2
 
 - The Overview banner now prefers anime logos for playback and featured

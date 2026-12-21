@@ -1,4 +1,4 @@
-# AniPresence 4.4.2
+# AniPresence 4.4.3
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -61,6 +61,12 @@ For automatic logos, enter a TMDB key or read access token in **Settings →
 Artwork & metadata**. The banner shows the title while loading or when no
 logo is available. Hover over a logo to read the title. Logos are enabled
 on upgrade; turn them off in **Settings → Appearance & fonts** to use text.
+
+If episode cards repeat the series banner after cache cleanup, open the
+anime while online and scroll through its episodes. AniPresence downloads
+missing images as they come into view. You can keep your existing cache and
+TMDB settings. If a download fails, revisit the page after five minutes.
+Episodes without a published still can continue to show the series banner.
 
 Use **Settings → Experience** for animation speed, timestamp resume and the
 up-next prompt. Low resource mode and disabled smooth animations take priority.

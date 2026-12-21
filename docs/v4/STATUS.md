@@ -1,5 +1,19 @@
 # 4.x implementation and verification ledger
 
+## 4.4.3 · Artwork recovery
+
+- Reproduced the loss of a dashboard logo and Continue Watching still in
+  4.4.2 with an isolated profile containing valid metadata and no image files.
+  Checked real downloads of two logos and two episode stills from TMDB's
+  public image host and reused them after restart without a metadata lookup.
+- Tested cache cleanup, offline and invalid responses, retry timing, and
+  poster selection. Scrolled a 30-episode list at 100% and 150% scaling and
+  verified that distinct stills replaced the series banner as rows appeared.
+- Matched all 324 extracted installer files and checked 151 frozen modules.
+  The packaged app displayed both images missing in the 4.4.2 comparison.
+  A separate upgrade and restart preserved the logo toggle, cover source,
+  dashboard layout, protected credentials, journal, bookmarks and 16 integrations.
+
 ## 4.4.2 · Dashboard logos and navigation
 
 - Checked logo loading, title fallback, switching featured titles, removing a

@@ -254,7 +254,7 @@ class PosterDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         window = self.parent().window()
         raw = index.data(Qt.UserRole)
-        entry = window._artwork.enrich(raw, priority=5)
+        entry = window._artwork.enrich(raw, priority=5, images=("poster",))
         area = self.parent().poster_rect(option.rect)
         cover = entry.get("cover") or ""
         dpr = painter.device().devicePixelRatioF()

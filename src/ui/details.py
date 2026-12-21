@@ -415,7 +415,8 @@ class DetailsPage(QScrollArea):
         for number, art, title, description, card in self.cards:
             request=self.isVisible() and not art.visibleRegion().isEmpty()
             source = self.entry if episode_number(self.entry.get("episode")) == number else base
-            row = self.window()._artwork.enrich(dict(source, episode=number), episode=True, priority=1,request=request)
+            row = self.window()._artwork.enrich(dict(source, episode=number), episode=True, priority=1,
+                                                request=request, images=("episode_art",))
             for key, value in (base.get("streaming_stills") or {}).get(number, {}).items():
                 if not row.get(key):
                     row[key] = value

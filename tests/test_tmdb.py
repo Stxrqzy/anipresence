@@ -1,4 +1,6 @@
 import json
+import time
+from types import SimpleNamespace
 import pytest
 import requests
 from src.anime.tmdb import TMDBClient
@@ -85,6 +87,135 @@ def drain(service):
     service._run()
 
 
+def cached_images(artwork):
+    urls = {field: TMDBClient.image(f"/{field}.png")
+            for field in ("title_logo", "poster", "backdrop", "episode_art")}
+    stamp = time.time() - 2*86400
+    artwork.cache = {
+        "anime:42": {"at": stamp, "value": {k: v for k, v in urls.items() if k != "episode_art"}},
+        "anime:42:episode:3": {"at": stamp, "value": {
+            "episode_art": urls["episode_art"], "episode_title": "Three", "episode_air_date": "2022-01-02"}},
+    }
+    return urls, {"anilist_id": 42, "title": "Example", "episode": 3, "cover": "original.jpg"}
+
+
+@pytest.fixture
+def png(tmp_path):
+    from PySide6.QtGui import QImage
+    image = QImage(16, 9, QImage.Format_ARGB32)
+    image.fill(0xffbbaaff)
+    path = tmp_path / "image.png"
+    assert image.save(str(path))
+    return path.read_bytes()
+
+
+def test_pruned_artwork_recovers_without_refreshing_metadata(artwork, monkeypatch, png):
+    from src.ui.image_cache import prune_covers
+    import os
+    urls, entry = cached_images(artwork)
+    metadata = artwork.directory / "tmdb.json"
+    original = json.dumps({"version": 3, "entries": artwork.cache}).encode()
+    metadata.write_bytes(original)
+    for field, url in urls.items():
+        path = artwork.image_path(url)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(png)
+        if field != "backdrop":
+            os.utime(path, (time.time()-172800,)*2)
+    prune_covers(path.parent, budget=len(png))
+    service = ArtworkService(artwork.directory, lambda: None)
+    service.configure("token")
+    calls = []
+
+    def download(_, url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(content=png, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(requests.Session, "get", download)
+    row = service.enrich(entry, episode=True, request=False)
+    assert row["episode_title"] == "Three" and row["backdrop"] == urls["backdrop"]
+    assert "episode_art" not in row and "title_logo" not in row and row["cover"] == "original.jpg"
+    assert service.jobs.empty()
+    for _ in range(5):
+        service.enrich(entry, episode=True)
+    assert service.jobs.qsize() == 1
+    drain(service)
+    result = service.enrich(entry, episode=True)
+    assert result["title_logo"] == urls["title_logo"] and result["episode_art"] == urls["episode_art"]
+    assert result["cover"] == urls["poster"] and result["episode_air_date"] == "2022-01-02"
+    assert sorted(calls) == sorted(urls[k] for k in ("poster", "title_logo", "episode_art"))
+    assert service.jobs.empty() and service.cache == artwork.cache and metadata.read_bytes() == original
+
+
+def test_missing_artwork_failure_retries_without_losing_url(artwork, monkeypatch, png):
+    urls, entry = cached_images(artwork)
+    artwork.configure("test", "anilist")
+    calls = []
+    now = time.time()
+    monkeypatch.setattr("src.core.artwork.time.time", lambda: now)
+
+    def download(_, url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise requests.ConnectionError()
+        return SimpleNamespace(content=b"invalid" if len(calls) == 2 else png, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(requests.Session, "get", download)
+    for _ in range(2):
+        artwork.enrich(entry, episode=True, images=("episode_art",))
+        drain(artwork)
+        row = artwork.enrich(entry, episode=True, images=("episode_art",))
+        assert row["episode_title"] == "Three" and "episode_art" not in row and artwork.jobs.empty()
+        now += 301
+    artwork.enrich(entry, episode=True, images=("episode_art",))
+    drain(artwork)
+    assert artwork.enrich(entry, episode=True, images=("episode_art",))["episode_art"] == urls["episode_art"]
+    assert calls == [urls["episode_art"]]*3
+
+
+def test_artwork_repair_stops_after_credential_change(artwork, monkeypatch, png):
+    urls, entry = cached_images(artwork)
+    artwork.enrich(entry, episode=True)
+    assert artwork.jobs.empty()
+    artwork.configure("test")
+    calls = []
+
+    def download(_, url, **kwargs):
+        calls.append(url)
+        artwork.configure("")
+        return SimpleNamespace(content=png, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(requests.Session, "get", download)
+    artwork.enrich(entry, episode=True)
+    drain(artwork)
+    assert len(calls) == 1 and not artwork.pending
+    assert all(not artwork.image_path(url).exists() for url in urls.values())
+    assert artwork.enrich(entry, episode=True) == entry and artwork.jobs.empty()
+
+
+def test_poster_grid_only_repairs_poster_and_respects_cover_source(artwork, monkeypatch, png):
+    urls, entry = cached_images(artwork)
+    calls = []
+
+    def download(_, url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(content=png, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(requests.Session, "get", download)
+    artwork.configure("test", "anilist")
+    artwork.enrich(entry, images=("poster",))
+    assert artwork.jobs.empty()
+    artwork.configure("test", "tmdb")
+    artwork.enrich(entry, images=("poster",))
+    drain(artwork)
+    assert calls == [urls["poster"]]
+    assert artwork.enrich(entry, images=("poster",))["cover"] == urls["poster"]
+    assert artwork.jobs.empty()
+    artwork.enrich(entry)
+    drain(artwork)
+    assert sorted(calls) == sorted(urls[k] for k in ("poster", "title_logo", "backdrop"))
+
+
 def test_artwork_is_tmdb_first_cached_and_uses_original_on_image_failure(artwork, monkeypatch):
     from PySide6.QtCore import QBuffer, QIODevice
     from PySide6.QtGui import QImage, QColor
@@ -114,6 +245,8 @@ def test_artwork_is_tmdb_first_cached_and_uses_original_on_image_failure(artwork
     assert "tmdb.org" in result["cover"]
     assert result["anilist_cover"] == "anilist.jpg"
     assert "episode_art" not in result
+    assert artwork.cache["anime:20:episode:3"]["value"]["episode_art"].endswith("/broken.jpg")
+    assert artwork.jobs.empty()
     assert result["episode_title"] == "The episode"
     assert entry["cover"] == "anilist.jpg"
     assert "secret" not in (artwork.directory / "tmdb.json").read_text()
