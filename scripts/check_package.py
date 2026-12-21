@@ -92,6 +92,8 @@ def verify_files(folder):
     ecosystem.update({"src.ui.companion", "src.ui.polish"})
     ecosystem.update({"src.anime.mal", "src.core.mal_sync", "src.ui.mal", "src.anime.oauth",
                       "src.credentials", "src.ui.bridge"})
+    ecosystem.update({"src.anime.tmdb_seasons", "src.core.activity_stats", "src.core.history",
+                      "src.core.media_identity", "src.core.watchlog"})
     for plugin in ("qgif.dll", "qwebp.dll"):
         assert (folder / "_internal" / "PySide6" / "plugins" / "imageformats" / plugin).is_file()
     expected.update(ecosystem)
@@ -487,6 +489,7 @@ def main():
     parser.add_argument("--v442-directory", type=Path, help="Extracted 4.4.2 application for artwork upgrade")
     parser.add_argument("--v443-directory", type=Path, help="Extracted 4.4.3 application for MyAnimeList upgrade")
     parser.add_argument("--v444-directory", type=Path, help="Extracted 4.4.4 application for Bleach artwork upgrade")
+    parser.add_argument("--v445-directory", type=Path, help="Extracted 4.4.5 application for season matching upgrade")
     parser.add_argument("--compare-bundle", type=Path, help="Compare extracted files to the original PyInstaller directory")
     args = parser.parse_args()
     folder, output = args.directory.resolve(), args.output.resolve()
@@ -532,6 +535,8 @@ def main():
             report["mal_upgrade"] = check_release_feed_profile(args.v443_directory.resolve(), folder, output, "4.4.3")
         if args.v444_directory:
             report["bleach_upgrade"] = check_release_feed_profile(args.v444_directory.resolve(), folder, output, "4.4.4")
+        if args.v445_directory:
+            report["season_upgrade"] = check_release_feed_profile(args.v445_directory.resolve(), folder, output, "4.4.5")
     (output / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report))
 

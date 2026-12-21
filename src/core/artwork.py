@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QIODevice, QSaveFile
 from PySide6.QtGui import QImage
 from ..anime.tmdb import TMDBClient
+from ..anime.tmdb_seasons import ReleaseInfo, release_info
 from ..anime import mal
 from .media_identity import media_id, normalized_title
 
@@ -28,6 +29,16 @@ def _series_art(key, show):
     if key == "anime:269" and show.get("tmdb_id") == 30984 and show.get("tmdb_kind") == "tv":
         return dict(show, title_logo=_BLEACH_LOGO, poster=_BLEACH_POSTER, backdrop="")
     return show
+
+
+def _better_release(entry, cached):
+    """Details can arrive after an older history or poster-only match."""
+    previous = cached.get("release")
+    current = release_info(entry)
+    if not isinstance(previous, (list, tuple)) or len(previous) != len(current):
+        return (cached.get("value") or {}).get("tmdb_kind") == "movie" and (
+            current.total > 1 or current.format in ("TV", "TV_SHORT"))
+    return any(value and not old for value, old in zip(current, previous))
 
 
 class ArtworkService:
@@ -53,8 +64,14 @@ class ArtworkService:
                 # Carry forward show/episode caches without retaining obsolete group data.
                 entries, responses = saved.get("entries"), saved.get("responses")
                 if isinstance(entries, dict):
+                    # Recompute legacy TV matches and their dependent episodes
+                    # together. Raw TMDB responses and downloaded files are reusable.
+                    obsolete = {k for k, row in entries.items() if isinstance(row, dict)
+                                and isinstance(row.get("value"), dict) and "seasons" in row["value"]
+                                and "release" not in row and k != "anime:269"}
                     self.cache = {k: v for k, v in entries.items()
-                                  if isinstance(v, dict) and k.startswith(("anime:", "title:", "mal:"))}
+                                  if isinstance(v, dict) and k.startswith(("anime:", "title:", "mal:"))
+                                  and k.partition(":episode:")[0] not in obsolete}
                     original = self.cache.get("anime:269")
                     if original and isinstance(original.get("value"), dict):
                         original["value"] = _series_art("anime:269", original["value"])
@@ -115,6 +132,17 @@ class ArtworkService:
         if not entry.get("title") or self.closed:
             return result
         show_key = self.key(entry)
+        if self.credential and show_key != "anime:269":
+            # A previously enriched row may still hold the franchise artwork.
+            if (result.get("episode_art") or "").startswith("https://image.tmdb.org/"):
+                for field in ("episode_title", "episode_air_date", "episode_description"):
+                    result.pop(field, None)
+            for field in ("backdrop", "title_logo", "episode_art"):
+                if (result.get(field) or "").startswith("https://image.tmdb.org/"):
+                    result.pop(field)
+            for field in ("cover", "cover_url", "cover_extra_url"):
+                if (result.get(field) or "").startswith("https://image.tmdb.org/"):
+                    result[field] = ""
         if show_key == "anime:269":
             # Discard show-wide artwork carried over from an enriched row
             # before returning any fallback, even while metadata is loading.
@@ -135,7 +163,11 @@ class ArtworkService:
         key = f"{show_key}:episode:{ep}" if ep else show_key
         with self.lock:
             show = self._cached(show_key)
-            detail = self._cached(key) if ep else show
+            if show is not None and _better_release(entry, self.cache[show_key]):
+                show = None
+            detail = self._cached(key) if ep and show is not None else show
+            if show and show.get("release_art") and not result.get("banner_url") and show.get("banner_url"):
+                result["banner_url"] = show["banner_url"]
             needs_work = detail is None or show is None
             if self.cover_source != "tmdb":
                 images = tuple(field for field in images if field != "poster")
@@ -270,7 +302,10 @@ class ArtworkService:
             client.response_cache = self.api_cache
             show_key = self.key(entry)
             with self.lock:
+                previous = self.cache.get(show_key, {})
                 show = self._cached(show_key)
+                if show is not None and _better_release(entry, previous):
+                    show = None
                 detail = self._cached(key) if ep else None
             try:
                 if context is not None:
@@ -278,15 +313,22 @@ class ArtworkService:
                     continue
                 refresh_show = show is None
                 if refresh_show:
+                    if previous:
+                        detail = None
+                        hints = previous.get("release")
+                        if isinstance(hints, (list, tuple)) and len(hints) == len(ReleaseInfo._fields):
+                            entry = ReleaseInfo(*hints).supplement(entry)
                     show = client.match(entry)
                     if show:
+                        if show.get("release_art"):
+                            show["banner_url"] = entry.get("banner_url") or (previous.get("value") or {}).get("banner_url")
                         try:
                             show = _series_art(show_key, show)
                             if not show.get("title_logo"):
                                 show["title_logo"] = client.logo(show)
                         except Exception:
                             pass  # A missing logo must not discard a confident match.
-                    self._store(show_key, show, generation)
+                    self._store(show_key, show, generation, release=release_info(entry))
                 self._download(client, show, images, generation, validate_existing=refresh_show)
                 if ep and generation == self.generation and not self.closed:
                     refresh_episode = detail is None
@@ -300,7 +342,7 @@ class ArtworkService:
                     self._store(key, {}, generation)
                     continue
                 if show is None:
-                    self._store(show_key, {}, generation)
+                    self._store(show_key, {}, generation, release=release_info(entry))
                 if ep and detail is None:
                     self._store(key, {}, generation)
             finally:
@@ -311,11 +353,17 @@ class ArtworkService:
                 if not self.closed and generation == self.generation:
                     self.ready()
 
-    def _store(self, key, value, generation):
+    def _store(self, key, value, generation, *, release=None):
         with self.lock:
             if generation != self.generation or self.closed:
                 return
-            self.cache[key] = {"at": time.time(), "value": value}
+            record = {"at": time.time(), "value": value}
+            if release is not None:
+                record["release"] = release
+                if key in self.cache:
+                    for episode_key in [k for k in self.cache if k.startswith(key + ":episode:")]:
+                        del self.cache[episode_key]
+            self.cache[key] = record
             if time.time()-self._saved_at < 2 and len(self.pending) > 1:
                 return
             snapshot = {"version": 3, "entries": dict(self.cache), "responses": dict(self.api_cache)}

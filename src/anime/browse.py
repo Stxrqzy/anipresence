@@ -70,7 +70,7 @@ query ($page: Int, $search: String, $sort: [MediaSort], $genre: String,
           seasonYear: $year, season: $season, format: $format, status: $status,
           countryOfOrigin: $country, averageScore_greater: $score, isAdult: $adult) {
       id idMal type countryOfOrigin title { english romaji native } isAdult synonyms coverImage { extraLarge large }
-      episodes duration meanScore genres seasonYear season siteUrl format status bannerImage description(asHtml:false) popularity source
+      episodes duration meanScore genres seasonYear season startDate { year month day } siteUrl format status bannerImage description(asHtml:false) popularity source
       studios(isMain:true) { nodes { name } } tags { name isAdult isMediaSpoiler }
       trailer { id site } nextAiringEpisode { episode airingAt }
     }
@@ -122,7 +122,7 @@ def airing_schedule(start,end,page=1,hide_adult=True):
             pageInfo { hasNextPage }
             airingSchedules(airingAt_greater:$start,airingAt_lesser:$end,sort:TIME) {
               episode airingAt media { id idMal isAdult title { english romaji native }
-              coverImage { large } episodes genres format seasonYear meanScore description(asHtml:false)
+              coverImage { large } bannerImage episodes genres format seasonYear startDate { year month day } meanScore description(asHtml:false)
               studios(isMain:true) { nodes { name } } trailer { id site } }
             }
           }
@@ -199,7 +199,7 @@ def recommendations(library, hide_adult=True, preferences=None):
     cached=_cached(key)
     if cached is not None:return cached
     fields="""id idMal type isAdult title { english romaji native } coverImage { extraLarge large }
-               episodes duration meanScore genres seasonYear format tags { name isAdult isMediaSpoiler }
+               episodes duration meanScore genres seasonYear startDate { year month day } format tags { name isAdult isMediaSpoiler }
                popularity source status studios(isMain:true) { nodes { name } } bannerImage
                description(asHtml:false) trailer { id site }"""
     query="query ("+", ".join(f"$id{i}: Int" for i in range(len(seeds)))+") {"

@@ -18,11 +18,11 @@ query ($id: Int, $search: String) {
     studios(isMain: true) { nodes { name } }
     relations { edges { relationType node {
       id type isAdult title { english romaji native }
-      idMal coverImage { extraLarge large } episodes seasonYear
+      idMal coverImage { extraLarge large } episodes seasonYear startDate { year month day } format bannerImage
     } } }
     recommendations(perPage: 18, sort: RATING_DESC) { nodes { mediaRecommendation {
       id idMal type isAdult title { english romaji native } coverImage { extraLarge large }
-      episodes seasonYear meanScore genres format
+      episodes seasonYear startDate { year month day } bannerImage meanScore genres format
     } } }
   }
 }
@@ -79,6 +79,25 @@ def streaming_stills(rows):
     return stills
 
 
+def release_stills(media):
+    """AniList can repeat the original stream list on every sequel."""
+    stills = streaming_stills(media.get("streamingEpisodes"))
+    if not stills:
+        return {}
+    prequels = [edge.get("node") or {} for edge in (media.get("relations") or {}).get("edges") or []
+                if edge.get("relationType") == "PREQUEL" and (edge.get("node") or {}).get("type") == "ANIME"]
+    total = media.get("episodes")
+    if not prequels:
+        return stills if not total or max(stills) <= total else {}
+    # A list starting at 1 is ambiguous even if the two runs have equal
+    # lengths. Accept absolute numbering only with a matching TV boundary.
+    counts = {node.get("episodes") for node in prequels if node.get("format") in ("TV", "TV_SHORT", "ONA")}
+    offset = min(stills) - 1
+    if not offset or counts != {offset} or not total or max(stills) > offset + total:
+        return {}
+    return {number-offset: row for number, row in stills.items()}
+
+
 def entry_from_media(media):
     if media.get("type", "ANIME") != "ANIME":
         raise ValueError("Expected anime catalogue metadata")
@@ -92,6 +111,7 @@ def entry_from_media(media):
             "aliases": [*filter(None, titles.values()), *(media.get("synonyms") or [])],
             "cover": (media.get("coverImage") or {}).get("extraLarge") or (media.get("coverImage") or {}).get("large") or "",
             "banner_url": media.get("bannerImage") or "",
+            "start_date": media.get("startDate") or {},
             "episodes": media.get("episodes"), "duration": media.get("duration"), "season_year": media.get("seasonYear"),
             "mean_score": media.get("meanScore"), "genres": media.get("genres") or [], "format": media.get("format"),
             "media_status": media.get("status"), "season": media.get("season"),
@@ -127,8 +147,8 @@ def load_details(entry, hide_adult=True):
         # Keep the anime's release status separate from the user's list status.
         result.update(mal_id=media.get("idMal"),
                       airing_schedule=(media.get("airingSchedule") or {}).get("nodes") or [],
-                      streaming_stills=streaming_stills(media.get("streamingEpisodes")),
-                      start_date=media.get("startDate") or {}, end_date=media.get("endDate") or {},
+                      streaming_stills=release_stills(media),
+                      end_date=media.get("endDate") or {},
                       native_title=(media.get("title") or {}).get("native") or "",
                       romaji_title=(media.get("title") or {}).get("romaji") or "",
                       tags=[t["name"] for t in media.get("tags") or [] if not (hide_adult and t.get("isAdult"))])

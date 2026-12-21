@@ -222,7 +222,7 @@ class WatchLog:
                     entry["url"] = item["url"]
                 if item.get("cover"):
                     entry["cover"] = item["cover"]
-                for field in ("aliases", "season_year", "title_english"):
+                for field in ("aliases", "season_year", "start_date", "episodes", "format", "banner_url", "title_english"):
                     if item.get(field):
                         entry[field] = item[field]
                 entry.setdefault("last_watched", time.time())

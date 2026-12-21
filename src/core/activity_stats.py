@@ -44,6 +44,8 @@ def feed_episodes(snapshot, newest_first=False, unique=True):
                    "title_english": title.get("english") or "",
                    "aliases": [*[value for value in title.values() if value], *(media.get("synonyms") or [])],
                    "season_year": media.get("seasonYear"),
+                   "start_date": media.get("startDate"), "banner_url": media.get("bannerImage"),
+                   "episodes": media.get("episodes"), "format": media.get("format"),
                    "media_id": int(media["id"]), "episode": episode,
                    "genres": media.get("genres") or [], "url": media.get("siteUrl") or "",
                    "cover": (media.get("coverImage") or {}).get("extraLarge") or (media.get("coverImage") or {}).get("large") or ""}

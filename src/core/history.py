@@ -39,7 +39,7 @@ def combined_history(local, snapshot, references=(), cleared_before=0, dismissed
     metadata = {}
     for entry in [*feed, *references]:
         target = metadata.setdefault(resolver.key(entry), {})
-        for field in ("title_english", "aliases", "season_year", "cover"):
+        for field in ("title_english", "aliases", "season_year", "start_date", "episodes", "format", "cover", "banner_url"):
             if entry.get(field):
                 target[field] = entry[field]
     entries = {}
@@ -110,7 +110,9 @@ def combined_history(local, snapshot, references=(), cleared_before=0, dismissed
         entries[key] = {"title": titles.get("english") or titles.get("romaji") or titles.get("native") or "Unknown",
                         "title_english": titles.get("english") or "", "anilist_id": media["id"],
                         "mal_id": media.get("idMal"),
-                        "aliases": list(filter(None, titles.values())), "season_year": media.get("seasonYear"),
+                         "aliases": list(filter(None, titles.values())), "season_year": media.get("seasonYear"),
+                         "start_date": media.get("startDate"), "banner_url": media.get("bannerImage"),
+                         "episodes": media.get("episodes"), "format": media.get("format"),
                         "episode": None, "activity_status": status.capitalize(), "website": "AniList",
                         "url": media.get("siteUrl") or f"https://anilist.co/anime/{media['id']}",
                         "cover": covers.get("extraLarge") or covers.get("large") or "",

@@ -33,6 +33,7 @@ query ($search: String, $perPage: Int) {
       duration
       season
       seasonYear
+      startDate { year month day }
       nextAiringEpisode { airingAt episode }
       meanScore
       genres
@@ -58,6 +59,7 @@ query ($id: Int) {
     duration
     season
     seasonYear
+    startDate { year month day }
     nextAiringEpisode { airingAt episode }
     meanScore
     genres
@@ -92,6 +94,7 @@ query ($name: String) {
           studios(isMain:true) { nodes { name } }
           season
           seasonYear
+          startDate { year month day } bannerImage
           nextAiringEpisode { airingAt episode }
           meanScore
           isAdult
@@ -129,6 +132,7 @@ query ($userId: Int) {
           studios(isMain:true) { nodes { name } }
           season
           seasonYear
+          startDate { year month day } bannerImage
           nextAiringEpisode { airingAt episode }
           meanScore
           isAdult
@@ -161,7 +165,7 @@ query ($userId: Int, $page: Int, $since: Int) {
         id status progress createdAt
         media {
           id idMal type title { romaji english native } synonyms
-          duration episodes seasonYear genres siteUrl coverImage { extraLarge large }
+          duration episodes seasonYear startDate { year month day } format bannerImage genres siteUrl coverImage { extraLarge large }
         }
       }
     }
@@ -187,6 +191,7 @@ query ($season: MediaSeason, $seasonYear: Int, $perPage: Int) {
       episodes
       season
       seasonYear
+      startDate { year month day } bannerImage format
       nextAiringEpisode { airingAt episode }
       meanScore
       genres
@@ -234,6 +239,7 @@ class Media:
     format: str = ""
     source: str = ""
     mal_id: Optional[int] = None
+    start_date: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d):
@@ -265,6 +271,7 @@ class Media:
             episodes=d.get("episodes"),
             season=(d.get("season") if not flat else d.get("season")) or "",
             season_year=d.get("seasonYear", d.get("season_year")),
+            start_date=d.get("startDate") or d.get("start_date") or {},
             next_airing_at=(
                 next_airing.get("airingAt")
                 if not flat else d.get("next_airing_at")

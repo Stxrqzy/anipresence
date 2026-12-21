@@ -1,4 +1,4 @@
-# AniPresence 4.4.5
+# AniPresence 4.4.6
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -61,6 +61,18 @@ For automatic logos, enter a TMDB key or read access token in **Settings →
 Artwork & metadata**. The banner shows the title while loading or when no
 logo is available. Hover over a logo to read the title. Logos are enabled
 on upgrade; turn them off in **Settings → Appearance & fonts** to use text.
+
+**Seasons and parts.** AniPresence uses the release's premiere date and
+episode count to find its episodes on TMDB. For example, Episode 1 of
+Jujutsu Kaisen Season 2 is “Hidden Inventory” even though TMDB numbers it
+25. Your progress and episode numbers still follow the selected AniList entry.
+
+When TMDB groups several releases together, the app uses the AniList cover
+and banner for the selected release. A separate TMDB season poster can still
+appear when TMDB covers are selected. A sequel can show its full title in
+place of a shared logo. Your custom banner, logo and cover settings still apply.
+If a match is uncertain, the app leaves missing details blank or shows an
+episode number. Open the anime while online to refresh older matches.
 
 If episode cards repeat the series banner after cache cleanup, open the
 anime while online and scroll through its episodes. AniPresence downloads

@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.4.6
+
+- Matched episode titles, summaries, dates and stills to the selected anime
+  season or part, including releases that span several TMDB seasons.
+- Used season posters and release-specific banners for sequels. When TMDB
+  combines releases under one poster, AniPresence falls back to the selected
+  anime's own cover. Old matches refresh automatically.
+- Filtered out unverified streaming lists that repeated Season 1 on sequels.
+
 ## 4.4.5
 
 - Restored the original AniList banner for **Bleach (2004)**. With TMDB

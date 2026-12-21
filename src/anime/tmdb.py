@@ -5,6 +5,7 @@ import requests
 from email.utils import parsedate_to_datetime
 from rapidfuzz.fuzz import ratio
 from ..core.media_identity import normalized_title
+from .tmdb_seasons import episode_position, ordered_episodes, release_info, resolve_release, title_hints
 
 
 class TMDBClient:
@@ -80,29 +81,32 @@ class TMDBClient:
 
     def match(self, entry):
         titles = list(dict.fromkeys(filter(None, [entry.get("title_english"), entry.get("title"), *(entry.get("aliases") or [])])))
-        season_match = re.search(r"(?:season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season)",
-                                 entry.get("title") or "", re.I)
-        season = int(season_match[1] or season_match[2]) if season_match else None
-        queries = list(dict.fromkeys(re.sub(r"\s*:?\s*(?:season\s*\d+|\d+(?:st|nd|rd|th)\s+season)\s*$", "",
-                   re.sub(r"\s*\((?:19|20)\d{2}\)\s*$", "", t), flags=re.I) for t in titles))
+        season, part, queries = title_hints(titles)
+        release = release_info(entry)
+        episodic = release.format in ("TV", "TV_SHORT") or release.total > 1 or season or part
+        if release.format == "MOVIE":
+            kinds, queries = ("movie",), titles
+        else:
+            kinds = ("tv",) if episodic else ("tv", "movie")
         year_match = re.search(r"\((19\d{2}|20\d{2})\)", entry.get("title") or "")
-        year = str(entry.get("season_year") or (year_match[1] if year_match else ""))
+        year = str(release.year or (year_match[1] if year_match else ""))
         def normalized(name):
             return re.sub(r"[^\w]+", " ", normalized_title(name).replace("×", "x")).strip()
-        def similarity(names):
-            return max((ratio(normalized(q), normalized(n)) for q in queries for n in names if n), default=0)
+        def similarity(names, kind):
+            variants = titles + queries if kind == "tv" else titles
+            return max((ratio(normalized(q), normalized(n)) for q in variants for n in names if n), default=0)
         candidates = {}
         for query in queries[:3]:
-            for kind in ("tv", "movie"):
+            for kind in kinds:
                 for item in self.get(f"/search/{kind}", query=query, include_adult="false").get("results") or []:
                     if 16 not in (item.get("genre_ids") or []):
                         continue
                     names = [item.get("name"), item.get("original_name"), item.get("title"), item.get("original_title")]
-                    score = similarity(names)
+                    score = similarity(names, kind)
                     candidate_year = str(item.get("first_air_date") or item.get("release_date") or "")[:4]
                     if year and candidate_year == year:
                         score += 8
-                    if kind == "tv" and (season or entry.get("episode") or (entry.get("episodes") or entry.get("episodes_total") or 0) > 1):
+                    if kind == "tv" and (episodic or entry.get("episode")):
                         score += 4
                     candidates[(kind, item["id"])] = (score, item)
         # Romaji names often only appear under TMDB alternative titles.
@@ -112,10 +116,10 @@ class TMDBClient:
             try:
                 alternate = self.get(f"/{kind}/{identity}/alternative_titles")
                 names = [e.get("title") for e in alternate.get("results", alternate.get("titles", []))]
-                alternate_score = similarity(names)
+                alternate_score = similarity(names, kind)
                 if year and str(item.get("first_air_date") or item.get("release_date") or "")[:4] == year:
                     alternate_score += 8
-                if kind == "tv" and (season or entry.get("episode") or (entry.get("episodes") or entry.get("episodes_total") or 0) > 1):
+                if kind == "tv" and (episodic or entry.get("episode")):
                     alternate_score += 4
                 score = max(score, alternate_score)
                 candidates[(kind, identity)] = (score, item)
@@ -131,25 +135,15 @@ class TMDBClient:
                   "title_english": entry.get("title_english") or item.get("name") or item.get("title") or "",
                   "poster": self.image(item.get("poster_path")),
                   "backdrop": self.image(item.get("backdrop_path"))}
-        if season and season > 1 and not entry.get("title_english"):
-            result["title_english"] += f" Season {season}"
         if kind == "tv":
             details = self.get(f"/tv/{identity}")
-            seasons = [s for s in details.get("seasons") or [] if s.get("season_number", 0) > 0]
-            if (not season and entry.get("season_year")
-                    and str(entry["season_year"]) != str(item.get("first_air_date") or "")[:4]):
-                matches = [s for s in seasons if str(s.get("air_date") or "").startswith(str(entry["season_year"]))]
-                if len(matches) == 1:
-                    season = matches[0]["season_number"]
-            result.update(seasons=seasons, season=season)
-            if season:
-                season_info = next((s for s in seasons if s["season_number"] == season), {})
-                if season_info.get("poster_path"):
-                    result["poster"] = self.image(season_info["poster_path"])
+            result["seasons"] = sorted((s for s in details.get("seasons") or [] if s.get("season_number", 0) > 0),
+                                       key=lambda s: s["season_number"])
+            return resolve_release(self, result, entry, season, part, item)
         return result
 
     def logo(self, show):
-        if not show.get("tmdb_id"):
+        if not show.get("tmdb_id") or show.get("continuation"):
             return ""
         images = self.get(f"/{show['tmdb_kind']}/{show['tmdb_id']}/images",
                           include_image_language="en,null,ja").get("logos") or []
@@ -166,27 +160,21 @@ class TMDBClient:
             return {}
         try:
             number = int(episode)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return {}
-        if number <= 0:
+        if number <= 0 or isinstance(episode, float) and not episode.is_integer():
             return {}
-        season = show.get("season")
         absolute = number
-        explicit_season = bool(season)
-        if not season:
-            # Main-series absolute numbering (e.g. Naruto / One Piece).
-            for candidate in sorted(show.get("seasons") or [], key=lambda s: s["season_number"]):
-                count = candidate.get("episode_count") or 0
-                if number <= count:
-                    season = candidate["season_number"]
-                    break
-                number -= count
-        if not season:
+        position = episode_position(show, number)
+        if not position:
             return {}
+        season, number = position
         # Fetch a season once: feed ranges can contain hundreds of episodes.
         season_data = self.get(f"/tv/{show['tmdb_id']}/season/{season}")
-        episodes = sorted(season_data.get("episodes") or [], key=lambda e: e.get("episode_number") or 0)
-        data = None if explicit_season else next((e for e in episodes if e.get("episode_number") == absolute), None)
+        episodes = ordered_episodes(season_data)
+        data = None
+        if episodes and not show.get("season") and (episodes[0].get("episode_number") or 1) > 1:
+            data = next((e for e in episodes if e.get("episode_number") == absolute), None)
         if data is None and 0 < number <= len(episodes):
             data = episodes[number-1]
         if data is None:

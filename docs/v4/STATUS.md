@@ -1,5 +1,26 @@
 # 4.x implementation and verification ledger
 
+## 4.4.6 · Seasons and split releases
+
+- Compared AniList premiere dates against TMDB season and episode data.
+  Checked Jujutsu Kaisen seasons 2 and 3, Fire Force season 3 part 2, Solo
+  Leveling season 2, Hell's Paradise season 2, all four Thousand-Year Blood
+  War parts, Tokyo Ghoul:re, Attack on Titan, Re:ZERO and other releases.
+- Verified transitions within Dragon Ball Z Kai: The Final Chapters (episode
+  36), Fairy Tail Series 2 (episode 91) and One Piece (episode 1162).
+  TMDB lists 61 episodes for The Final Chapters across seasons 5 and 6;
+  AniList lists 69. Unavailable episodes have no matching TMDB still.
+- Checked 373 mapped episodes across 18 later releases using provider data.
+  TMDB supplies the same still for Fairy Tail Series 2 episodes 45 and 47,
+  with different titles and summaries.
+- Checked that AniList streams repeating Season 1 are excluded from sequel
+  cards and that absolute stream numbers for Solo Leveling and Fire Force
+  translate to local episode numbers. Regression tests cover legacy caches,
+  same-year season starts, ambiguous matches and release boundaries.
+- Passed 1,092 tests across separate runs and verified all 324 extracted
+  application files. Checked the packaged dashboard and episode cards with
+  old matches, plus 4.4.5 upgrade and restart with all 16 extensions preserved.
+
 ## 4.4.5 · Bleach banner and cover
 
 - Reproduced the Thousand-Year Blood War backdrop in 4.4.4 with cached
