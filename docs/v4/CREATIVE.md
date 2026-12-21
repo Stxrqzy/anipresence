@@ -36,7 +36,7 @@ in the private database, outside portable account backups.
    colors and the transparency of the banner, sidebar artwork and panels.
    The preview also shows glass opacity, blur intensity and corner radius.
    **Wallpaper** replaces playback artwork until reset. Exported themes
-   include a copy of your wallpaper, so check the image before sharing.
+   include a still copy of your wallpaper, so check the image before sharing.
 2. Select **Save current as package…**, enter a name, description and version,
    and save. The new local package is selected. **Export…** writes that
    selection as a `.apcontent` file. Review artwork and any custom text or
@@ -49,6 +49,14 @@ in the private database, outside portable account backups.
 The standalone theme editor's `.json` import/export remains available for
 older portable themes. To make one into a package, save and apply it first,
 then use **Save current as package…**.
+
+Local wallpapers can be animated GIF or WebP files up to 8 MB and 2.1
+megapixels. AniPresence copies the animation into the local themes folder.
+The editor and portable exports use the first frame. Playback is capped at
+12.5 frames per second and pauses while the desktop is minimized or hidden.
+Turn off **Smooth transitions** for a still wallpaper. Incognito, OLED and
+Low resource mode hide the wallpaper. To see the theme's own corner radius
+and opacity, move the corresponding sliders in Appearance & fonts to **Theme**.
 
 ## Schema 1
 

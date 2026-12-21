@@ -15,6 +15,9 @@ from pathlib import Path
 from .credentials import SECRET_FIELDS, CredentialError, seal, unseal, system_protector, remember_credentials
 
 APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "AniPresence"
+DISPLAY_RANGES = {"day_start": range(1440), "night_start": range(1440),
+                  "interface_radius": range(-1, 20), "panel_opacity": range(-1, 101),
+                  "text_scale": range(90, 121, 5)}
 
 _URL_RE = re.compile(r"https?://[^\s'\"]+", re.IGNORECASE)
 
@@ -63,6 +66,11 @@ class Config:
     hide_when_no_video: bool = True
     min_match_score: float = 60.0
     theme: str = "dark"
+    day_start: int = 420
+    night_start: int = 1140
+    text_scale: int = 100
+    interface_radius: int = -1
+    panel_opacity: int = -1
     artwork_theme: str = "Midnight Violet"
     custom_themes: dict = field(default_factory=dict)
     font_family: str = "Figtree"
@@ -179,6 +187,12 @@ class ConfigManager:
         except (json.JSONDecodeError, TypeError, ValueError):
             return
         self.data.ui_layout = "cinema"
+        for field_name, choices in DISPLAY_RANGES.items():
+            value = getattr(self.data, field_name)
+            if type(value) is not int or value not in choices:
+                setattr(self.data, field_name, getattr(Config, field_name))
+        if self.data.day_start == self.data.night_start:
+            self.data.day_start, self.data.night_start = Config.day_start, Config.night_start
         if self.data.cover_source not in ("tmdb", "anilist"):
             self.data.cover_source = "tmdb"
         if raw.get("navigation_version", 1) < 2:

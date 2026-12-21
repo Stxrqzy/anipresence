@@ -62,9 +62,6 @@ def main():
         from src.startup import enable_startup
         enable_startup()  # keep the registry entry in sync (e.g. moved exe)
 
-    from src.core.worker import ControllerWorker
-    from src.ui.app import MainWindow
-    from src.ui.bridge import UiBridge
     from src.ui.splash import SplashWindow
 
     if cfg.credential_error:
@@ -78,18 +75,22 @@ def main():
     from src.fonts import register_fonts
     register_fonts()  # load the embedded Figtree UI font
     # The splash has its own style. Let MainWindow apply the complete theme once.
-    splash = SplashWindow(accent=cfg.data.accent, theme=cfg.data.theme)
+    from src.theme import interface_theme
+    splash = SplashWindow(accent=cfg.data.accent, theme=interface_theme(cfg.data))
     splash.show()
     animate = cfg.data.smooth_animations and cfg.data.performance_profile != "low" and not args.autostart
     if animate:
         splash.start()
     app.processEvents()
 
+    from src.core.worker import ControllerWorker
+    from src.ui.bridge import UiBridge
     bridge = UiBridge()
     worker = ControllerWorker(cfg, bridge)
     worker.start()
     app.processEvents()
 
+    from src.ui.app import MainWindow
     window = MainWindow(cfg, bridge, worker.controller)
     app.processEvents()
 

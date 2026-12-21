@@ -37,7 +37,7 @@ def style_options(value):
     return {key: dict(value[key]) for key in ("colors", "transparency", "effects") if key in value}
 
 
-def decode_image(raw):
+def decode_image(raw, *, wallpaper=False):
     from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt
     from PySide6.QtGui import QImageReader
 
@@ -45,7 +45,8 @@ def decode_image(raw):
         raise ValueError("Each theme image must be at most 8 MB")
     buffer = QBuffer(); buffer.setData(raw); buffer.open(QIODevice.ReadOnly)
     reader = QImageReader(buffer); reader.setAutoTransform(True)
-    if bytes(reader.format()).lower() not in {b"png", b"jpeg", b"webp"}:
+    fmt = bytes(reader.format()).lower()
+    if fmt not in {b"png", b"jpeg", b"webp"} and not (wallpaper and fmt == b"gif"):
         raise ValueError("Only PNG, JPEG and WebP artwork is supported")
     size = reader.size()
     if not size.isValid() or size.width()*size.height() > 40_000_000:
@@ -80,7 +81,7 @@ def portable_theme(definition):
             continue
         with open(path, "rb") as stream:
             raw = stream.read(MAX_IMAGE+1)
-        image = decode_image(raw)
+        image = decode_image(raw, wallpaper=role == "wallpaper")
         buffer = QBuffer(); buffer.open(QIODevice.WriteOnly)
         if not image.save(buffer, "PNG"):
             raise ValueError("Theme artwork could not be encoded")

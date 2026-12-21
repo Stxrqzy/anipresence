@@ -36,7 +36,7 @@ def controls_qss(owner):
     height, size = (36, 18) if cfg.tv_mode else (22, 14)
     focus = "3px solid #e5ae44" if cfg.tv_mode else f"1px solid {accent}"
     rules=f"""
-    ROOT QPushButton, ROOT QPushButton#ghost, ROOT QLineEdit, ROOT QComboBox, ROOT QSpinBox, ROOT QDoubleSpinBox {{
+    ROOT QPushButton, ROOT QPushButton#ghost, ROOT QLineEdit, ROOT QComboBox, ROOT QTimeEdit, ROOT QSpinBox, ROOT QDoubleSpinBox {{
         background:{panel};color:{ink};border:1px solid {edge};border-radius:{radius}px;
         padding:8px 12px;min-height:{height}px;font-weight:600;font-size:{size}px;selection-background-color:{accent};}}
     ROOT QLineEdit {{font-weight:400;font-size:{size+1}px;}}
@@ -51,7 +51,7 @@ def controls_qss(owner):
     ROOT QComboBox:hover {{background:{panel};border-color:{accent};color:{ink};}}
     ROOT QPushButton:pressed, ROOT QPushButton#ghost:pressed {{background:{pressed};}}
     ROOT QPushButton:focus, ROOT QPushButton#ghost:focus, ROOT QLineEdit:focus, ROOT QComboBox:focus,
-    ROOT QSpinBox:focus, ROOT QDoubleSpinBox:focus {{border:{focus};}}
+    ROOT QSpinBox:focus, ROOT QDoubleSpinBox:focus, ROOT QTimeEdit:focus {{border:{focus};}}
     ROOT QPushButton:disabled, ROOT QPushButton#ghost:disabled, ROOT QComboBox:disabled {{
         background:{panel};color:{muted};border-color:{edge};}}
     ROOT QSlider::groove:horizontal {{border:0;background:{edge};height:5px;border-radius:2px;}}

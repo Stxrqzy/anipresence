@@ -23,8 +23,17 @@ def _system_theme_is_dark():
         return True
 
 
-def resolve_theme(theme):
+def resolve_theme(theme, day_start=420, night_start=1140, *, now=None):
     """Return 'dark' or 'light' for a stored theme ('' is treated as dark)."""
     if theme == "system":
         return "dark" if _system_theme_is_dark() else "light"
+    if theme == "scheduled":
+        from datetime import datetime
+        now = now or datetime.now()
+        minute = now.hour * 60 + now.minute
+        return "light" if (minute-day_start) % 1440 < (night_start-day_start) % 1440 else "dark"
     return theme if theme in ("light", "oled") else "dark"
+
+
+def interface_theme(config):
+    return resolve_theme(config.theme, config.day_start, config.night_start)

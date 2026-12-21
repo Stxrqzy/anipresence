@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.4.1
+
+- Added a local day/night schedule, live accent previews, text scaling from
+  90% to 120%, and corner radius and panel opacity sliders. Display overrides
+  leave each profile's saved themes intact.
+- Added animated GIF and WebP wallpapers. Motion stops in the background.
+  Portable themes include a still frame.
+- Shortened the startup transition, reused banner artwork while resizing,
+  and improved wheel reversal, trackpad scrolling and library filtering.
+  Added loading placeholders to Library and anime details.
+- Reduced image memory after minimizing, reused cover accent samples and
+  added automatic cleanup of older downloaded covers.
+
 ## 4.4.0
 
 - Added a local episode finish time, speed-aware countdown, seekable timeline

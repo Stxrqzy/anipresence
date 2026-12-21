@@ -204,7 +204,7 @@ def _current(owner, kind):
             elif key in saved:
                 design[key] = copy.deepcopy(saved[key])
         return design
-    definition = dict(theme_definition(cfg.data), accent=cfg.data.accent)
+    definition = dict(theme_definition(cfg.data, overrides=False), accent=cfg.data.accent)
     manifest = theme_portable.portable_theme(definition)
     return {key: value for key, value in manifest.items() if key not in ("schema", "name")}
 

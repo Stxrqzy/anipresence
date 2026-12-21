@@ -26,7 +26,7 @@ from .anime_list import AnimeList, DETAIL_ROLE
 from .theme_art import surface_color
 from .v3_widgets import IllustratedHeader, IllustratedSidebar, Toggle
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QListWidgetItem,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
@@ -115,14 +115,14 @@ from ..anime.titles import format_episode_progress, format_season, next_airing_l
 from ..config import APP_DIR, ConfigManager, redact_urls
 from ..core.controller import Controller
 from ..discord.rpc import format_seconds
-from ..theme import resolve_theme
+from ..theme import resolve_theme, interface_theme
 from ..ui.bridge import UiBridge
 from ..urlnav import increment_episode_url
 
 BROWSER_INDEX = {"chrome": 0, "brave": 1, "edge": 2, "opera": 3}
 BROWSER_VALUE = {v: k for k, v in BROWSER_INDEX.items()}
 
-THEME_INDEX = {"dark": 0, "light": 1, "system": 2, "oled": 3}
+THEME_INDEX = {"dark": 0, "light": 1, "system": 2, "oled": 3, "scheduled": 4}
 THEME_VALUE = {v: k for k, v in THEME_INDEX.items()}
 
 BROADCAST_INDEX = {"discord": 0, "vencord": 1, "both": 2}
@@ -826,7 +826,17 @@ class MainWindow(QMainWindow):
         self._artwork_timer.timeout.connect(self._refresh_artwork_views)
         from .image_cache import ImageCache
         from .scrolling import ScrollController
-        self._images = ImageCache(self)
+        self._images = ImageCache(self, cover_dir=self._cover_cache_dir)
+        from .wallpaper import WallpaperPlayer
+        self._wallpaper = WallpaperPlayer(self)
+        self._resize_timer = QTimer(self, singleShot=True, interval=70)
+        self._resize_timer.timeout.connect(self._finish_resize)
+        self._idle_trim = QTimer(self, singleShot=True, interval=5000)
+        self._idle_trim.timeout.connect(self._trim_background_images)
+        self._cache_cleanup = QTimer(self, interval=24*60*60*1000)
+        self._cache_cleanup.timeout.connect(self._prune_covers)
+        self._cache_cleanup.start()
+        QTimer.singleShot(30000, self, self._prune_covers)
         self._image_repaint_timer=QTimer(self)
         self._image_repaint_timer.setSingleShot(True);self._image_repaint_timer.setInterval(32)
         self._image_repaint_timer.timeout.connect(self._repaint_artwork)
@@ -864,7 +874,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 860)
         self.setMinimumSize(600, 430)
         self.setWindowIcon(app_icon(64, cfg.data.accent))
-        self._applied_theme = resolve_theme(cfg.data.theme)
+        self._applied_theme = interface_theme(cfg.data)
         from .frost import install
         install(self)
         self._start_maximized = False
@@ -878,7 +888,6 @@ class MainWindow(QMainWindow):
         self._build_ui()
         shortcuts.install(self)
         self._connect_signals()
-        self._scrolling.install()
         self._populate_anilist_accounts()
         self._load_toggles_from_config()
         self._build_tray()
@@ -1053,6 +1062,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QEvent
         if event.type() == QEvent.WindowStateChange:
             self.win_max_btn.update()
+            self._sync_background()
         super().changeEvent(event)
 
     def _update_header_for_width(self):
@@ -1197,6 +1207,7 @@ class MainWindow(QMainWindow):
             from .marketplace import ExtensionsPage
             self._extensions = ExtensionsPage(self)
             self._extensions_host.layout().addWidget(self._extensions)
+            self._scrolling.install(self._extensions)
 
     def _refresh_incognito(self, *_):
         session = self.controller._account_generation, self.controller.privacy.epoch
@@ -1352,8 +1363,8 @@ class MainWindow(QMainWindow):
 
         header.addSpacing(8)
         self.theme_combo = QComboBox()
-        self.theme_combo.addItems(["Dark", "Light", "System", "OLED"])
-        self.theme_combo.setToolTip("Interface theme. 'System' follows Windows light/dark mode.")
+        self.theme_combo.addItems(["Dark", "Light", "System", "OLED", "Scheduled"])
+        self.theme_combo.setToolTip("System follows Windows. Scheduled switches at your local times.")
         self.accent_combo = QComboBox()
         for name, hexval in ACCENT_PRESETS:
             self.accent_combo.addItem(name, hexval)
@@ -1938,7 +1949,7 @@ class MainWindow(QMainWindow):
         self._header_layout.setContentsMargins(inset + logo_gap, 8, inset, 0)
         self._page_heading.setFixedHeight(94 if self.height() < 700 else 112)
         self._brand.setFixedHeight(52 if self.height() < 800 else 80)
-        self.theme_combo.setFixedWidth(120)
+        self.theme_combo.setFixedWidth(148)
         self.accent_combo.setFixedWidth(180)
         if hasattr(self, "_playback_actions"):
             target = self._now_card_layout if self.width() < 1000 else self._now_info_layout
@@ -2196,6 +2207,9 @@ class MainWindow(QMainWindow):
         colors.addWidget(QLabel("Theme & accent"))
         colors.addStretch(1)
         appearance_layout.addWidget(self._appearance_colors)
+        from .appearance import DisplaySettings
+        self._display_settings = DisplaySettings(self)
+        appearance_layout.addWidget(self._display_settings)
         from .creative import CreativeSettings
         from .theme_editor import ThemeSettings
         self._theme_settings = ThemeSettings(self)
@@ -3109,7 +3123,7 @@ class MainWindow(QMainWindow):
         self._page_description.setText(entry.get("title") or "")
         self._details.open(entry)
         self._animate_tab_in(self._details)
-        self._scrolling.install()
+        self._scrolling.install(self._details)
 
     def _open_insights(self):
         from .insights import InsightsDialog
@@ -3165,6 +3179,9 @@ class MainWindow(QMainWindow):
         """Kick off a live fetch of the active account's AniList list + calendar."""
         self._poster_failed.clear()
         self._library_loading = True
+        self._library_modern.grid.loading = not self._library_modern.entries
+        if self._library_modern.grid.loading:
+            self._library_modern.empty.setText("Loading library…")
         self._update_refresh_action()
         self.controller.refresh_library()
         self.controller.refresh_calendar()
@@ -3176,6 +3193,7 @@ class MainWindow(QMainWindow):
         if payload.get("generation", self.controller._account_generation) != self.controller._account_generation:
             return
         self._library_loading = False
+        self._library_modern.grid.loading = False
         self._update_refresh_action()
         self._topbar.refresh.received("library", payload.get("message"))
         self._sync_airing_account()
@@ -3387,6 +3405,7 @@ class MainWindow(QMainWindow):
             from .assistant import AssistantPage
             self._assistant = AssistantPage(self)
             self._assistant_host.layout().addWidget(self._assistant)
+            self._scrolling.install(self._assistant)
         if extensions:
             self._extensions_account()
             self._extensions.refresh()
@@ -3496,7 +3515,7 @@ class MainWindow(QMainWindow):
         self.broadcast_combo.currentIndexChanged.connect(self._on_broadcast_changed)
         self.browser_combo.currentIndexChanged.connect(self._on_browser_changed)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        self.accent_combo.currentIndexChanged.connect(self._on_accent_changed)
+        self.accent_combo.activated.connect(self._on_accent_changed)
         self.backup_btn.clicked.connect(self._on_backup_config)
         self.win_close_btn.clicked.connect(self.close)
         self.win_min_btn.clicked.connect(self._animated_minimize)
@@ -3595,7 +3614,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ handlers
     def _apply_stylesheet(self):
         self._tab_anim_stop()
-        self._applied_theme = resolve_theme(self.cfg.data.theme)
+        self._applied_theme = interface_theme(self.cfg.data)
         from .effects import glass_qss
         from .frost import workspace_style
         self.centralWidget().configure(self.cfg.data.glass_effects, self._applied_theme, self.cfg.data.accent)
@@ -3634,6 +3653,8 @@ class MainWindow(QMainWindow):
             + controls_qss(self)
             + accessibility_qss(self.cfg.data.tv_mode)
         )
+        from .appearance import scale_sheet
+        sheet = scale_sheet(sheet, self.cfg.data)
         app = QApplication.instance()
         if app.styleSheet() != sheet:
             app.setStyleSheet(sheet)
@@ -3666,6 +3687,7 @@ class MainWindow(QMainWindow):
 
     def _on_animations_changed(self, enabled):
         self.cfg.set(smooth_animations=enabled)
+        self._update_ambient()
         self._cinema_overview.hero.sync_rotation()
         if not enabled:
             self._tab_anim_stop()
@@ -3687,10 +3709,10 @@ class MainWindow(QMainWindow):
                 self.progress.setValue(target)
 
     def _maybe_resync_system_theme(self):
-        """Live-follow Windows light/dark mode when the 'System' theme is active."""
-        if self.cfg.data.theme != "system":
+        """Follow Windows or the user's local day/night schedule."""
+        if self.cfg.data.theme not in ("system", "scheduled"):
             return
-        resolved = resolve_theme("system")
+        resolved = interface_theme(self.cfg.data)
         if resolved != self._applied_theme:
             self._apply_stylesheet()
 
@@ -3718,6 +3740,7 @@ class MainWindow(QMainWindow):
     def _on_theme_changed(self, index):
         theme = THEME_VALUE.get(index, "dark")
         self.cfg.set(theme=theme)
+        self._display_settings.show_schedule(theme)
         self._apply_stylesheet()
 
     def _on_compact_toggled(self, on):
@@ -3765,9 +3788,13 @@ class MainWindow(QMainWindow):
         current = QColor(self.cfg.data.accent)
         if not current.isValid():
             current = QColor("#7c5cff")
-        color = QColorDialog.getColor(current, self, "Choose accent color")
-        if color.isValid():
-            self._apply_accent(color.name())
+        from .appearance import choose_accent
+        generation = self.controller._account_generation
+        color = choose_accent(self, current.name())
+        if color and generation == self.controller._account_generation:
+            self._apply_accent(color)
+        else:
+            self._sync_accent_combo()
 
     def _on_startup_toggled(self, on):
         from ..startup import disable_startup, enable_startup
@@ -4355,7 +4382,11 @@ class MainWindow(QMainWindow):
             return
         if not self._cover_pixmap or self._cover_pixmap.isNull():
             return
-        color = _sample_accent_color(self._cover_pixmap)
+        key = self._cover_pixmap.cacheKey()
+        if getattr(self, "_accent_sample_key", None) != key:
+            self._accent_sample = _sample_accent_color(self._cover_pixmap)
+            self._accent_sample_key = key
+        color = self._accent_sample
         if not color:
             return
         if color.lower() == str(self.cfg.data.accent or "").lower():
@@ -4371,27 +4402,33 @@ class MainWindow(QMainWindow):
         self._sync_accent_combo()
         self._apply_stylesheet()
 
-    def _update_ambient(self):
+    def _update_ambient(self, frame_only=False):
         """Render the current banner or cover behind the desktop and title bar."""
-        self._sidebar.update()
-        self._page_heading.update()
+        if not frame_only:
+            self._sidebar.update()
+            self._page_heading.update()
         ambient = self._ambient
         if ambient is None:
             return
         cfg = self.cfg.data
         from .theme_art import effects, theme_definition, wallpaper
         custom = theme_definition(cfg).get("wallpaper")
-        source = wallpaper(custom) if isinstance(custom, str) and custom else None
-        use_wallpaper = source is not None and not source.isNull()
         payload = self._current_payload or {}
-        if not use_wallpaper:
+        blocked = (self._applied_theme == "oled" or cfg.performance_profile == "low"
+                   or getattr(self, "_background_trimmed", False)
+                   or self.controller.privacy.active()
+                   or payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation
+                   or payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch)
+        source = wallpaper(custom) if not blocked and isinstance(custom, str) and custom else None
+        use_wallpaper = source is not None and not source.isNull()
+        if use_wallpaper:
+            source = self._wallpaper.source(custom, source)
+        else:
+            self._wallpaper.stop()
             source = self._page_heading.art
             if source.isNull():
                 source = self._cover_pixmap
-        if ((not use_wallpaper and (not payload or not cfg.cinematic_backdrop)) or self._applied_theme == "oled"
-                or cfg.performance_profile == "low" or self.controller.privacy.active()
-                or payload.get("_account_generation", self.controller._account_generation) != self.controller._account_generation
-                or payload.get("_privacy_epoch", self.controller.privacy.epoch) != self.controller.privacy.epoch
+        if (blocked or (not use_wallpaper and (not payload or not cfg.cinematic_backdrop))
                 or source is None or source.isNull()):
             ambient.hide()
             ambient.clear()
@@ -4405,7 +4442,7 @@ class MainWindow(QMainWindow):
         # Keep a bounded, softly sampled backdrop even on high-DPI displays.
         # Only the aspect ratio affects the crop, not the physical pixel count.
         blur = effects(cfg)["blur"]
-        scale = min(1., (1536 if blur < 15 else 768) / max(w, h))
+        scale = min(1., (1536 if blur < 15 and not self._wallpaper.timer.isActive() else 768) / max(w, h))
         tw, th = max(1, round(w*scale)), max(1, round(h*scale))
         style = "wallpaper" if use_wallpaper else cfg.cinematic_style
         key = (tw, th, source.cacheKey(), style, self._applied_theme, cfg.accent, blur)
@@ -4430,8 +4467,9 @@ class MainWindow(QMainWindow):
             painter.end()
             ambient.setPixmap(layer)
         ambient.setGeometry(0, 0, w, h)
-        ambient.lower()
-        ambient.show()
+        if ambient.isHidden():
+            ambient.lower()
+            ambient.show()
 
     def _render_ambient(self, source, tw, th, style="frosted"):
         """Draw the cinematic backdrop in the selected style.
@@ -4820,6 +4858,12 @@ class MainWindow(QMainWindow):
         self._cover_paths[url] = path
         return path
 
+    def _prune_covers(self):
+        import threading
+        from .image_cache import prune_covers
+        threading.Thread(target=prune_covers, args=(self._cover_cache_dir,),
+                         name="cover-cleanup", daemon=True).start()
+
     def _request_cover(self, url):
         cached = self._cover_cache_path(url)
         if cached.exists():
@@ -5007,10 +5051,14 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):  # noqa: N802 (Qt naming)
         self._tab_anim_stop()
         self._update_header_for_width()
-        self._update_cover_size()
-        QTimer.singleShot(0, self, self._update_cover_size)
-        self._update_ambient()
+        self._ambient.setGeometry(self.rect())
+        self._resize_timer.start()
         super().resizeEvent(event)
+
+    def _finish_resize(self):
+        self._update_cover_size()
+        self._update_ambient()
+        self._cinema_overview.hero.update()
 
     # --------------------------------------------------------------- actions
     @staticmethod
@@ -5363,6 +5411,37 @@ class MainWindow(QMainWindow):
         self.setWindowOpacity(1.0)
         self._apply_backdrop()
         super().showEvent(event)
+        self._sync_background()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._sync_background()
+
+    def _sync_background(self):
+        if self.isVisible() and not self.isMinimized():
+            self._background_trimmed = False
+            self._idle_trim.stop()
+            self._diagnostics_timer.start()
+            self._maybe_resync_system_theme()
+            self._update_ambient()
+        else:
+            self._wallpaper.stop()
+            self._diagnostics_timer.stop()
+            self._idle_trim.start()
+
+    def _trim_background_images(self):
+        if self.isVisible() and not self.isMinimized():
+            return
+        from .theme_art import wallpaper, _pixmap
+        from .library import PosterGrid
+        self._background_trimmed = True
+        wallpaper.cache_clear()
+        _pixmap.cache_clear()
+        for grid in self.stack.findChildren(PosterGrid):
+            grid.release_frames()
+        self._images.trim(8 * 1024 * 1024)
+        self._ambient.clear()
+        self._ambient_cache_key = None
 
     def show_placeholder(self):
         self._progress_animation.stop()

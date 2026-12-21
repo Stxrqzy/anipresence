@@ -9,14 +9,14 @@ class SplashWindow(QWidget):
 
     Call :meth:`start` after showing it (kicks off the slow fill), then
     :meth:`complete` once everything is loaded: it animates the bar to 100%
-    and fades the card out before running ``on_done`` (typically showing the
+    and starts the fade while running ``on_done`` (typically showing the
     main window).
     """
 
     def __init__(self, accent="", theme="dark"):
         super().__init__()
         from ..theme import resolve_theme
-        dark = resolve_theme(theme) == "dark"
+        dark = resolve_theme(theme) != "light"
         self._accent = QColor(accent or "#7c5cff")
         if not self._accent.isValid():
             self._accent = QColor("#7c5cff")
@@ -86,11 +86,11 @@ class SplashWindow(QWidget):
         self._pulse.start()
 
     def complete(self, on_done):
-        """Fill the bar to 100%, fade the splash out, then call *on_done*."""
+        """Reveal the ready desktop as the splash fades away."""
         self._on_done = on_done
         self._pulse.stop()
         anim = QPropertyAnimation(self._bar, b"value", self)
-        anim.setDuration(140)
+        anim.setDuration(90)
         anim.setStartValue(self._bar.value())
         anim.setEndValue(100)
         anim.setEasingCurve(QEasingCurve.InOutCubic)
@@ -100,6 +100,8 @@ class SplashWindow(QWidget):
 
     def _fade_out(self):
         self._bar_anim = None
+        callback, self._on_done = self._on_done, None
+        callback()
         fade = QPropertyAnimation(self, b"windowOpacity", self)
         fade.setDuration(120)
         fade.setStartValue(1.0)
@@ -111,9 +113,4 @@ class SplashWindow(QWidget):
 
     def _close_done(self):
         self._fade_anim = None
-        cb = self._on_done
-        self._on_done = None
-        if cb is not None:
-            cb()
-        # Show the main window before closing the last visible top-level window.
         self.close()

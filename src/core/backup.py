@@ -23,6 +23,7 @@ from .migrations.backup_file import read_bundle, _write_new, ACTIVE, LEGACY, MAX
 MAX_BYTES = 100_000_000
 PREFERENCES = {
     "theme", "artwork_theme", "accent", "font_family", "compact", "ui_layout", "sidebar_hidden", "sidebar_mode",
+    "day_start", "night_start", "text_scale", "interface_radius", "panel_opacity",
     "navigation_layout", "sidebar_order", "sidebar_hidden_pages", "performance_profile", "tv_mode", "controller_navigation",
     "dashboard_order", "dashboard_hidden", "dashboard_layouts", "dashboard_migrated", "spoiler_profiles",
     "spoiler_protection", "spoiler_synopsis", "spoiler_episode_titles", "spoiler_episode_images", "spoiler_episode_descriptions",

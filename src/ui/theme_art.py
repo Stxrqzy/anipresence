@@ -11,7 +11,7 @@ SCENES = tuple(PALETTES)
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "themes"
 
 
-def theme_definition(config):
+def theme_definition(config, *, overrides=True):
     name = config.artwork_theme
     custom = config.custom_themes.get(name, {})
     if name.startswith("custom:") and isinstance(custom, dict):
@@ -22,9 +22,19 @@ def theme_definition(config):
             definition.pop("colors", None)
             definition.pop("transparency", None)
             definition.pop("effects", None)
+    else:
+        base = name if name in PALETTES else "Midnight Violet"
+        definition = {"name": base, "base": base}
+    if not overrides:
         return definition
-    return {"name": name if name in PALETTES else "Midnight Violet",
-            "base": name if name in PALETTES else "Midnight Violet"}
+    radius = getattr(config, "interface_radius", -1)
+    opacity = getattr(config, "panel_opacity", -1)
+    if radius >= 0:
+        definition["effects"] = {**definition.get("effects", {}), "radius": radius}
+    if opacity >= 0:
+        definition["effects"] = {**definition.get("effects", {}), "opacity": opacity}
+        definition["transparency"] = {**definition.get("transparency", {}), "panels": 100-opacity}
+    return definition
 
 
 @lru_cache(maxsize=40)

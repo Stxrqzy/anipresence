@@ -79,6 +79,9 @@ class CinemaDetails(DetailsPage):
         self.synopsis.setMaximumWidth(830)
         for widget in (self.logo, self.title, self.metadata, self.synopsis):
             body.addWidget(widget)
+        from .overview_rows import RowSkeleton
+        self.skeleton = RowSkeleton("anime details")
+        body.addWidget(self.skeleton)
         body.addWidget(self.expand, 0, Qt.AlignLeft)
         self._build_actions(body)
         self.airing = text()
@@ -217,12 +220,21 @@ class CinemaDetails(DetailsPage):
         self.facts_expanded = False
         self._reset_cast()
         super().open(entry, remember)
+        if self.notice.text() and not self.entry.get("description"):
+            self.synopsis.hide()
+            self.skeleton.start(QSize(330, 80))
+        else:
+            self.synopsis.show()
+            self.skeleton.hide()
 
     def _reset_cast(self):
         clear(self.cast_body)
         self.cast_panel = None
 
     def receive(self, generation, result):
+        if generation == self.generation:
+            self.skeleton.hide()
+            self.synopsis.show()
         if generation == self.generation and not result.get("error"):
             self._reset_cast()
         super().receive(generation, result)
@@ -572,12 +584,13 @@ class CinemaDetails(DetailsPage):
             self.trailer.setIcon(icon("trailer", icon_ink))
             for button in self._icons:
                 button.setIcon(icon(button.property("symbol"), icon_ink))
-        if light != self._light:
-            self._light = light
+        scale = getattr(self.window().cfg.data, "text_scale", 100) / 100 if hasattr(self.window(), "cfg") else 1
+        if (light, scale) != self._light:
+            self._light = light, scale
             secondary = "#343443" if light else "#ebebef"
-            self.notice.setStyleSheet(f"color:{ink};font-size:13px;")
-            self.synopsis.setStyleSheet(f"color:{secondary};font-size:15px;")
-            self.airing.setStyleSheet(f"color:{secondary};font-size:13px;")
+            self.notice.setStyleSheet(f"color:{ink};font-size:{round(13*scale)}px;")
+            self.synopsis.setStyleSheet(f"color:{secondary};font-size:{round(15*scale)}px;")
+            self.airing.setStyleSheet(f"color:{secondary};font-size:{round(13*scale)}px;")
             self.expand.setStyleSheet(f"QPushButton {{background:transparent;color:{ink};border:none;"
                                       "font-size:14px;padding:0;} QPushButton:hover {text-decoration:underline;}")
         title_style = f"font-weight:750;color:{ink};font-size:{max(28, min(46, content // 17))}px;"

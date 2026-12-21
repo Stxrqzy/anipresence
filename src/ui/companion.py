@@ -196,7 +196,9 @@ class CompanionPanel(QWidget):
         if "feedback" in shared:
             shared["feedback"] = {key:{"vote":value.get("vote"),"genres":value.get("genres", [])}
                                   for key,value in shared["feedback"].items()}
-        return dict(shared,theme=self.owner.cfg.data.theme,
+        # The companion supports system mode. Keep the desktop clock local.
+        theme = self.owner.cfg.data.theme
+        return dict(shared,theme="system" if theme == "scheduled" else theme,
                     streaming_site=self.owner.cfg.data.streaming_site)
 
     def submit(self,operation,work):
@@ -296,7 +298,8 @@ class CompanionPanel(QWidget):
                                            for key,row in preferences["feedback"].items()}
             profiles[account]=dict(profiles.get(account, {}), **{k:preferences[k] for k in ("favorite_genres","avoid_genres","feedback","notifications") if k in preferences})
             changes={"taste_profiles":profiles}
-            if preferences.get("theme") in ("dark","light","system","oled"):changes["theme"]=preferences["theme"]
+            if self.owner.cfg.data.theme != "scheduled" and preferences.get("theme") in ("dark","light","system","oled"):
+                changes["theme"]=preferences["theme"]
             from ..core.streaming import SITES
             if preferences.get("streaming_site") in SITES:changes["streaming_site"]=preferences["streaming_site"]
             old_theme=self.owner.cfg.data.theme

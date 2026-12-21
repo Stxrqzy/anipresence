@@ -414,7 +414,12 @@ class FeaturedHero(Hero):
         gradient = bounded(self.settings, "gradient", 100, 40, 150)
         ambient = self.settings.get("ambient", True) and w._applied_theme != "oled" and not low
         key = (pm.cacheKey(), self.size(), dpr, base.rgba(), brightness, gradient, ambient)
-        if key != self._background_key:
+        # Stretch the current composite during a live resize. Never reuse it
+        # across an artwork, playback, theme or display-scale change.
+        cached = self._background_key
+        resizing = (cached and cached[1] != key[1] and cached[0] == key[0] and cached[2:] == key[2:]
+                    and hasattr(w, "_resize_timer") and w._resize_timer.isActive())
+        if key != cached and not resizing:
             # Composite first: clipping each translucent layer separately leaves
             # bright artwork peeking through the antialiased edge of the veil.
             self._background = QPixmap(self.size() * dpr)
@@ -441,7 +446,10 @@ class FeaturedHero(Hero):
         elif (opacity := self.reveal.opacity((self.url, pm.cacheKey()))) < 1:
             p.fillRect(rect, base)
             p.setOpacity(opacity)
-        p.drawPixmap(0, 0, self._background)
+        if resizing:
+            p.drawPixmap(self.rect(), self._background)
+        else:
+            p.drawPixmap(0, 0, self._background)
         p.end()
 
     def _compose(self, rect, pm, base, brightness, gradient):

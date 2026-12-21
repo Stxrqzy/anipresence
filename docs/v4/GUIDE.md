@@ -1,4 +1,4 @@
-# AniPresence 4.4.0
+# AniPresence 4.4.1
 
 Install from [desktop releases](https://github.com/Stxrqzy/anipresence/releases/latest).
 Older clients checking the separate release repository may need a manual
@@ -87,6 +87,24 @@ window. Right-click opens the native menu.
 
 ## Personalize your workspace
 
+- In **Settings → Appearance & fonts**, choose **Scheduled** for automatic
+  day/night switching. Set **Light from** and **Dark from** in local time.
+  The defaults are 07:00 and 19:00. Overnight schedules work too. Paired
+  companions use **System** while the desktop keeps its own schedule.
+- Choose **Custom color…** to preview an accent. Accepting a color turns off
+  automatic cover matching. Select an installed font or import a TTF or OTF,
+  then adjust **Text size** from 90% to 120%. Use the **Corner radius** and
+  **Panel opacity** sliders to override the current theme. Drag either slider
+  fully left to follow the theme again. **Use theme defaults** restores both
+  sliders and 100% text size. These display controls apply across profiles;
+  custom themes and accents stay with their account.
+- For motion, open **Atmospheric artwork → Customize… → Wallpaper** and
+  choose an animated GIF or WebP up to 8 MB and 2.1 megapixels. Save and apply
+  the theme. **Smooth transitions** enables playback. Exporting a theme
+  includes its first frame. [More about artwork](CREATIVE.md).
+
+![Appearance controls with scheduled light and dark times](appearance-settings.png)
+
 - On Overview, use the arrows to browse featured titles and horizontal rows.
   Starting playback brings that anime to the front. Use **Edit widgets**
   to add **Personalized Recommendations** or **Currently Trending** to an
@@ -111,6 +129,12 @@ window. Right-click opens the native menu.
   Click the frosted corner button or press **Space** on a focused poster
   to change its list status. Hover briefly or press **P** to preview a
   poster. Open details, watch a trailer when available or add it to a queue.
+
+After five seconds hidden or minimized, the window releases rendered posters
+and trims its decoded image cache to 8 MiB. Once per day and shortly after
+startup, the app removes downloaded covers older than 90 days and clears
+older downloads first above 512 MiB. It keeps the last day's downloads.
+This cleanup only scans generated cover filenames in the `covers` folder.
 
 ## Episodes and trailers
 

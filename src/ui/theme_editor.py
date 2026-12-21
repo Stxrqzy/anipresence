@@ -72,7 +72,8 @@ class ThemeEditor(QDialog):
         self.key = owner.cfg.data.artwork_theme if owner.cfg.data.artwork_theme.startswith("custom:") else ""
         self.base = definition.get("base", "Midnight Violet")
         self.accent = owner.cfg.data.accent
-        self.options = style_options(definition)
+        # Global display preferences must never be written into saved themes.
+        self.options = style_options(theme_definition(owner.cfg.data, overrides=False))
         self.load_images(definition)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 16, 18, 16)
@@ -117,8 +118,9 @@ class ThemeEditor(QDialog):
             layout.addLayout(row)
             self.labels[role] = QLabel(); self.labels[role].setWordWrap(True)
             self.labels[role].setObjectName("subLabel"); layout.addWidget(self.labels[role])
-        hint = QLabel("Wallpaper replaces the playback background. Reset it to follow playback again. "
-                      "Images (PNG, JPEG or WebP) are copied when saved and included in exported themes.")
+        hint = QLabel("Wallpaper replaces the playback background. Choose PNG, JPEG, WebP or an animated "
+                      "GIF or WebP (up to 8 MB and 2.1 MP). Turn on smooth transitions for motion. "
+                      "Exported themes include a still frame.")
         hint.setWordWrap(True); hint.setObjectName("subLabel"); layout.addWidget(hint)
         self.message = QLabel(); self.message.setWordWrap(True); outer.addWidget(self.message)
         portable = QHBoxLayout()
@@ -208,9 +210,12 @@ class ThemeEditor(QDialog):
         self.refresh()
 
     def choose_color(self):
-        color = QColorDialog.getColor(QColor(self.accent), self, "Theme accent")
-        if color.isValid():
-            self.accent = color.name(); self.refresh()
+        from .appearance import choose_accent
+        original = self.accent
+        def preview(value):
+            self.accent = value
+            self.refresh()
+        preview(choose_accent(self, original, preview) or original)
 
     def edit_style(self):
         dialog = QDialog(self)
@@ -259,7 +264,8 @@ class ThemeEditor(QDialog):
         dialog.deleteLater()
 
     def choose_image(self, role):
-        path, _ = QFileDialog.getOpenFileName(self, "Choose theme artwork", "", "Images (*.png *.jpg *.jpeg *.webp)")
+        types = "*.png *.jpg *.jpeg *.webp" + (" *.gif" if role == "wallpaper" else "")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose theme artwork", "", f"Images ({types})")
         if not path:
             return
         try:
@@ -280,9 +286,11 @@ class ThemeEditor(QDialog):
         if not name:
             self.message.setText("Give your theme a name."); return
         definition = {"name": name, "base": self.base, "accent": self.accent, **self.options}
+        from .wallpaper import import_wallpaper
         try:
             for role, path in self.paths.items():
-                definition[role] = import_art(path, self.owner.cfg.path.parent) if path else ""
+                save_art = import_wallpaper if role == "wallpaper" else import_art
+                definition[role] = save_art(path, self.owner.cfg.path.parent) if path else ""
         except (OSError, ValueError) as exc:
             self.message.setText(str(exc)); return
         key = self.key if self.key and not as_new else "custom:" + uuid.uuid4().hex
@@ -312,7 +320,7 @@ class ThemeSettings(QWidget):
         row.addWidget(self.combo, 1)
         customize = QPushButton("Customize…"); customize.clicked.connect(self.edit); row.addWidget(customize)
         layout.addLayout(row)
-        hint = QLabel("Customize wallpaper, glass opacity, blur, corner radius, accent colors and artwork.")
+        hint = QLabel("Customize still or animated wallpaper, blur, accent colors and artwork.")
         hint.setWordWrap(True); hint.setObjectName("subLabel"); layout.addWidget(hint)
         self.reload_installed()
         self.combo.currentIndexChanged.connect(self.select)

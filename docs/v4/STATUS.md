@@ -1,5 +1,33 @@
 # 4.x implementation and verification ledger
 
+## 4.4.1 · Appearance and performance
+
+- Checked day/night boundaries including midnight, live color preview and
+  cancellation, display preferences in backups, and local schedules during
+  Companion sync. Played two-frame GIF and WebP wallpapers across a loop,
+  then switched accounts and exercised Incognito, OLED, reduced motion,
+  Low resource mode and hiding the window.
+- Inspected Appearance & fonts at 600, 920 and 1200 px. Repeated the new
+  controls, Overview and dashboard tests at 150% display scaling.
+- Compared 4.4.0 with the new rendering changes in offscreen Qt at 1400 × 800,
+  using 1,500 synthetic entries, 40 local covers and animations disabled.
+  Median resize time dropped from 27.87 to 18.78 ms and filtering from 27.83
+  to 22.61 ms. Median scrolling was similar (25.35 to 24.88 ms), with slower
+  95th-percentile jumps (39.26 to 51.28 ms). Median playback updates without
+  artwork were 2.90 and 3.10 ms. The decoded cache after background trimming
+  held 7.85 MiB versus 13.69 MiB. This measures cached images, not whole-process
+  memory. Timings include Qt event processing and vary with system load.
+- Measured the automatic accent step separately across 80 repeat calls on
+  a 380 × 600 gray cover. The median dropped from 8.44 ms to 0.001 ms after
+  the initial sample. The cached result also covers art without a usable tint.
+- Matched 324 extracted files to the build and verified 151 frozen modules,
+  GIF/WebP support, six startup scenarios, animated Overview and scheduled
+  wallpaper startup. The first launch after extraction took 6.57 s. Four
+  alternating launches per version with fresh profiles and the animated
+  Overview gave median visible startup times of 2.41 s on 4.4.0 and 2.32 s
+  on 4.4.1. The upgrade from 4.4.0 and a subsequent restart preserved protected
+  credentials, theme, layout, bookmarks, journal and all 16 integrations.
+
 ## 4.4.0 · Dashboard player and search
 
 - Exercised a simulated Bridge report through the desktop controller and Qt

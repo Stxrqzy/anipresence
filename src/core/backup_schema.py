@@ -14,7 +14,8 @@ for kind, names in (
                "smooth_animations glass_effects spoiler_arc_names spoiler_arc_artwork spoiler_arc_descriptions"),
         (dict, "dashboard_layouts spoiler_profiles taste_profiles franchise_orders mini_companion incognito_profiles episode_views shortcuts"),
         (list, "sidebar_order sidebar_hidden_pages dashboard_order dashboard_hidden"),
-        (int, "tmdb_arc_airing_hours tmdb_arc_completed_days tmdb_arc_negative_hours")):
+        (int, "day_start night_start text_scale interface_radius panel_opacity "
+              "tmdb_arc_airing_hours tmdb_arc_completed_days tmdb_arc_negative_hours")):
     PREFERENCE_TYPES.update(dict.fromkeys(names.split(), kind))
 
 COLLECTIONS = {
@@ -69,6 +70,12 @@ def _validate(value):
             raise ValueError("Invalid preference: "+key)
     if prefs.get("navigation_layout", "sidebar") not in ("sidebar", "top"):
         raise ValueError("Invalid navigation layout")
+    from ..config import DISPLAY_RANGES
+    for key, choices in DISPLAY_RANGES.items():
+        if key in prefs and prefs[key] not in choices:
+            raise ValueError("Invalid display preference: "+key)
+    if "day_start" in prefs and prefs["day_start"] == prefs.get("night_start"):
+        raise ValueError("Day and night must start at different times")
     from .dashboard import validate_layout
     for layout in prefs.get("dashboard_layouts", {}).values():
         validate_layout(layout)

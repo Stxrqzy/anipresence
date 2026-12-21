@@ -11,7 +11,7 @@ from .motion import duration
 
 def motion_enabled(widget):
     cfg = widget.window().cfg.data
-    return cfg.smooth_animations and cfg.performance_profile != "low"
+    return cfg.smooth_animations and getattr(cfg, "performance_profile", "") != "low"
 
 
 class PosterRow(PosterGrid):

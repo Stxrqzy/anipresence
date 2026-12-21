@@ -4,7 +4,7 @@ import time
 from collections import OrderedDict
 from PySide6.QtCore import (Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, QTimer, QEvent,
                             QPersistentModelIndex, QVariantAnimation, QEasingCurve)
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QIcon
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPixmapCache, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QListView,
                               QMenu, QPushButton, QStyledItemDelegate, QStyleOptionButton, QStyleOptionViewItem, QStyle, QVBoxLayout, QWidget, QSizePolicy)
@@ -128,7 +128,11 @@ def draw_corner(p, badge, status, pixmap=None, area=None):
     if pixmap is not None and not pixmap.isNull():
         p.save()
         p.setClipPath(clip, Qt.IntersectClip)
-        blurred = pixmap.scaled(18, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        key = f"ap-badge:{pixmap.cacheKey()}"
+        blurred = QPixmapCache.find(key)
+        if blurred is None:
+            blurred = pixmap.scaled(18, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            QPixmapCache.insert(key, blurred)
         draw_filled_pixmap(p, area, blurred, 20)
         p.restore()
     sheen = QLinearGradient(badge.topLeft(), badge.bottomRight())
@@ -322,13 +326,14 @@ class PosterDelegate(QStyledItemDelegate):
         gradient = QLinearGradient(0, area.top()+area.height()*.42, 0, area.bottom())
         gradient.setColorAt(0, QColor(0,0,0,0)); gradient.setColorAt(1, QColor(0,0,0,238))
         p.fillRect(area, gradient)
-        font = QFont(option.font); font.setPixelSize(16 if catalogue else 14); font.setWeight(QFont.DemiBold)
+        scale = getattr(window.cfg.data, "text_scale", 100) / 100
+        font = QFont(option.font); font.setPixelSize(round((16 if catalogue else 14)*scale)); font.setWeight(QFont.DemiBold)
         p.setFont(font); p.setPen(Qt.white)
         title = entry.get("title_english") or entry.get("title") or "Unknown"
         title_rect = area.adjusted(10, area.height()-65, -10, -35)
         align = Qt.AlignLeft | Qt.AlignVCenter if catalogue else Qt.AlignCenter
         p.drawText(title_rect, align, p.fontMetrics().elidedText(title, Qt.ElideRight, int(title_rect.width())))
-        font.setPixelSize(12); font.setWeight(QFont.Normal); p.setFont(font)
+        font.setPixelSize(round(12*scale)); font.setWeight(QFont.Normal); p.setFont(font)
         count = entry.get("episodes")
         score = entry.get("mean_score")
         text = f"{count} eps" if count else "Episodes TBA"
@@ -518,12 +523,15 @@ class PosterGrid(QListWidget):
     def hideEvent(self, event):
         self.reset_hover()
         self.skeleton_timer.stop()
+        self.release_frames()
+        super().hideEvent(event)
+
+    def release_frames(self):
         self.itemDelegate().reveal_timer.stop()
         delegate = self.itemDelegate()
         delegate.frames.clear()
         delegate.frame_bytes = 0
         delegate.reveals.clear()
-        super().hideEvent(event)
 
     @property
     def loading(self):
@@ -537,8 +545,10 @@ class PosterGrid(QListWidget):
         self.viewport().update()
 
     def _skeleton_tick(self):
-        if not self.isVisible() or self.count() or not self.loading or not self.motion_enabled():
+        if (not self.isVisible() or self.count() or not self.loading or not self.motion_enabled()
+                or self.window().isMinimized() or self.visibleRegion().isEmpty()):
             self.skeleton_timer.stop()
+            return
         self.viewport().update()
 
     def paintEvent(self, event):
@@ -735,7 +745,8 @@ class LibraryPanel(QWidget):
         entries=list(unique.values())
         if entries==self.entries:
             self.grid.viewport().update()
-            if not entries and message:self.empty.setText(message)
+            if not entries:
+                self.empty.setText(message or "Your library is empty.")
             return
         self.entries=entries
         self._resolver = resolver
@@ -761,10 +772,12 @@ class LibraryPanel(QWidget):
         self._grid_dirty=False
         query=normalized_title(self.search.text())
         minimum=(0,70,80,90)[self.score.currentIndex()]
+        status, genre, year = (control.currentText() if control.currentIndex() > 0 else ""
+                               for control in (self.status, self.genre, self.year))
         rows=[e for i,e in enumerate(self.entries) if (self.section=="All" or e["library_section"]==self.section)
-              and (self.status.currentIndex()==0 or e["library_section"]==self.status.currentText())
-              and (self.genre.currentIndex()==0 or self.genre.currentText() in (e.get("genres") or []))
-              and (self.year.currentIndex()==0 or str(e.get("season_year"))==self.year.currentText())
+              and (not status or e["library_section"]==status)
+              and (not genre or genre in (e.get("genres") or []))
+              and (not year or str(e.get("season_year"))==year)
               and (e.get("mean_score") or 0)>=minimum
               and (not query or query in self._search_text[i])]
         mode=self.sort.currentIndex()
@@ -794,13 +807,19 @@ class LibraryPanel(QWidget):
         if getattr(self,"_grid_dirty",False):self.refresh()
 
     def resizeEvent(self,event):
-        for i, button in enumerate(self.buttons.values()):
-            self.tabs.layout().removeWidget(button)
-            self.tabs.layout().addWidget(button, i//2 if self.width()<620 else 0, i%2 if self.width()<620 else i)
-        self.bar.removeWidget(self.tabs);self.bar.removeWidget(self.tools)
+        compact = self.width() < 620
+        if compact != getattr(self, "_compact_tabs", None):
+            self._compact_tabs = compact
+            for i, button in enumerate(self.buttons.values()):
+                self.tabs.layout().removeWidget(button)
+                self.tabs.layout().addWidget(button, i//2 if compact else 0, i%2 if compact else i)
         needed=self.tabs.minimumSizeHint().width()+self.tools.minimumSizeHint().width()+12
-        if self.width()<max(1100,needed):
-            self.bar.addWidget(self.tabs,0,0,1,2);self.bar.addWidget(self.tools,1,0,1,2)
-        else:
-            self.bar.addWidget(self.tabs,0,0);self.bar.addWidget(self.tools,0,1)
+        stacked = self.width() < max(1100, needed)
+        if stacked != getattr(self, "_stacked_tools", None):
+            self._stacked_tools = stacked
+            self.bar.removeWidget(self.tabs);self.bar.removeWidget(self.tools)
+            if stacked:
+                self.bar.addWidget(self.tabs,0,0,1,2);self.bar.addWidget(self.tools,1,0,1,2)
+            else:
+                self.bar.addWidget(self.tabs,0,0);self.bar.addWidget(self.tools,0,1)
         super().resizeEvent(event)
